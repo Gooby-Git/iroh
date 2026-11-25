@@ -24,6 +24,9 @@ public class CompileResult {
     QuadSorter.SortState transparencyState;
     CompiledSection compiledSection;
 
+    /** FWA-3: the block-animation mask this build used (null = none hidden); the overlay hands over when it lands */
+    public long[] animMask;
+
     /** RQ-HOLES-b: where the section was when the task that built this result was created. */
     private final int originX, originY, originZ;
 

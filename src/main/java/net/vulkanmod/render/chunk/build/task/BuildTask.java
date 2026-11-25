@@ -100,6 +100,7 @@ public class BuildTask extends ChunkTask {
 
         // FWA-1: blocks drawn by the animation layer are not meshed. Null (one volatile read) whenever no block is hidden.
         final long[] animHidden = dev.elemore.iroh.anim.AnimSectionMask.bitsFor(section.xOffset(), section.yOffset(), section.zOffset());
+        compileResult.animMask = animHidden; // FWA-3: the overlay starts / ends when a build with / without its block lands
 
         for (int y = 0; y < 16; ++y) {
             for (int z = 0; z < 16; ++z) {

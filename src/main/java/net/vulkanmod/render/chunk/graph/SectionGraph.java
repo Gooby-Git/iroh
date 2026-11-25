@@ -609,8 +609,10 @@ public class SectionGraph {
             }
 
             boolean scheduled;
-            if (mode != DeferMode.ALWAYS && ChunkDeferPolicy.isImportant(mode, nearbyRule, section.isDirtyFromPlayer(),
-                    this.distSqrToCamera(section))) {
+            // FWA-3: an animation hand-over remesh is important in every mode (front of the queue, never held back by the
+            // rebuild budget; ALWAYS still never waits for it: the set is cleared unawaited)
+            if ((mode != DeferMode.ALWAYS && ChunkDeferPolicy.isImportant(mode, nearbyRule, section.isDirtyFromPlayer(),
+                    this.distSqrToCamera(section))) || section.animRemesh) {
                 if (this.syncSet.hasRoom())
                     scheduled = section.rebuildChunkImportant(this.taskDispatcher, this.renderRegionCache, this.syncSet);
                 else {
