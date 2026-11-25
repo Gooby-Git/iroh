@@ -61,6 +61,10 @@ public final class LodClient implements AutoCloseable {
     private final MemoryGuard.PressureListener listener;
     private final boolean registered;
     private volatile long shedRequest;
+    /** Pressure calls this soon after a shed are ignored: the guard's next sample (once a second, VMA statistics after the
+     *  epoch-deferred frees) must see what the last shed returned, or one episode would be shed twice. */
+    public static final long SHED_COOLDOWN_MS = 2000;
+    private long lastShedAt = Long.MIN_VALUE / 2;
     /** Sections evicted only to move them out of chunks past the shrunk limit: reloaded once those chunks are freed. */
     private final java.util.Set<SectionKey> relocating = new java.util.HashSet<>();
     private int relocateTo = -1;
@@ -135,7 +139,10 @@ public final class LodClient implements AutoCloseable {
         long s = shedRequest;
         if (s > 0) {
             shedRequest = 0;
-            shed(s, camX, camZ, nowMs);
+            if (nowMs - lastShedAt >= SHED_COOLDOWN_MS) {
+                lastShedAt = nowMs;
+                shed(s, camX, camZ, nowMs);
+            }
         }
         long limit = limit();
         // user budget lowered / driver headroom gone (not while a shrink waits for its chunks to be freed)
@@ -236,6 +243,11 @@ public final class LodClient implements AutoCloseable {
         }
         // reloading now would find the high chunks still held (freed spans wait the reuse delay): plan again once they are freed
         if (!move.isEmpty()) relocateTo = keepChunks;
+    }
+
+    /** Wall-clock ms of the last shed episode. */
+    public long lastShedAt() {
+        return lastShedAt;
     }
 
     /** Test / debug: run one residency step on the caller's thread (no thread started). */

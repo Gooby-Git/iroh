@@ -244,6 +244,12 @@ class ResidencyBudgetTest {
 
             // a request the guard refuses: it asks for room, the next pressure call frees it from the LOD, the retry fits
             assertFalse(pack.reserve(600 * MiB), "600 MiB more is refused now (" + rig.mb.summary() + ")");
+            // a pressure call inside the cool-down after a shed is ignored (the guard has not seen the frees yet)
+            long sheds = rig.c.sheds;
+            rig.c.requestShed(256 * MiB);
+            rig.c.frame(0, 0, LV, 0, rig.c.lastShedAt() + LodClient.SHED_COOLDOWN_MS - 100);
+            assertEquals(sheds, rig.c.sheds, "no second shed within " + LodClient.SHED_COOLDOWN_MS + " ms");
+            rig.now = Math.max(rig.now, rig.c.lastShedAt()) + LodClient.SHED_COOLDOWN_MS;
             long excess2 = MemoryGuard.dispatchPressure(rig.mb);
             rig.settle(0, 0);
             System.out.println("after a refused 600 MiB (excess " + (excess2 >> 20) + "): " + rig.c.stats() + " | guard " + rig.mb.summary());
