@@ -10,6 +10,17 @@ tasks.register('lodConfigTest', JavaExec) {
 	workingDir = projectDir
 }
 
+// VL-11: ./gradlew lodApiTest ; last line "# lodapi PASS n/n" (IrohLods landmark providers, incl. the MethodHandle call shape owner mods use)
+tasks.register('lodApiTest', JavaExec) {
+	group = 'verification'
+	description = 'IrohLods public API: landmark providers reach Landmarks.overworld, clamps, removal, MethodHandle linkage'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.api.IrohLodsCheck'
+	jvmArgs '-Djava.awt.headless=true'
+	workingDir = projectDir
+}
+
 // VL-1: native LOD library. ./gradlew lodNative [-PlodArgs=--seed] builds it; ./gradlew lodNativeTest runs the Java side
 // against it (last line "# lodnative PASS n/n"). Windows: iroh-native/build-windows.sh (lod step).
 tasks.register('lodNative', Exec) {
