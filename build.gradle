@@ -440,6 +440,16 @@ jvmArgs '-ea'
 workingDir = projectDir
 }
 
+// FWA-2: pose maths and curves of door / trapdoor / gate / lever / button / repeater. ./gradlew animPoseTest ; last line "# animpose PASS n/n".
+tasks.register('animPoseTest', JavaExec) {
+group = 'verification'
+description = 'Block-animation pose maths, easing curves and timeline'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimPoseTest'
+jvmArgs '-ea'
+}
+
 // Headless test of config/iroh.json and the pack migration (P1-6). ./gradlew irohConfigTest [-Pconfig=dir]; last line "# configtest PASS n/n"
 tasks.register('irohConfigTest', JavaExec) {
 	group = 'verification'
