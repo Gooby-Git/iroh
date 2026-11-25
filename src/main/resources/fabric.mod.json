@@ -17,15 +17,19 @@
 
   "icon": "assets/vulkanmod/iroh_logo.png",
 
-  "environment": "client",
+  "environment": "*",
   "entrypoints": {
+    "main": [
+      "dev.elemore.iroh.lod.server.LodMain"
+    ],
     "client": [
       "net.vulkanmod.Initializer"
     ]
   },
   "mixins": [
-    "iroh.mixins.json",
-    "iroh-compat.mixins.json"
+    { "config": "iroh.mixins.json", "environment": "client" },
+    { "config": "iroh-compat.mixins.json", "environment": "client" },
+    "iroh-lod.common.mixins.json"
   ],
   "accessWidener" : "vulkanmod.accesswidener",
 
@@ -33,6 +37,9 @@
     "fabricloader": ">=0.14.14",
     "java": ">=25",
     "minecraft": "1.21.1"
+  },
+  "recommends": {
+    "fabric-api": "*"
   },
   "custom": {
     "fabric-renderer-api-v1:contains_renderer": true

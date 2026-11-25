@@ -77,3 +77,23 @@ tasks.register('lodWorldCheck', JavaExec) {
 		args project.property('lodWorld').toString().split(',')
 	}
 }
+
+// VL-3: server half. ./gradlew lodServerTest runs the ingest parity (Vista's Java ingest vs the new capture path, native and
+// Java stores), protocol 5 round trips and the server config; it needs libiroh_lod.so for the native half (else that test skips).
+tasks.register('lodServerTest', Test) {
+	group = 'verification'
+	description = 'Distant Terrain server half: capture/ingest parity, protocol v5 round trips, server config (JUnit)'
+	dependsOn 'testClasses'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'dev.elemore.iroh.lod.server.*'; includeTestsMatching 'dev.elemore.iroh.lod.net.*' }
+	failOnNoDiscoveredTests = true
+	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = false }
+	doFirst {
+		def lib = file('iroh-native/natives/linux-x64/libiroh_lod.so')
+		if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
+		else if (project.hasProperty('lodNativeRequired')) throw new GradleException('libiroh_lod.so missing: run ./gradlew lodNative')
+		if (project.hasProperty('lodNativeRequired')) systemProperty 'iroh.lod.nativeRequired', 'true'
+	}
+}
