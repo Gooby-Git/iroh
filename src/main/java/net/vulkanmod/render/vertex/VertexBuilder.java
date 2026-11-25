@@ -77,6 +77,9 @@ public interface VertexBuilder {
 
         public static final float UV_CONV_MUL = 32768.0f;
 
+        /** FSR-Q7b: set in the packed light int (a bit vanilla packing never uses) to mark an animated-sprite quad; see {@link #packLight} */
+        public static final int SPRITE_LIGHT_BIT = 1 << 8;
+
         public void vertex(long ptr, float x, float y, float z, int color, float u, float v, int light, int packedNormal) {
             // rc10 (td-242adb): round to the grid without collapsing sub-step planes onto block planes (PlaneSnap);
             // the base truncated toward zero (round up below the +4 offset, down above it)
@@ -88,8 +91,7 @@ public interface VertexBuilder {
             MemoryUtil.memPutShort(ptr + 2, sY);
             MemoryUtil.memPutShort(ptr + 4, sZ);
 
-            final short l = (short) (((light >>> 8) & 0xFF00) | (light & 0xFF));
-            MemoryUtil.memPutShort(ptr + 6, l);
+            MemoryUtil.memPutShort(ptr + 6, packLight(light));
 
             MemoryUtil.memPutShort(ptr + 8, (short) (u * UV_CONV_MUL));
             MemoryUtil.memPutShort(ptr + 10, (short) (v * UV_CONV_MUL));
@@ -123,8 +125,17 @@ public interface VertexBuilder {
 
         @Override
         public void light(long ptr, int light) {
-            final short l = (short) (((light >>> 8) & 0xFF00) | (light & 0xFF));
-            MemoryUtil.memPutShort(ptr + 6, l);
+            MemoryUtil.memPutShort(ptr + 6, packLight(light));
+        }
+
+        /**
+         * FSR-Q7b: the light short = sky byte (bits 8..15) | block byte (bits 0..7), except that bit 0 of the block byte carries
+         * {@link #SPRITE_LIGHT_BIT} of the input (quad uses an animated atlas sprite; knowledge/fsr.md G.10) instead of the
+         * smooth-light fraction bit it replaces. Default terrain shaders read bits 4..7 and 12..15 only (light.glsl
+         * sample_lightmap2) and RT ignores the short, so the default image does not change.
+         */
+        public static short packLight(int light) {
+            return (short) (((light >>> 8) & 0xFF00) | (light & 0xFE) | ((light >>> 8) & 1));
         }
 
         @Override

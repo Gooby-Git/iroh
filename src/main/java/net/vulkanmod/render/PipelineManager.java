@@ -39,8 +39,55 @@ public abstract class PipelineManager {
 
     public static void setDefaultShader() {
         setShaderGetter(
-                renderType -> renderType == TerrainRenderType.TRANSLUCENT ? terrainShaderEarlyZ : terrainShader);
+                renderType -> renderType == TerrainRenderType.TRANSLUCENT ? terrainShaderEarlyZ : (spriteFrame ? terrainVoxel : terrainShader));
         defaultGetter = true;
+    }
+
+    /** FSR-Q7b: the define of the voxel-reactive terrain variant (terrain.vsh / terrain_world.vsh / terrain.fsh) */
+    public static final String VOXEL_SPRITES_DEFINE = "IROH_VOXEL_SPRITES";
+    /** FSR-Q7b: voxel-reactive variants of terrain / terrain_world (same json, same names); built the first frame they are wanted */
+    static GraphicsPipeline terrainVoxel, terrainWorldVoxel;
+    private static boolean voxelFailed;
+    /** FSR-Q7b: this world frame draws opaque terrain with the sprite-marker variant (knowledge/fsr.md G.10) */
+    private static boolean spriteFrame;
+
+    /**
+     * FSR-Q7b, once per world frame (TemporalRuntime, render thread, before terrain): {@code want} = Voxel-Aware reactive mask with a
+     * temporal upscaler and the velocity pass this frame. Opaque terrain then draws with the variant that writes the animated-sprite
+     * marker into the colour alpha. Returns whether it does: not with another terrain program (mod / pack getter), not without the
+     * compressed vertex, not after a failed build (logged once). Default path: nothing is built, the getter is unchanged.
+     */
+    public static boolean beginSpriteFrame(boolean want) {
+        spriteFrame = false;
+        if (!want || !defaultGetter || voxelFailed || terrainVertexFormat != CustomVertexFormat.COMPRESSED_TERRAIN)
+            return false;
+        if (terrainVoxel == null) {
+            try {
+                terrainVoxel = createPipeline("terrain", terrainVertexFormat, VOXEL_SPRITES_DEFINE);
+                if (terrainWorldShader != null)
+                    terrainWorldVoxel = createPipeline("terrain_world", terrainVertexFormat, VOXEL_SPRITES_DEFINE);
+                net.vulkanmod.Initializer.LOGGER.info("Iroh: voxel reactive mask: sprite-marker terrain variant built (terrain{})",
+                        terrainWorldVoxel != null ? " + terrain_world" : "");
+            } catch (RuntimeException e) {
+                voxelFailed = true;
+                if (terrainVoxel != null) terrainVoxel.cleanUp();
+                terrainVoxel = terrainWorldVoxel = null;
+                net.vulkanmod.Initializer.LOGGER.warn("Iroh: voxel reactive mask: sprite-marker terrain variant failed ({}); no sprite class this session", e.toString());
+                return false;
+            }
+        }
+        spriteFrame = true;
+        return true;
+    }
+
+    /** FSR-Q7b: world end (or any exit from the world phase): back to the default terrain pipelines */
+    public static void endSpriteFrame() {
+        spriteFrame = false;
+    }
+
+    /** FSR-Q7b: the sprite-marker variant draws this frame */
+    public static boolean spriteFrame() {
+        return spriteFrame;
     }
 
     private static void createBasicPipelines() {
@@ -55,12 +102,16 @@ public abstract class PipelineManager {
     }
 
     private static GraphicsPipeline createPipeline(String configName, VertexFormat vertexFormat) {
+        return createPipeline(configName, vertexFormat, null);
+    }
+
+    private static GraphicsPipeline createPipeline(String configName, VertexFormat vertexFormat, String define) {
         Pipeline.Builder pipelineBuilder = new Pipeline.Builder(vertexFormat, configName);
 
         JsonObject config = ShaderLoadUtil.getJsonConfig("basic", configName);
         pipelineBuilder.parseBindings(config);
 
-        ShaderLoadUtil.loadShaders(pipelineBuilder, config, configName, "basic");
+        ShaderLoadUtil.loadShaders(pipelineBuilder, config, configName, "basic", define);
 
         return pipelineBuilder.createGraphicsPipeline();
     }
@@ -76,7 +127,8 @@ public abstract class PipelineManager {
 
     /** P2-7a: the world-arena terrain pipeline of a layer (translucent: early-Z variant, as {@link #setDefaultShader}); null if unavailable */
     public static GraphicsPipeline getTerrainWorldShader(TerrainRenderType renderType) {
-        return renderType == TerrainRenderType.TRANSLUCENT ? terrainWorldShaderEarlyZ : terrainWorldShader;
+        return renderType == TerrainRenderType.TRANSLUCENT ? terrainWorldShaderEarlyZ
+                : (spriteFrame && terrainWorldVoxel != null ? terrainWorldVoxel : terrainWorldShader); // FSR-Q7b
     }
 
     /** P2-7a: world-arena terrain can draw (compressed vertex format, pipelines built, default terrain shaders) */
@@ -108,6 +160,10 @@ public abstract class PipelineManager {
         fastBlitPipeline.cleanUp();
         cloudsPipeline.cleanUp();
         if (terrainWorldShader != null) terrainWorldShader.cleanUp();
+        if (terrainVoxel != null) terrainVoxel.cleanUp();           // FSR-Q7b
+        if (terrainWorldVoxel != null) terrainWorldVoxel.cleanUp();
+        terrainVoxel = terrainWorldVoxel = null;
+        spriteFrame = false;
         if (terrainWorldShaderEarlyZ != null) terrainWorldShaderEarlyZ.cleanUp();
         terrainWorldShader = terrainWorldShaderEarlyZ = null;
     }

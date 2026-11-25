@@ -33,7 +33,7 @@ public final class VelocityPass {
     public static final String SHADER = "/assets/iroh/shaders/temporal/velocity.comp";
     public static final int MAX_OBJECTS = 64, OBJECT_FLOATS = 24, OBJECT_BYTES = OBJECT_FLOATS * 4;
     static final int UBO_SLOT = 512, SSBO_SLOT = MAX_OBJECTS * OBJECT_BYTES;
-    public static final int F_SEPARATE = 1, F_MASKS = 2, F_HAND = 4, F_SDK = 8, F_VOXEL = 16, F_PHASE = 32;
+    public static final int F_SEPARATE = 1, F_MASKS = 2, F_HAND = 4, F_SDK = 8, F_VOXEL = 16, F_PHASE = 32, F_SPRITE = 64;
 
     /** Everything one dispatch needs. Views: 0 = absent where allowed (see {@link #record}). */
     public static final class Frame {
@@ -45,6 +45,8 @@ public final class VelocityPass {
         public float jitterNdcX, jitterNdcY, jitterPxX, jitterPxY;
         /** FSR-Q7 voxel classes (VoxelMask.Params defaults); used when voxel is set */
         public boolean voxel;
+        /** FSR-Q7b: the opaque copy's alpha carries the animated-sprite marker (voxel terrain variant drew this frame); voxel only */
+        public boolean sprites;
         public dev.elemore.iroh.upscale.VoxelMask.Params vox = dev.elemore.iroh.upscale.VoxelMask.Params.DEFAULT;
         public float reactiveScale = 4f, reactiveMax = 0.9f, tcTranslucent = 0.8f, reactiveOnTranslucent = 0.5f, tcHand = 0.3f;
         /** packed objects: per object lo.xyz, tc, hi.xyz, 0, toPrevClip (16, column major) */
@@ -175,7 +177,7 @@ public final class VelocityPass {
         boolean separate = f.sceneDepthView != 0, masks = f.opaqueColourView != 0 && f.opaqueDepthView != 0;
         boolean sdk = masks && !f.voxel && f.sdkReactiveView != 0, phase = masks && f.voxel && f.phaseDepthView != 0;
         int flags = (separate ? F_SEPARATE : 0) | (masks ? F_MASKS : 0) | (f.handReproject != null ? F_HAND : 0)
-                | (sdk ? F_SDK : 0) | (masks && f.voxel ? F_VOXEL : 0) | (phase ? F_PHASE : 0);
+                | (sdk ? F_SDK : 0) | (masks && f.voxel ? F_VOXEL : 0) | (phase ? F_PHASE : 0) | (masks && f.voxel && f.sprites ? F_SPRITE : 0);
         writeParams(mapped, slot * UBO_SLOT, f, flags);
         int n = Math.min(f.objectCount, MAX_OBJECTS);
         int so = frames * UBO_SLOT + slot * SSBO_SLOT;
@@ -217,7 +219,8 @@ public final class VelocityPass {
         w.get(i).sType$Default().dstSet(set).dstBinding(binding).descriptorType(type).descriptorCount(1).pImageInfo(d);
     }
 
-    /** std140 Params block (velocity.comp): 3 mat4, vec4 jitter, ivec4 info, ivec4 counts, vec4 maskA, maskB, maskC, maskD. */
+    /** std140 Params block (velocity.comp): 3 mat4, vec4 jitter, ivec4 info, ivec4 counts, vec4 maskA, maskB, maskC, maskD.
+     *  maskB = (T&amp;C hand, sprite reactive, sprite T&amp;C, 0) (FSR-Q7b). */
     static void writeParams(ByteBuffer b, int o, Frame f, int flags) {
         mat(b, o, f.reproject);
         mat(b, o + 64, f.handReproject != null ? f.handReproject : new org.joml.Matrix4d());
@@ -226,8 +229,8 @@ public final class VelocityPass {
         b.putInt(o + 208, f.width).putInt(o + 212, f.height).putInt(o + 216, f.mode).putInt(o + 220, flags);
         b.putInt(o + 224, Math.min(f.objectCount, MAX_OBJECTS)).putInt(o + 228, 0).putInt(o + 232, 0).putInt(o + 236, 0);
         b.putFloat(o + 240, f.reactiveScale).putFloat(o + 244, f.reactiveMax).putFloat(o + 248, f.tcTranslucent).putFloat(o + 252, f.reactiveOnTranslucent);
-        b.putFloat(o + 256, f.tcHand).putFloat(o + 260, 0).putFloat(o + 264, 0).putFloat(o + 268, 0);
         var v = f.vox;
+        b.putFloat(o + 256, f.tcHand).putFloat(o + 260, v.spriteReactive()).putFloat(o + 264, v.spriteTc()).putFloat(o + 268, 0);
         b.putFloat(o + 272, v.scaleA()).putFloat(o + 276, v.maxA()).putFloat(o + 280, v.tcA()).putFloat(o + 284, 0);
         b.putFloat(o + 288, v.scaleB()).putFloat(o + 292, v.maxB()).putFloat(o + 296, v.tcB()).putFloat(o + 300, v.scaleOther());
     }

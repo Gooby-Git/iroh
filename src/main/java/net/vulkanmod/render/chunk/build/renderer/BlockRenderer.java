@@ -155,6 +155,22 @@ public class BlockRenderer extends AbstractBlockRenderContext {
     private static final boolean PACK_WIDE = net.vulkanmod.render.PipelineManager.terrainVertexFormat
             == net.vulkanmod.render.vertex.CustomVertexFormat.PACK_WIDE_TERRAIN;
 
+    /** FSR-Q7b: the compressed vertex carries the animated-sprite bit (VertexBuilder.CompressedVertexBuilder.packLight) */
+    static final boolean SPRITE_MARK = net.vulkanmod.render.PipelineManager.terrainVertexFormat
+            == net.vulkanmod.render.vertex.CustomVertexFormat.COMPRESSED_TERRAIN;
+
+    /**
+     * FSR-Q7b: SPRITE_LIGHT_BIT for a quad in a never-blended layer (solid / cutout) whose uv centre lies in an animated block-atlas
+     * sprite (AnimatedSprites), else 0. Read only by the voxel-reactive terrain variant (knowledge/fsr.md G.10).
+     */
+    static int spriteBit(ModelQuadView quad, TerrainRenderType target) {
+        if (target == TerrainRenderType.TRANSLUCENT || target == TerrainRenderType.TRIPWIRE)
+            return 0;
+        return dev.elemore.iroh.upscale.AnimatedSprites.quadAnimated(quad.getU(0), quad.getU(1), quad.getU(2), quad.getU(3),
+                quad.getV(0), quad.getV(1), quad.getV(2), quad.getV(3))
+                ? net.vulkanmod.render.vertex.VertexBuilder.CompressedVertexBuilder.SPRITE_LIGHT_BIT : 0;
+    }
+
     /** the per-quad fields the 16-byte vertex() call does not carry: sprite bounds (from the quad's uvs, as Iris'
      *  mc_midTexCoord is the quad's uv centre), block origin in the section, face normal, emission, block id, layer */
     private void packQuadContext(ModelQuadView quad, int startIdx, TerrainRenderType target) {
@@ -210,6 +226,8 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         bufferBuilder.ensureCapacity();
         if (PACK_WIDE)
             packQuadContext(quad, idx, target);
+        final int spriteBit = SPRITE_MARK ? spriteBit(quad, target) : 0;
+        final int lightMask = SPRITE_MARK ? ~net.vulkanmod.render.vertex.VertexBuilder.CompressedVertexBuilder.SPRITE_LIGHT_BIT : ~0;
 
         for (byte i = 0; i < 4; ++i) {
             final float x = pos.x() + quad.getX(idx);
@@ -220,7 +238,7 @@ public class BlockRenderer extends AbstractBlockRenderContext {
 
             int color = ColorUtil.ARGB.toRGBA(quadColor);
 
-            final int light = lights[idx];
+            final int light = (lights[idx] & lightMask) | spriteBit;
             final float u = quad.getU(idx);
             final float v = quad.getV(idx);
 
