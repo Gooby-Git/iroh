@@ -21,11 +21,13 @@ public final class LodCommand {
     private LodCommand() {}
 
     public static void register(CommandDispatcher<CommandSourceStack> d) {
-        d.register(Commands.literal("irohlod").requires(s -> s.hasPermission(2))
+        var root = Commands.literal("irohlod").requires(s -> s.hasPermission(2))
                 .then(Commands.literal("import")
                         .executes(c -> startImport(c, false))
                         .then(Commands.literal("force").executes(c -> startImport(c, true))))
-                .then(Commands.literal("status").executes(LodCommand::status)));
+                .then(Commands.literal("status").executes(LodCommand::status));
+        dev.elemore.iroh.lod.debug.LodDebugCommands.attach(root, (src, text) -> src.sendSuccess(() -> Component.literal(text), false)); // VL-10
+        d.register(root);
     }
 
     private static boolean off(CommandContext<CommandSourceStack> c) {

@@ -197,3 +197,16 @@ tasks.register('lodSeedTest', Test) {
 		if (project.hasProperty('packLayers')) systemProperty 'iroh.lod.packLayers', project.property('packLayers')
 	}
 }
+
+// VL-10: debug surfaces (F3/memStats lines, /irohlod sub-commands, profile line, busy fps, telemetry adapter). ./gradlew lodDebugTest
+tasks.register('lodDebugTest', Test) {
+	group = 'verification'
+	description = 'Distant Terrain debug: command text/dispatch, line formats, profile line, busy fps (JUnit)'
+	dependsOn 'testClasses'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'dev.elemore.iroh.lod.debug.*' }
+	failOnNoDiscoveredTests = true
+	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = false; exceptionFormat = 'full' }
+}
