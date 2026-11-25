@@ -29,9 +29,11 @@ public class Initializer implements ClientModInitializer {
 		LOGGER.info("== Iroh {} (a fork of VulkanMod by xCollateral, LGPL-3.0-only) ==", VERSION);
 
 		Platform.init();
-		// Iroh P1-2: GL safety net (normally installed when LWJGL's GL class initialises; idempotent; after
-		// Platform.init so LWJGL's core natives are loaded before ThreadLocalUtil is touched)
-		dev.elemore.iroh.glshim.GlNet.install();
+		// Iroh P1-2: GL safety net (installed when LWJGL's GL class initialises; idempotent; after Platform.init so
+		// LWJGL's core natives are loaded before ThreadLocalUtil is touched). WIN-GL: GL.create is forced here, on the
+		// render thread and before Vulkan loads, and the render thread's GL table pointer is checked and repaired
+		// (Windows crashed with EXCEPTION_ACCESS_VIOLATION at the first GL call otherwise).
+		dev.elemore.iroh.glshim.GlNet.bootstrap("render thread");
 		VideoModeManager.init();
 
 		// config/iroh.json (first run: migrates vulkanmod_settings.json, then the pack's leftover Sodium / Iris config)

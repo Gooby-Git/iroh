@@ -10,6 +10,7 @@
     "gl.GL32CM",
     "gl.GL33CM",
     "gl.GLM",
+    "gl.GlStateManagerFboM",
     "reload.LoadingOverlayM",
     "compat.watermedia.GLEngineM",
     "compat.satin.RenderTargetSatinM"
