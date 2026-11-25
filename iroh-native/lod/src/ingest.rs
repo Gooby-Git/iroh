@@ -39,11 +39,14 @@ pub struct Held {
     map: Mutex<HashMap<Key, Arc<Mutex<Entry>>>>,
     chunks: Mutex<HashSet<(i32, i32)>>,
     locks: Vec<Mutex<()>>,
+    /// Keys the limit flush inside [`Store::ingest_chunk`] wrote; the next [`Store::flush_held`] returns them (RQ-VL3-a), so
+    /// the caller's cascade still rebuilds their parents.
+    carry: Mutex<Vec<Key>>,
 }
 
 impl Default for Held {
     fn default() -> Self {
-        Held { map: Mutex::new(HashMap::new()), chunks: Mutex::new(HashSet::new()), locks: (0..LOCKS).map(|_| Mutex::new(())).collect() }
+        Held { map: Mutex::new(HashMap::new()), chunks: Mutex::new(HashSet::new()), locks: (0..LOCKS).map(|_| Mutex::new(())).collect(), carry: Mutex::new(Vec::new()) }
     }
 }
 
@@ -159,7 +162,8 @@ impl Store {
         }
         self.held.chunks.lock().unwrap().insert((cx, cz));
         if self.held.map.lock().unwrap().len() > MAX_HELD {
-            self.flush_held(false)?;
+            let written = self.flush_held_now(false)?;
+            self.held.carry.lock().unwrap().extend(written);
         }
         Ok(())
     }
@@ -191,6 +195,17 @@ impl Store {
     /// Writes held sections (all, or those older than [`HOLD`] and the oldest ones beyond [`MAX_HELD`]); returns the keys
     /// whose stored content changed. Chunks are marked ingested once none of their sections is still held.
     pub fn flush_held(&self, all: bool) -> io::Result<Vec<Key>> {
+        let mut changed = self.flush_held_now(all)?;
+        // keys written earlier by the ingest's own limit flush (never reported to anyone yet), each once
+        let carried: Vec<Key> = std::mem::take(&mut *self.held.carry.lock().unwrap());
+        if !carried.is_empty() {
+            let mut seen: HashSet<Key> = changed.iter().copied().collect();
+            changed.extend(carried.into_iter().filter(|k| seen.insert(*k)));
+        }
+        Ok(changed)
+    }
+
+    fn flush_held_now(&self, all: bool) -> io::Result<Vec<Key>> {
         let now = Instant::now();
         let keys: Vec<Key> = {
             let map = self.held.map.lock().unwrap();
@@ -312,6 +327,26 @@ mod tests {
             st.ingest_chunk(cx, cz, true, 4, &chunk(4, (cx * 2 + cz) as u8)).unwrap();
         }
         assert!(st.flush_held(true).unwrap().is_empty());
+    }
+
+    /// RQ-VL3-a: the limit flush inside `ingest_chunk` must not lose the keys it wrote.
+    #[test]
+    fn limit_flush_keys_are_returned_by_the_next_flush() {
+        let st = Store::open(&dir("carry")).unwrap();
+        st.set_class(0, cell::class::AIR);
+        let n = MAX_HELD + 130;
+        for i in 0..n as i32 {
+            st.ingest_chunk(2 * i, 0, true, 2, &chunk(2, 0)).unwrap(); // one LOD section per chunk
+        }
+        assert!(st.held_count() <= MAX_HELD, "the ingest keeps itself under its limit");
+        let changed = st.flush_held(true).unwrap();
+        let set: HashSet<Key> = changed.iter().copied().collect();
+        assert_eq!(changed.len(), n, "every written section reported once");
+        assert_eq!(set.len(), n);
+        for i in 0..n as i32 {
+            assert!(set.contains(&Key::new(0, i, 0, 0)), "section {i} reported");
+        }
+        assert!(st.flush_held(true).unwrap().is_empty(), "reported once only");
     }
 
     #[test]

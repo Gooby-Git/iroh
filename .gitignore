@@ -49,3 +49,4 @@ hs_err_pid*.log
 iroh-native/natives-private/
 iroh-native/build-lod/
 iroh-native/lod/src/seed/
+/libs/
