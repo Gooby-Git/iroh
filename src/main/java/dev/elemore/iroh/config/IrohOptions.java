@@ -46,7 +46,7 @@ public final class IrohOptions {
     public static final String FILE = "iroh.json";
     public static final String LEGACY_FILE = "vulkanmod_settings.json";
 
-    public enum Category { VIDEO, QUALITY, PERFORMANCE, SHADERS, TELEMETRY, ADVANCED }
+    public enum Category { VIDEO, QUALITY, PERFORMANCE, SHADERS, TELEMETRY, ANIMATIONS, ADVANCED }
     public enum Reload { NONE, RESTART, RELOAD_CHUNKS, RELOAD_RESOURCES }
     /** JSON: config/iroh.json. VANILLA: options.txt. READ_ONLY: shown, never edited from the screen. TRANSIENT: editable, never saved (Record to CSV). */
     public enum Storage { JSON, VANILLA, READ_ONLY, TRANSIENT }
@@ -313,6 +313,12 @@ public final class IrohOptions {
     public static final Opt<Integer> DISTORTION_EFFECTS, FOV_EFFECTS, GLINT_SPEED, GLINT_STRENGTH, MENU_BLURRINESS;
     public static final Opt<Integer> BIOME_BLEND;
     public static final Opt<Integer> MIPMAPS;
+
+    // ---- Animations tab (FWA-1) ----
+    public static final List<Opt<?>> ANIM_ROWS;
+    public static final Opt<Integer> ANIM_DISTANCE, ANIM_PERMANENT_DISTANCE, ANIM_SPEED, ANIM_SWING_INTENSITY;
+    public static final Opt<dev.elemore.iroh.anim.AnimEasing> ANIM_EASING;
+    public static final Opt<Boolean> ANIM_ENABLED, ANIM_REDSTONE, ANIM_DOORS, ANIM_TRAPDOORS, ANIM_FENCE_GATES, ANIM_LEVERS, ANIM_BUTTONS, ANIM_REPEATERS, ANIM_CAULDRON, ANIM_COMPOSTER, ANIM_DRIPLEAF, ANIM_REDSTONE_DUST, ANIM_BOOKSHELF, ANIM_CAMPFIRE, ANIM_VAULT, ANIM_CHEST, ANIM_SHULKER, ANIM_JUKEBOX, ANIM_LECTERN, ANIM_BELL, ANIM_END_FRAME, ANIM_LANTERN, ANIM_CHAIN, ANIM_SWING_WEATHER;
 
     static {
         VIDEO_MODE = reg(new Opt<>("videoMode", VideoModeSet.VideoMode.class, null, Category.VIDEO));
@@ -704,6 +710,45 @@ public final class IrohOptions {
         return Minecraft.getInstance();
     }
 
+    static {
+        ANIM_ENABLED = bool("animEnabled", Category.ANIMATIONS, true, c -> c.animEnabled, (c, v) -> c.animEnabled = v);
+        ANIM_REDSTONE = bool("animRedstone", Category.ANIMATIONS, true, c -> c.animRedstone, (c, v) -> c.animRedstone = v);
+        ANIM_DOORS = bool("animDoors", Category.ANIMATIONS, true, c -> c.animDoors, (c, v) -> c.animDoors = v);
+        ANIM_TRAPDOORS = bool("animTrapdoors", Category.ANIMATIONS, true, c -> c.animTrapdoors, (c, v) -> c.animTrapdoors = v);
+        ANIM_FENCE_GATES = bool("animFenceGates", Category.ANIMATIONS, true, c -> c.animFenceGates, (c, v) -> c.animFenceGates = v);
+        ANIM_LEVERS = bool("animLevers", Category.ANIMATIONS, true, c -> c.animLevers, (c, v) -> c.animLevers = v);
+        ANIM_BUTTONS = bool("animButtons", Category.ANIMATIONS, true, c -> c.animButtons, (c, v) -> c.animButtons = v);
+        ANIM_REPEATERS = bool("animRepeaters", Category.ANIMATIONS, true, c -> c.animRepeaters, (c, v) -> c.animRepeaters = v);
+        ANIM_CAULDRON = bool("animCauldron", Category.ANIMATIONS, true, c -> c.animCauldron, (c, v) -> c.animCauldron = v);
+        ANIM_COMPOSTER = bool("animComposter", Category.ANIMATIONS, true, c -> c.animComposter, (c, v) -> c.animComposter = v);
+        ANIM_DRIPLEAF = bool("animDripleaf", Category.ANIMATIONS, true, c -> c.animDripleaf, (c, v) -> c.animDripleaf = v);
+        ANIM_REDSTONE_DUST = bool("animRedstoneDust", Category.ANIMATIONS, true, c -> c.animRedstoneDust, (c, v) -> c.animRedstoneDust = v);
+        ANIM_BOOKSHELF = bool("animBookshelf", Category.ANIMATIONS, true, c -> c.animBookshelf, (c, v) -> c.animBookshelf = v);
+        ANIM_CAMPFIRE = bool("animCampfire", Category.ANIMATIONS, true, c -> c.animCampfire, (c, v) -> c.animCampfire = v);
+        ANIM_VAULT = bool("animVault", Category.ANIMATIONS, true, c -> c.animVault, (c, v) -> c.animVault = v);
+        ANIM_CHEST = bool("animChest", Category.ANIMATIONS, true, c -> c.animChest, (c, v) -> c.animChest = v);
+        ANIM_SHULKER = bool("animShulker", Category.ANIMATIONS, true, c -> c.animShulker, (c, v) -> c.animShulker = v);
+        ANIM_JUKEBOX = bool("animJukebox", Category.ANIMATIONS, true, c -> c.animJukebox, (c, v) -> c.animJukebox = v);
+        ANIM_LECTERN = bool("animLectern", Category.ANIMATIONS, true, c -> c.animLectern, (c, v) -> c.animLectern = v);
+        ANIM_BELL = bool("animBell", Category.ANIMATIONS, true, c -> c.animBell, (c, v) -> c.animBell = v);
+        ANIM_END_FRAME = bool("animEndFrame", Category.ANIMATIONS, true, c -> c.animEndFrame, (c, v) -> c.animEndFrame = v);
+        ANIM_LANTERN = bool("animLantern", Category.ANIMATIONS, true, c -> c.animLantern, (c, v) -> c.animLantern = v);
+        ANIM_CHAIN = bool("animChain", Category.ANIMATIONS, true, c -> c.animChain, (c, v) -> c.animChain = v);
+        ANIM_SWING_WEATHER = bool("animSwingWeather", Category.ANIMATIONS, true, c -> c.animSwingWeather, (c, v) -> c.animSwingWeather = v);
+        ANIM_DISTANCE = integer("animDistance", Category.ANIMATIONS, 32, c -> c.animDistance, (c, v) -> c.animDistance = v);
+        ANIM_DISTANCE.range(8, 128, 8).label(v -> Component.translatable("iroh.options.blocks", v));
+        ANIM_PERMANENT_DISTANCE = integer("animPermanentDistance", Category.ANIMATIONS, 64, c -> c.animPermanentDistance, (c, v) -> c.animPermanentDistance = v);
+        ANIM_PERMANENT_DISTANCE.range(8, 128, 8).label(v -> Component.translatable("iroh.options.blocks", v));
+        ANIM_SPEED = integer("animSpeed", Category.ANIMATIONS, 100, c -> c.animSpeed, (c, v) -> c.animSpeed = v);
+        ANIM_SPEED.range(50, 200, 10).label(v -> Component.literal(v + "%"));
+        ANIM_SWING_INTENSITY = integer("animSwingIntensity", Category.ANIMATIONS, 100, c -> c.animSwingIntensity, (c, v) -> c.animSwingIntensity = v);
+        ANIM_SWING_INTENSITY.range(0, 200, 10).label(v -> Component.literal(v + "%"));
+        ANIM_EASING = enumOpt("animEasing", Category.ANIMATIONS, dev.elemore.iroh.anim.AnimEasing.class, dev.elemore.iroh.anim.AnimEasing.DEFAULT,
+                c -> parse(dev.elemore.iroh.anim.AnimEasing.class, c.animEasing, dev.elemore.iroh.anim.AnimEasing.DEFAULT), (c, v) -> c.animEasing = v.name());
+        ANIM_EASING.label(v -> Component.translatable("iroh.options.animEasing." + v.name().toLowerCase()));
+        ANIM_ROWS = List.copyOf(inCategory(Category.ANIMATIONS));
+    }
+
     // =====================================================================================================
     // Registry access
     // =====================================================================================================
@@ -835,7 +880,11 @@ public final class IrohOptions {
         List<String> log = new ArrayList<>();
         Path file = dir.resolve(FILE);
         if (Files.isRegularFile(file)) {
-            readFile(file, log);
+            JsonObject root = readFile(file, log);
+            if (root != null && !hasAnimKeys(root)) {
+                PackMigration.fwa(dir.resolve("fwa.json"), config, log);
+                save(); // writes the animation keys, so the import happens once
+            }
             applyLeafCulling(false);
             // P4-1b: the upscaler choice is known before the Vulkan device exists (device features are enabled at creation)
             dev.elemore.iroh.temporal.DeviceCaps.configRequested = dev.elemore.iroh.temporal.UpscaleSettings.wantsDeviceFeatures(config);
@@ -853,7 +902,12 @@ public final class IrohOptions {
         return log;
     }
 
-    private static void readFile(Path file, List<String> log) {
+    private static boolean hasAnimKeys(JsonObject root) {
+        for (Opt<?> o : ANIM_ROWS) if (root.has(o.id)) return true;
+        return false;
+    }
+
+    private static JsonObject readFile(Path file, List<String> log) {
         try {
             JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
             for (Opt<?> o : BY_ID.values()) {
@@ -871,10 +925,12 @@ public final class IrohOptions {
                     log.add("ignored bad value for showFps: " + legacyFps);
                 }
             }
+            return root;
         } catch (IOException | RuntimeException e) {
             log.add("could not read " + file + ": " + e);
             LOGGER.warn("Could not read {} ({}); using defaults for what it does not say", file, e.toString());
         }
+        return null;
     }
 
     /** The old FPS counter showed "N FPS (avg. A / 1% low L)": the same three items stay on, in the overlay. */

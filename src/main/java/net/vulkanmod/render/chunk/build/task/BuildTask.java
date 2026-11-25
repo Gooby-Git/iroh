@@ -98,6 +98,9 @@ public class BuildTask extends ChunkTask {
 
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
 
+        // FWA-1: blocks drawn by the animation layer are not meshed. Null (one volatile read) whenever no block is hidden.
+        final long[] animHidden = dev.elemore.iroh.anim.AnimSectionMask.bitsFor(section.xOffset(), section.yOffset(), section.zOffset());
+
         for (int y = 0; y < 16; ++y) {
             for (int z = 0; z < 16; ++z) {
                 for (int x = 0; x < 16; ++x) {
@@ -120,7 +123,8 @@ public class BuildTask extends ChunkTask {
                         fluidRenderer.renderLiquid(blockState, fluidState, blockPos);
                     }
 
-                    if (blockState.getRenderShape() == RenderShape.MODEL) {
+                    if (blockState.getRenderShape() == RenderShape.MODEL
+                            && (animHidden == null || !dev.elemore.iroh.anim.AnimSectionMask.test(animHidden, x, y, z))) {
                         pos.set(blockPos.getX() & 15, blockPos.getY() & 15, blockPos.getZ() & 15);
                         blockRenderer.renderBlock(blockState, blockPos, pos);
                     }

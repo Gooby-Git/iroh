@@ -429,6 +429,17 @@ tasks.register('fogDecisionTest', JavaExec) {
 	jvmArgs '-ea'
 }
 
+// FWA-1: animation core (decider table, registry, section mask, settings rows, fwa.json import). ./gradlew animCoreTest ; last line "# animcore PASS n/n".
+tasks.register('animCoreTest', JavaExec) {
+group = 'verification'
+description = 'Block-animation core: decider, registry, mask, settings, migration, LOD isolation'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimCoreTest'
+jvmArgs '-ea'
+workingDir = projectDir
+}
+
 // Headless test of config/iroh.json and the pack migration (P1-6). ./gradlew irohConfigTest [-Pconfig=dir]; last line "# configtest PASS n/n"
 tasks.register('irohConfigTest', JavaExec) {
 	group = 'verification'

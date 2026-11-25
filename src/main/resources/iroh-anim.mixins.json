@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.elemore.iroh.mixin.anim",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ClientLevelAnimM"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

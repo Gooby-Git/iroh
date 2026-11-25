@@ -227,6 +227,21 @@ public abstract class Options {
         };
     }
 
+    /** The Animations tab (card FWA-1): master switch and radii, per-feature toggles, swing and easing. */
+    public static OptionBlock[] getAnimationOpts() {
+        return new OptionBlock[]{
+                block(IrohOptions.ANIM_ENABLED, IrohOptions.ANIM_DISTANCE, IrohOptions.ANIM_PERMANENT_DISTANCE, IrohOptions.ANIM_SPEED,
+                        IrohOptions.ANIM_EASING, IrohOptions.ANIM_REDSTONE),
+                block(IrohOptions.ANIM_DOORS, IrohOptions.ANIM_TRAPDOORS, IrohOptions.ANIM_FENCE_GATES, IrohOptions.ANIM_LEVERS,
+                        IrohOptions.ANIM_BUTTONS, IrohOptions.ANIM_REPEATERS),
+                block(IrohOptions.ANIM_CAULDRON, IrohOptions.ANIM_COMPOSTER, IrohOptions.ANIM_DRIPLEAF, IrohOptions.ANIM_REDSTONE_DUST,
+                        IrohOptions.ANIM_BOOKSHELF, IrohOptions.ANIM_CAMPFIRE, IrohOptions.ANIM_VAULT),
+                block(IrohOptions.ANIM_CHEST, IrohOptions.ANIM_SHULKER, IrohOptions.ANIM_JUKEBOX, IrohOptions.ANIM_LECTERN,
+                        IrohOptions.ANIM_BELL, IrohOptions.ANIM_END_FRAME),
+                block(IrohOptions.ANIM_LANTERN, IrohOptions.ANIM_CHAIN, IrohOptions.ANIM_SWING_INTENSITY, IrohOptions.ANIM_SWING_WEATHER)
+        };
+    }
+
     public static OptionBlock[] getAdvancedOpts() {
         var devices = IntStream.range(-1, DeviceManager.suitableDevices.size()).boxed().toArray(Integer[]::new);
         Opt<Integer> dev = IrohOptions.DEVICE;

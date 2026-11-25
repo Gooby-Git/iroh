@@ -53,3 +53,11 @@ card P2-13 from https://github.com/xCollateral/VulkanMod branch dev (one Iroh co
   00f3013 "Fix 1 leak" (Icyllis Milica): vulkan/shader/Pipeline.java (descriptor set handles in a heap array).
   397186a "Fix out of stack memory error": vulkan/shader/Pipeline.java (descriptor set layout array off the MemoryStack).
   6b2db6e "Fix out of stack memory error on layout transitions": render/texture/SpriteUpdateUtil.java.
+
+Fancy World Animations (FWA), https://github.com/maDU59/FancyWorldAnimations
+  Copyright (c) maDU59_ and contributors. MIT License (full text in licenses/FWA-MIT.txt).
+  Files adapted (modified, see git history):
+    src/main/java/dev/elemore/iroh/anim/DefaultBlacklist.java  <- src/main/resources/assets/fwa/blacklist.json
+      (branch 1.21.1, commit 04ee2fb3): the default mod and block id lists, re-typed as Java data.
+  Nothing else is taken from FWA: the easing curves, pose maths, decider and settings are written fresh for Iroh from the
+  observed behaviour (the renderer of FWA is not ported).

@@ -29,6 +29,38 @@ public final class PackMigration {
         sodiumExtra(dir.resolve("sodium-extra-options.json"), c, log);
         iris(dir.resolve("iris.properties"), c, log);
         cullFewerLeaves(dir.resolve("cull-fewer-leaves.toml"), c, log);
+        fwa(dir.resolve("fwa.json"), c, log);
+    }
+
+    /**
+     * FWA-1: Fancy World Animations' config/fwa.json (values are strings) seeds the Animations tab: the two radii and the
+     * lantern / chain switches (FWA-PLAN section 6: imported values win over Iroh's defaults). Run once: on the first run
+     * and for an iroh.json that has no animation keys yet. The old file is read, never changed.
+     */
+    public static void fwa(Path f, Config c, List<String> log) {
+        JsonObject j = readJson(f, log);
+        if (j == null) return;
+        Integer d = intOf(j, "animation_render_distance");
+        if (d != null) { c.animDistance = Math.max(8, Math.min(128, d)); log.add("fwa animation_render_distance " + d + " -> animDistance " + c.animDistance); }
+        d = intOf(j, "infinite_animation_render_distance");
+        if (d != null) { c.animPermanentDistance = Math.max(8, Math.min(128, d)); log.add("fwa infinite_animation_render_distance " + d + " -> animPermanentDistance " + c.animPermanentDistance); }
+        Boolean b = boolOf(j, "lantern_state");
+        if (b != null) { c.animLantern = b; log.add("fwa lantern_state -> animLantern " + b); }
+        b = boolOf(j, "chain_state");
+        if (b != null) { c.animChain = b; log.add("fwa chain_state -> animChain " + b); }
+    }
+
+    private static Integer intOf(JsonObject j, String k) {
+        JsonElement e = j.get(k);
+        if (e == null || e.isJsonNull()) return null;
+        try { return (int) Math.round(Double.parseDouble(e.getAsString().trim())); } catch (RuntimeException x) { return null; }
+    }
+
+    private static Boolean boolOf(JsonObject j, String k) {
+        JsonElement e = j.get(k);
+        if (e == null || e.isJsonNull()) return null;
+        String v = e.getAsString().trim();
+        return v.equalsIgnoreCase("true") ? Boolean.TRUE : v.equalsIgnoreCase("false") ? Boolean.FALSE : null;
     }
 
     private static JsonObject readJson(Path f, List<String> log) {
