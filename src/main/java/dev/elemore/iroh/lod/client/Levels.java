@@ -39,6 +39,15 @@ public record Levels(float[] start, float[] end, int count, float band, int dist
         return of(distance, rd, (int) Math.min(1 << 20, detail * zoom), (int) Math.round(blend * zoom));
     }
 
+    /**
+     * RQ-VL5-a: the same view with the full-detail window divided by {@code div} (never under the render distance + 64):
+     * level 0 shrinks, every ring moves in and the coarser levels cover the gap; the horizon distance is unchanged.
+     */
+    public Levels withDetailDiv(int div) {
+        if (div <= 1) return this;
+        return of(distance, rd, Math.max(rd + 64, detail / div), blend);
+    }
+
     /** Same windows (records compare arrays by reference, so equals() would always say no). */
     public boolean same(Levels o) {
         return o != null && distance == o.distance && count == o.count && band == o.band

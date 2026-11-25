@@ -75,6 +75,17 @@ public final class LodClient implements AutoCloseable {
     private int relocateTo = -1;
     /** Debug / tests: the sections the last shed episode evicted by priority (not the relocated ones). */
     public final List<SectionKey> lastShed = new ArrayList<>();
+    /**
+     * RQ-VL5-a (owner option A): elastic step 1 halves the full-detail window (1 = full, 2 = halved) so the horizon stays;
+     * step 2 is the coarsest / farthest eviction of {@link #shedTo}. Restored once the elastic limit has fully relaxed and
+     * {@link #RESTORE_QUIET_MS} passed without pressure (the limit grows back slowly, so this does not flap).
+     */
+    private volatile int detailDiv = 1;
+    /** Off = skip step 1 (straight to farthest eviction, the pre-RQ-VL5-a behaviour; tests and a debug switch). */
+    public volatile boolean windowStep = true;
+    public static final long RESTORE_QUIET_MS = 30_000;
+    private Levels effSource, effLevels;
+    private int effDiv;
     private long frame;
     private boolean closed;
     public long uploaded, uploadedBytes, evicted, dropped, skipped, shedEvicted, relocated, sheds;
@@ -132,13 +143,18 @@ public final class LodClient implements AutoCloseable {
         heap.beginFrame();
         if (relocateTo >= 0 && heap.liveChunks() <= relocateTo) { // the high chunks are gone: reload what was moved out
             relocateTo = -1;
+            heap.allocChunkLimit = Integer.MAX_VALUE;
             residency.replan = true;
         }
         while (!retiring.isEmpty() && (Long) retiring.peekFirst()[0] + framesInFlight <= frame)
             slices.release((ResidencySlices.Slice) retiring.pollFirst()[1]);
         residency.camX = camX;
         residency.camZ = camZ;
-        residency.levels = levels;
+        if (detailDiv > 1 && !budget.shrunk() && nowMs - budget.lastPressure() >= RESTORE_QUIET_MS) {
+            detailDiv = 1; // pressure is over: the full-detail window comes back (the planner loads the rings out again)
+            residency.replan = true;
+        }
+        residency.levels = effective(levels);
 
         long fixed = sink.fixedBytes();
         long s = shedRequest;
@@ -194,11 +210,50 @@ public final class LodClient implements AutoCloseable {
         evicted++;
     }
 
-    /** A pressure episode: lower the elastic limit by {@code excess} and shed down to it. */
+    /** The levels the planner (and, once the renderer asks, the draw) use now: {@code levels} with the pressure step applied. */
+    public Levels effective(Levels levels) {
+        int d = detailDiv;
+        if (d <= 1 || levels == null) return levels;
+        if (levels != effSource || d != effDiv) { // one instance per source: the planner replans on identity change
+            effSource = levels;
+            effDiv = d;
+            effLevels = levels.withDetailDiv(d);
+        }
+        return effLevels;
+    }
+
+    /** 1 = full-detail window, 2 = halved by memory pressure (RQ-VL5-a). */
+    public int detailDiv() {
+        return detailDiv;
+    }
+
+    /**
+     * A pressure episode: lower the elastic limit by {@code excess}, first halve the full-detail window (evicting what the
+     * halved plan no longer wants: the horizon stays), then shed coarsest / farthest only for what is still over.
+     */
     private void shed(long excess, double camX, double camZ, long nowMs) {
         sheds++;
         long limit = budget.pressure(excess, held(), nowMs);
         limit = Math.min(limit, budget.limit(memory, userBudgetMiB.getAsInt(), held()));
+        Levels lv = residency.levels;
+        if (windowStep && detailDiv == 1 && lv != null) {
+            detailDiv = 2;
+            Levels half = effective(lv);
+            if (half.same(lv)) detailDiv = 1; // the window cannot shrink any more: straight to step 2
+            else {
+                residency.levels = half;
+                residency.replan = true;
+                lastShed.clear();
+                for (SectionKey k : new ArrayList<>(heap.placements().keySet())) {
+                    double[] r = Residency.range(k, camX, camZ);
+                    if (k.level() >= half.count() || r[1] < half.loadFrom(k.level()) || r[0] > half.loadTo(k.level())) {
+                        evictOne(k);
+                        residency.known.remove(k);
+                        shedEvicted++;
+                    }
+                }
+            }
+        }
         shedTo(limit, camX, camZ);
     }
 
@@ -247,7 +302,10 @@ public final class LodClient implements AutoCloseable {
             relocated++;
         }
         // reloading now would find the high chunks still held (freed spans wait the reuse delay): plan again once they are freed
-        if (!move.isEmpty()) relocateTo = keepChunks;
+        if (!move.isEmpty()) {
+            relocateTo = keepChunks;
+            heap.allocChunkLimit = keepChunks; // sections loaded meanwhile (the window step's rings) must not refill the draining chunks
+        }
     }
 
     /** Wall-clock ms of the last shed episode. */

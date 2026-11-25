@@ -98,6 +98,9 @@ public final class ResidencyHeap {
         freeEmptyChunks();
     }
 
+    /** RQ-VL5-a: while a shrink drains the chunks from this index up, new spans go only into the chunks below it (default: all). */
+    public volatile int allocChunkLimit = Integer.MAX_VALUE;
+
     /**
      * A span for {@code bytes} of {@code key} (a key already placed is freed first: an update), or null when no chunk has
      * room and a new one is over {@code limitBytes} (what the LOD may hold in all), refused by the gate, refused by the
@@ -106,7 +109,7 @@ public final class ResidencyHeap {
     public Span alloc(SectionKey key, int bytes, long limitBytes) {
         free(key);
         int units = Math.max(1, (bytes + UNIT - 1) / UNIT);
-        for (int i = 0; i < chunks.size(); i++) {
+        for (int i = 0, n = Math.min(chunks.size(), allocChunkLimit); i < n; i++) {
             Chunk c = chunks.get(i);
             if (c == null) continue;
             int u = c.spans.alloc(units);

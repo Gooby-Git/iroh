@@ -68,6 +68,11 @@ public final class ResidencyBudget {
         elastic = grown >= (8192L << 20) ? Long.MAX_VALUE : grown; // past the largest possible LOD budget: no elastic limit
     }
 
+    /** Time of the last guard pressure call (RQ-VL5-a: the full-detail window is restored only after a quiet period). */
+    public synchronized long lastPressure() {
+        return lastPressure;
+    }
+
     public synchronized long elastic() {
         return elastic;
     }

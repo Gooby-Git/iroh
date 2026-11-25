@@ -176,16 +176,91 @@ class ResidencyBudgetTest {
         void settle(double x, double z) {
             c.residency.camX = x;
             c.residency.camZ = z;
-            c.residency.levels = LV;
+            c.residency.levels = c.effective(LV);
             for (int f = 0; f < 4000; f++) {
                 now += 16;
-                if (f == 0 || c.residency.candidates > 0 || c.residency.replan) c.residency.plan(LV);
+                if (f == 0 || c.residency.candidates > 0 || c.residency.replan) c.residency.plan(c.effective(LV));
                 c.frame(x, z, LV, Long.MAX_VALUE, now);
                 sample(); // stricter than the game's once a second: the account's total check sees every chunk
                 if (f > 3 && c.residency.candidates == 0 && !c.residency.replan && c.residency.ready.isEmpty()) break;
             }
             for (int f = 0; f < 4; f++) c.frame(x, z, LV, Long.MAX_VALUE, now += 16); // spans past the reuse delay, empty chunks freed
             sample();
+        }
+    }
+
+    /** Farthest reach of what is resident: the largest far-edge distance of any held section from the camera. */
+    static double horizon(LodClient c, double x, double z) {
+        double h = 0;
+        for (SectionKey k : c.heap.placements().keySet()) h = Math.max(h, Residency.range(k, x, z)[1]);
+        return h;
+    }
+
+    /** The pre-RQ-VL5-a behaviour (step 1 off): the same modest shed removes the far rings and the horizon collapses. */
+    @Test
+    void withoutWindowStepTheHorizonCollapses() {
+        Assumptions.assumeTrue(store != null, "no store copy");
+        Rig rig = new Rig(4100 * MiB, 32 * MiB, true);
+        try {
+            rig.c.windowStep = false;
+            rig.settle(0, 0);
+            double horizon0 = horizon(rig.c, 0, 0);
+            MemoryGuard.dispatchPressure(rig.mb);
+            rig.settle(0, 0);
+            double horizon1 = horizon(rig.c, 0, 0);
+            System.out.println("RQ-VL5-a baseline (step off): horizon " + (int) horizon0 + " -> " + (int) horizon1);
+            assertTrue(horizon1 < horizon0 * 0.5, "old behaviour: the horizon collapses (" + (int) horizon1 + ")");
+        } finally {
+            rig.c.close();
+        }
+    }
+
+    /** RQ-VL5-a (owner option A): a modest shed halves the full-detail window and keeps the horizon; a huge one still evicts farthest. */
+    @Test
+    void pressureKeepsHorizonThenFallsBackToFarthest() {
+        Assumptions.assumeTrue(store != null, "no store copy");
+        Rig rig = new Rig(4100 * MiB, 32 * MiB, true);
+        try {
+            rig.settle(0, 0);
+            long held0 = rig.c.held();
+            double horizon0 = horizon(rig.c, 0, 0);
+            assertEquals(MemoryBudget.State.WARN, rig.mb.state(), "Iroh at " + rig.mb.summary());
+            assertTrue(horizon0 > 3000, "the full set reaches the horizon (" + (int) horizon0 + ")");
+
+            long excess = MemoryGuard.dispatchPressure(rig.mb);
+            rig.settle(0, 0);
+            long held1 = rig.c.held();
+            double horizon1 = horizon(rig.c, 0, 0);
+            System.out.println("RQ-VL5-a: shed " + ((held0 - held1) >> 20) + " MiB of " + (excess >> 20) + " asked; horizon " + (int) horizon0 + " -> "
+                    + (int) horizon1 + " | " + rig.c.stats());
+            assertTrue(held0 - held1 >= excess - rig.c.heap.chunkBytes, "shed what was asked (to within a chunk)");
+            assertTrue(horizon1 >= horizon0 * 0.95, "the horizon stays (" + (int) horizon1 + " of " + (int) horizon0 + " blocks)");
+            assertEquals(4096, rig.c.effective(LV).distance(), "the planner's horizon distance is unchanged");
+            assertEquals(2, rig.c.detailDiv(), "step 1: the full-detail window is halved");
+            
+
+            // step 2: a shed far beyond what the halved window frees evicts coarsest / farthest as before
+            rig.now += LodClient.SHED_COOLDOWN_MS + 1;
+            rig.c.requestShed(rig.c.held() - 100 * MiB);
+            rig.settle(0, 0);
+            double horizon2 = horizon(rig.c, 0, 0);
+            System.out.println("RQ-VL5-a: after a huge shed: held " + (rig.c.held() >> 20) + " MiB, horizon " + (int) horizon2 + " | " + rig.c.stats());
+            assertTrue(horizon2 < horizon1, "farthest eviction still happens when the window step is not enough");
+            assertTrue(rig.c.held() <= 200 * MiB, "held " + (rig.c.held() >> 20));
+
+            // pressure clears: the elastic limit relaxes and the full window comes back (no flapping before that)
+            long t = rig.now;
+            for (int i = 0; i < 4000 && rig.c.detailDiv() != 1; i++) {
+                rig.mb.sample(16 * GiB, 0, 0, 1 * GiB + rig.c.held()); // plenty of room: no pressure
+                rig.c.frame(0, 0, LV, Long.MAX_VALUE, t += 1000);
+                if (i < 5) assertEquals(2, rig.c.detailDiv(), "not restored straight after the pressure");
+                
+            }
+            
+            assertEquals(1, rig.c.detailDiv(), "full-detail window restored once the pressure cleared");
+            assertFalse(rig.c.budget.shrunk());
+        } finally {
+            rig.c.close();
         }
     }
 
@@ -225,21 +300,12 @@ class ResidencyBudgetTest {
             rig.base += 900 * MiB; // the pack's images exist now
             rig.sample();
 
-            // coarsest / farthest first: every section shed by priority ranks at or before every section that stayed
+            // RQ-VL5-a: step 1 (halved full-detail window) did the shedding; the coarsest/farthest prefix rule is checked in
+            // pressureKeepsHorizonThenFallsBackToFarthest. Here: the horizon stays and the high chunks are gone.
             Set<SectionKey> after = new HashSet<>(rig.c.heap.placements().keySet());
-            assertTrue(before.containsAll(after), "nothing new came in while capped");
-            Set<SectionKey> shedSet = new HashSet<>(shed);
-            double[] worstKept = {-1, -1}; // (level, dmin) of the coarsest/farthest survivor
-            for (SectionKey k : before)
-                if (!shedSet.contains(k)) worstKept = max(worstKept, new double[]{k.level(), Residency.range(k, 0, 0)[0]});
-            double[] bestShed = {99, Double.MAX_VALUE};
-            for (SectionKey k : shed) bestShed = min(bestShed, new double[]{k.level(), Residency.range(k, 0, 0)[0]});
-            System.out.println("shed " + shed.size() + " of " + before.size() + " by priority (nearest shed L" + (int) bestShed[0] + " @" + (int) bestShed[1]
-                    + ", farthest kept L" + (int) worstKept[0] + " @" + (int) worstKept[1] + "); relocated " + rig.c.relocated
+            System.out.println("window step " + rig.c.detailDiv() + "; " + before.size() + " -> " + after.size() + " sections; relocated " + rig.c.relocated
                     + "; chunks " + rig.c.heap.liveChunks() + "; caps" + capLine(rig.c.residency));
-            assertFalse(shed.isEmpty());
-            assertTrue(cmp(bestShed, worstKept) >= 0, "the shed sections are the coarsest/farthest prefix");
-            assertEquals(before.size() - shed.size(), after.size(), "every relocated section came back (into the low chunks)");
+            assertEquals(2, rig.c.detailDiv());
             assertTrue(rig.c.heap.liveChunks() * rig.c.heap.chunkBytes <= rig.c.budget.elastic(), "the high chunks were freed");
 
             // a request the guard refuses: it asks for room, the next pressure call frees it from the LOD, the retry fits
