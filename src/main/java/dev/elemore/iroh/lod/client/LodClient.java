@@ -40,6 +40,11 @@ public final class LodClient implements AutoCloseable {
         /** Device bytes of the renderer's fixed objects (slot table, quad heap, lists, targets), counted in the LOD limit. */
         long fixedBytes();
 
+        /** VL-6: whether the renderer can take {@code key} now (a free section slot); false = dropped like a heap refusal. */
+        default boolean accepts(SectionKey key) {
+            return true;
+        }
+
         Sink NONE = new Sink() {
             @Override public void upload(ResidencySlices.Slice slice, ResidencyHeap.Span span) {}
             @Override public void evict(SectionKey key, ResidencyHeap.Span span) {}
@@ -163,7 +168,7 @@ public final class LodClient implements AutoCloseable {
                 continue;
             }
             ResidencyHeap.Span old = heap.span(k);
-            ResidencyHeap.Span span = heap.alloc(k, sl.length, heapLimit);
+            ResidencyHeap.Span span = sink.accepts(k) ? heap.alloc(k, sl.length, heapLimit) : null; // VL-6: no slot = no room
             if (span == null) {
                 dropped++;
                 slices.release(sl);

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
+#version 460
+// Vulkan port of hiz_down.comp: one pyramid step in the float buffer (each texel keeps the FARTHEST of the texels under
+// it, an odd edge takes the extra row or column), so a test against it can only say "maybe visible".
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(std430, binding = 32) buffer VkHiz { float vkHiz[]; };
+uniform ivec2 srcSize;
+uniform ivec2 dstSize;
+uniform int srcBase;
+uniform int dstBase;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= dstSize.x || p.y >= dstSize.y) return;
+    ivec2 s0 = p * 2;
+    ivec2 s1 = min(s0 + 1 + ivec2(equal(p, dstSize - 1)) * (srcSize & 1), srcSize - 1);
+    float m = 0.0;
+    for (int y = s0.y; y <= s1.y; y++)
+        for (int x = s0.x; x <= s1.x; x++) m = max(m, vkHiz[srcBase + y * srcSize.x + x]);
+    vkHiz[dstBase + p.y * dstSize.x + p.x] = m;
+}

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
+#version 460
+// Back-to-front order for the water draws: a bitonic sort of up to 4096 commands in one workgroup's shared memory.
+// Past 4096 the rest stay unsorted after the sorted ones (never seen in practice: one command per section).
+layout(local_size_x = 1024) in;
+struct Cmd { uint count, instances, firstIndex, baseVertex, baseInstance; };
+layout(std430, binding = 12) readonly buffer Unsorted { uint n; uint u1, u2, u3; Cmd cmds[]; };
+layout(std430, binding = 14) readonly buffer Keys { float keys[]; };
+layout(std430, binding = 15) writeonly buffer Sorted { uint sn; uint s1, s2, s3; Cmd sorted[]; };
+
+shared float k[4096];
+shared uint v[4096];
+shared uint tie[4096];
+
+// Farther first; equal distances by section slot, so the order is the same whichever other draws are in the list.
+bool before(uint i, uint j) {
+    return k[i] > k[j] || k[i] == k[j] && tie[i] < tie[j];
+}
+
+void main() {
+    uint count = n, t = gl_LocalInvocationID.x;
+    uint m = min(count, 4096u);
+    uint pow2 = 1u;
+    while (pow2 < m) pow2 <<= 1u;
+    for (uint i = t; i < pow2; i += 1024u) {
+        k[i] = i < m ? keys[i] : -1.0; // padding sorts last
+        v[i] = i;
+        tie[i] = i < m ? cmds[i].baseInstance : 0xFFFFFFFFu;
+    }
+    barrier();
+    for (uint size = 2u; size <= pow2; size <<= 1u) {
+        for (uint stride = size >> 1u; stride > 0u; stride >>= 1u) {
+            for (uint i = t; i < pow2; i += 1024u) {
+                uint j = i ^ stride;
+                if (j > i) {
+                    bool forward = (i & size) == 0u;
+                    bool swap = forward ? before(j, i) : before(i, j);
+                    if (swap) {
+                        float tk = k[i]; k[i] = k[j]; k[j] = tk;
+                        uint tv = v[i]; v[i] = v[j]; v[j] = tv;
+                        uint tt = tie[i]; tie[i] = tie[j]; tie[j] = tt;
+                    }
+                }
+            }
+            barrier();
+        }
+    }
+    for (uint i = t; i < m; i += 1024u) sorted[i] = cmds[v[i]];
+    for (uint i = m + t; i < count; i += 1024u) sorted[i] = cmds[i];
+    if (t == 0u) sn = count;
+}

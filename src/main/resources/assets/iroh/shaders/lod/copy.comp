@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
+#version 460
+// Pass 3 of 3: moves each (job, direction)'s quads from scratch into the section's pages.
+layout(local_size_x = 64) in;
+#include "common.glsl"
+
+layout(std430, binding = 5) readonly buffer Jobs { uint jobCount; uint jobs[]; };
+layout(std430, binding = 6) readonly buffer Scratch { uvec2 scratch[]; };
+layout(std430, binding = 7) readonly buffer Counts { uint counts[]; };
+
+void put(uint slot, uint q, uvec2 v) {
+    uint page = pageTable[slot * PAGES_PER_SECTION + (q >> PAGE_SHIFT)];
+    quads[page * PAGE_QUADS + (q & (PAGE_QUADS - 1u))] = v;
+}
+
+void main() {
+    uint g = gl_WorkGroupID.x;
+    uint slot = jobs[g / 6u];
+    if ((secWord(slot, 5u) & F_MESHED) == 0u) return;
+    uint nO = counts[g * 4u], nT = counts[g * 4u + 1u];
+    uint dO = counts[g * 4u + 2u], dT = counts[g * 4u + 3u];
+    uint region = g * SCRATCH_QUADS;
+    for (uint i = gl_LocalInvocationID.x; i < nO; i += 64u) put(slot, dO + i, scratch[region + i]);
+    for (uint i = gl_LocalInvocationID.x; i < nT; i += 64u) put(slot, dT + i, scratch[region + SCRATCH_QUADS - 1u - i]);
+}

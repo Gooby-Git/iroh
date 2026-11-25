@@ -445,7 +445,31 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
     @Override
     public void destroyBuffer(Object buffer) {
         VkBuf b = (VkBuf) buffer;
-        later.add(() -> freeBuf(b));
+        later.add(() -> {
+            mapped.remove(b);
+            freeBuf(b); // vkFreeMemory unmaps a host buffer implicitly
+        });
+    }
+
+    /** VL-6: host buffers' persistent mappings (vkMapMemory once, never unmapped before the free) */
+    private final java.util.Map<Object, ByteBuffer> mapped = new java.util.IdentityHashMap<>();
+
+    @Override
+    public Object createHostBuffer(long bytes) {
+        VkBuf b = buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        try (MemoryStack s = stackPush()) {
+            PointerBuffer pp = s.mallocPointer(1);
+            check(vkMapMemory(device, ((Mem) b.alloc()).memory(), 0, bytes, 0, pp), "vkMapMemory host buffer");
+            mapped.put(b, MemoryUtil.memByteBuffer(pp.get(0), (int) bytes));
+        }
+        return b;
+    }
+
+    @Override
+    public ByteBuffer hostMemory(Object hostBuffer) {
+        ByteBuffer m = mapped.get(hostBuffer);
+        if (m == null) throw new IllegalArgumentException("not a live host buffer");
+        return m;
     }
 
     @Override

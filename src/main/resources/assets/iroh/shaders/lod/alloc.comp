@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
+#version 460
+// Pass 2 of 3: one invocation hands out quad-heap pages for the whole batch, so pushes and pops never race.
+// Releases first (evicted slots, then the old pages of every remeshed slot), then allocations.
+layout(local_size_x = 1) in;
+#include "common.glsl"
+
+layout(std430, binding = 4) buffer FreeRing { uint head; uint tail; uint capacity; uint failures; uint ring[]; };
+layout(std430, binding = 5) readonly buffer Jobs { uint jobCount; uint jobs[]; };
+layout(std430, binding = 7) buffer Counts { uint counts[]; };
+layout(std430, binding = 10) readonly buffer Releases { uint releaseCount; uint releases[]; };
+
+void release(uint slot) {
+    uint n = sections[slot * SECTION_WORDS + 20u];
+    for (uint i = 0u; i < n; i++) ring[(tail + i) % capacity] = pageTable[slot * PAGES_PER_SECTION + i];
+    tail += n;
+    sections[slot * SECTION_WORDS + 20u] = 0u;
+    for (uint g = 12u; g < 20u; g++) sections[slot * SECTION_WORDS + g] = 0u;
+    sections[slot * SECTION_WORDS + 5u] &= ~(F_MESHED | F_FAILED);
+}
+
+void main() {
+    for (uint i = 0u; i < releaseCount; i++) release(releases[i]);
+    for (uint j = 0u; j < jobCount; j++) release(jobs[j]);
+    for (uint j = 0u; j < jobCount; j++) {
+        uint slot = jobs[j];
+        uint base = slot * SECTION_WORDS;
+        uint at = 0u;
+        for (uint d = 0u; d < 6u; d++) {
+            sections[base + 12u + d] = at;
+            counts[(j * 6u + d) * 4u + 2u] = at;
+            at += counts[(j * 6u + d) * 4u];
+        }
+        sections[base + 18u] = at;
+        for (uint d = 0u; d < 6u; d++) {
+            counts[(j * 6u + d) * 4u + 3u] = at;
+            at += counts[(j * 6u + d) * 4u + 1u];
+        }
+        sections[base + 19u] = at;
+        uint pages = (at + PAGE_QUADS - 1u) >> PAGE_SHIFT;
+        if (pages > PAGES_PER_SECTION || tail - head < pages) {
+            failures++;
+            for (uint g = 12u; g < 20u; g++) sections[base + g] = 0u;
+            sections[base + 5u] |= F_FAILED;
+            continue;
+        }
+        for (uint p = 0u; p < pages; p++) pageTable[slot * PAGES_PER_SECTION + p] = ring[(head + p) % capacity];
+        head += pages;
+        sections[base + 20u] = pages;
+        sections[base + 5u] |= F_MESHED;
+    }
+}

@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
+#version 460
+// Pass 1 of 3: greedy faces. One workgroup per (job, face direction), one invocation per 32 x 32 slice.
+// Opaque quads fill the job's scratch region from the front, translucent ones from the back.
+// Must match com.vista.mesh.CpuMesher exactly (checked by /vistac selftest).
+layout(local_size_x = 32) in;
+#include "common.glsl"
+
+layout(std430, binding = 5) readonly buffer Jobs { uint jobCount; uint jobs[]; };
+layout(std430, binding = 6) writeonly buffer Scratch { uvec2 scratch[]; };
+layout(std430, binding = 7) buffer Counts { uint counts[]; }; // per job*6+dir: [opaque, translucent, dstOpaque, dstTranslucent]
+
+shared uint countO, countT;
+
+const uint OPEN_AIR_CELL = 15u << 16u;
+
+uint slotOf;
+uint dirG, axisG;
+bool posG;
+
+// Cell at slice coordinates, reaching into the neighbour section across the slice axis only.
+uint cellSUV(int s, uint u, uint v) {
+    uint slot = slotOf;
+    if (s < 0 || s > 31) {
+        uint nb = secWord(slotOf, 6u + (axisG * 2u + (s > 31 ? 1u : 0u)));
+        if (nb == NO_SLOT) return OPEN_AIR_CELL;
+        slot = nb;
+        s = s < 0 ? 31 : 0;
+    }
+    uint us = uint(s);
+    if (axisG == 0u) return cellAt(slot, us, v, u);      // X faces: u = z, v = y
+    if (axisG == 1u) return cellAt(slot, u, us, v);      // Y faces: u = x, v = z
+    return cellAt(slot, u, v, us);                       // Z faces: u = x, v = y
+}
+
+// 0 no face, 1 opaque face, 2 translucent face; key = material | light << 16 | biome << 24
+uint faceAt(int s, uint u, uint v, out uint key) {
+    key = 0u;
+    uint a = cellSUV(s, u, v);
+    uint ca = meshClass(a & 0xFFFFu);
+    if (ca == 0u) return 0u;
+    uint b = cellSUV(s + (posG ? 1 : -1), u, v);
+    uint cb = meshClass(b & 0xFFFFu);
+    uint ka = canonical(a & 0xFFFFu);
+    bool visible;
+    if (ca == 1u) visible = cb != 1u;
+    else if (ca == 2u) visible = cb == 0u || cb == 3u || (cb == 2u && canonical(b & 0xFFFFu) != ka);
+    else visible = cb == 0u;
+    if (!visible) return 0u;
+    // Merge key: what the face looks like. Biome only matters for tinted blocks.
+    key = ka | (((b >> 16u) & 0xFFu) << 16u) | (tinted(ka) ? (a & 0xFF000000u) : 0u);
+    return ca == 3u ? 2u : 1u;
+}
+
+void emit(uint region, uint kind, uint u, uint v, uint s, uint w, uint h, uint key) {
+    uvec2 q = uvec2(u | (v << 5u) | (s << 10u) | ((w - 1u) << 15u) | ((h - 1u) << 20u) | (dirG << 25u), key);
+    if (kind == 1u) scratch[region + atomicAdd(countO, 1u)] = q;
+    else scratch[region + SCRATCH_QUADS - 1u - atomicAdd(countT, 1u)] = q;
+}
+
+void main() {
+    uint job = gl_WorkGroupID.x / 6u;
+    dirG = gl_WorkGroupID.x % 6u;
+    axisG = dirG >> 1u;
+    posG = (dirG & 1u) == 1u;
+    slotOf = jobs[job];
+    uint s = gl_LocalInvocationID.x;
+    if (gl_LocalInvocationID.x == 0u) { countO = 0u; countT = 0u; }
+    barrier();
+
+    uint region = gl_WorkGroupID.x * SCRATCH_QUADS;
+    for (uint kind = 1u; kind <= 2u; kind++) {
+        uint rows[32];
+        for (uint v = 0u; v < 32u; v++) {
+            uint r = 0u, k;
+            for (uint u = 0u; u < 32u; u++) if (faceAt(int(s), u, v, k) == kind) r |= 1u << u;
+            rows[v] = r;
+        }
+        for (uint v = 0u; v < 32u; v++) {
+            while (rows[v] != 0u) {
+                uint u0 = uint(findLSB(rows[v]));
+                uint key0;
+                faceAt(int(s), u0, v, key0);
+                uint u1 = u0 + 1u, k;
+                while (u1 < 32u && (rows[v] & (1u << u1)) != 0u) {
+                    faceAt(int(s), u1, v, k);
+                    if (k != key0) break;
+                    u1++;
+                }
+                uint w = u1 - u0;
+                uint m = (w == 32u ? 0xFFFFFFFFu : ((1u << w) - 1u)) << u0;
+                uint h = 1u;
+                while (v + h < 32u && (rows[v + h] & m) == m) {
+                    bool same = true;
+                    for (uint u = u0; u < u1 && same; u++) {
+                        faceAt(int(s), u, v + h, k);
+                        same = k == key0;
+                    }
+                    if (!same) break;
+                    h++;
+                }
+                for (uint i = 0u; i < h; i++) rows[v + i] &= ~m;
+                emit(region, kind, u0, v, s, w, h, key0);
+            }
+        }
+    }
+    barrier();
+    if (gl_LocalInvocationID.x == 0u) {
+        counts[gl_WorkGroupID.x * 4u] = countO;
+        counts[gl_WorkGroupID.x * 4u + 1u] = countT;
+    }
+}

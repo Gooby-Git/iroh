@@ -253,6 +253,24 @@ public final class IrohGpuDevice extends VkGpuDevice {
         ((Buffer) ((VkBuf) buffer).alloc()).scheduleFree();
     }
 
+    /** VL-6: persistently mapped host-coherent memory (VulkanMod maps HOST_MEM buffers at creation; freed with the epoch). */
+    @Override
+    public Object createHostBuffer(long bytes) {
+        Buffer b = new Buffer(org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryTypes.HOST_MEM);
+        b.createBuffer(bytes);
+        if (b.getDataPtr() == 0) {
+            b.scheduleFree();
+            throw new IllegalStateException("api4 host buffer: HOST_MEM is not mappable on this device");
+        }
+        return new VkBuf(b.getId(), bytes, b);
+    }
+
+    @Override
+    public ByteBuffer hostMemory(Object hostBuffer) {
+        VkBuf v = (VkBuf) hostBuffer;
+        return org.lwjgl.system.MemoryUtil.memByteBuffer(((Buffer) v.alloc()).getDataPtr(), (int) v.size());
+    }
+
     @Override
     public void upload(Object buffer, long offset, ByteBuffer src) {
         // pre-frame: submitted at endFrame (StagingBuffer.flushConsumers) BEFORE the frame submit, which waits on it

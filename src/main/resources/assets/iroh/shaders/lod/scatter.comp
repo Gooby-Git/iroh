@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
+#version 460
+// Applies one frame's section-table writes in a single dispatch (was one glNamedBufferSubData per field: thousands of
+// tiny copies per frame, each a command + barrier under zink). staging[base + 2i] = word index, [base + 2i + 1] = value.
+// Indices are unique within a batch (the CPU keeps the last value written to each word).
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer Sections { uint sections[]; };
+layout(std430, binding = 12) readonly buffer Staging { uint staging[]; };
+uniform uint base;
+uniform uint count;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= count) return;
+    sections[staging[base + 2u * i]] = staging[base + 2u * i + 1u];
+}

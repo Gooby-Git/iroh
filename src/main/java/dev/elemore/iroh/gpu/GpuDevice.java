@@ -64,6 +64,25 @@ public interface GpuDevice {
     default void flushQueuedInFrame() {
     }
 
+    /**
+     * VL-6: a persistently mapped, host-visible + coherent buffer (TRANSFER_SRC) that the CPU writes and the frame copies
+     * from with {@link #copyInFrame} (Distant Terrain's upload slices: the native store writes packed sections straight
+     * into it). Freed with {@link #destroyBuffer} (deferred like every buffer).
+     */
+    default Object createHostBuffer(long bytes) {
+        throw new UnsupportedOperationException("host buffers");
+    }
+
+    /** The mapped memory of a {@link #createHostBuffer} buffer: a direct buffer valid until the buffer is destroyed. */
+    default ByteBuffer hostMemory(Object hostBuffer) {
+        throw new UnsupportedOperationException("host buffers");
+    }
+
+    /** VL-6: records a buffer-to-buffer copy into the frame command buffer now (only where {@link #inFrameCopyPossible}). */
+    default void copyInFrame(Object src, long srcOffset, Object dst, long dstOffset, long bytes) {
+        throw new UnsupportedOperationException("in-frame buffer copy");
+    }
+
 
     /** set 0: {@code storageBuffers} storage buffers, then {@code sampledTextures} combined image samplers (api 4.1). */
     Object createComputePipeline(String name, ByteBuffer spirv, int storageBuffers, int sampledTextures, int pushBytes);

@@ -260,6 +260,33 @@ public final class GpuCore {
         }
     }
 
+    /**
+     * VL-6: a persistently mapped host-visible buffer of the gpu layer (not part of the public api): the CPU writes
+     * {@link #memory()}, {@link GpuCore#copyFromHost} records a copy out of it into a device buffer. Counted in its owner's
+     * bytes like any buffer. The writer keeps a range untouched until the frames that copy it are done (Distant Terrain
+     * releases a slice {@code framesInFlight} frames after its copy).
+     */
+    public final class HostBuffer extends Res {
+        final Object dev;
+        private final ByteBuffer mem;
+
+        HostBuffer(Owner o, String name, long bytes, Object dev) {
+            super(o, name, bytes);
+            this.dev = dev;
+            this.mem = device.hostMemory(dev);
+        }
+
+        public long bytes() { return bytes; }
+
+        /** The mapped memory (a direct buffer, position 0, limit = size). Invalid after {@link #close}. */
+        public ByteBuffer memory() {
+            checkAlive();
+            return mem.duplicate().clear();
+        }
+
+        @Override void release() { device.destroyBuffer(dev); }
+    }
+
     final class Compute extends Res implements ComputePipelineHandle {
         final Object dev;
         final int storage, push, textures;
@@ -462,6 +489,47 @@ public final class GpuCore {
         } finally {
             if (d != src) MemoryUtil.memFree(d);
         }
+    }
+
+    /** VL-6: a host buffer of {@code bytes} for {@code ownerId}; null (with {@link #lastRefusal}) when its share would be exceeded. */
+    public HostBuffer createHostBuffer(String ownerId, String name, long bytes) {
+        Owner o = owner(ownerId);
+        if (bytes <= 0 || bytes > MAX_BUFFER_BYTES || (bytes & 3) != 0)
+            throw new IllegalArgumentException("host buffer size " + bytes + ": must be > 0, a multiple of 4, at most " + MAX_BUFFER_BYTES);
+        if (o.bytes + bytes > ownerShareBytes()) {
+            lastRefusal = ownerId + ": " + name + " (" + (bytes >> 20) + " MiB) would exceed its share " + (ownerShareBytes() >> 20) + " MiB (holds "
+                    + (o.bytes >> 20) + " MiB)";
+            return null;
+        }
+        return new HostBuffer(o, name, bytes, device.createHostBuffer(bytes));
+    }
+
+    /**
+     * VL-6: copies {@code [srcOffset, srcOffset + bytes)} of a host buffer into {@code dst} at {@code dstOffset}, in program
+     * order like {@link #upload}. Where a frame records and no pass is bound (FrameStage.BEFORE_MAIN_PASS) the copy is
+     * recorded in-stream straight from the mapped memory (no CPU copy; hazards tracked on {@code dst}) and the method returns
+     * true: the source range must stay untouched until this frame's GPU work is done. Anywhere else the bytes are copied now
+     * through {@link #upload} (its routes) and it returns false: the source range is free at once.
+     */
+    public boolean copyFromHost(HostBuffer src, long srcOffset, GpuBuffer dst, long dstOffset, long bytes) {
+        if (src == null || src.core() != this) throw new IllegalArgumentException("not a host buffer of this device");
+        src.checkAlive();
+        Buf b = buf(dst);
+        if (bytes <= 0 || (bytes & 3) != 0 || srcOffset < 0 || (srcOffset & 3) != 0 || srcOffset + bytes > src.bytes
+                || dstOffset < 0 || (dstOffset & 3) != 0 || dstOffset + bytes > b.bytes)
+            throw new IllegalArgumentException("copy " + bytes + " bytes from " + src.name + "@" + srcOffset + " into " + b.name + "@" + dstOffset
+                    + ": sizes and offsets in 4-byte units, inside both buffers");
+        drainDeferred();
+        if (!LEGACY_PREFRAME && device.frameRecording() && !apiPassOpen() && device.inFrameCopyPossible() && b.deferred == 0) {
+            routeCounts[ROUTE_IN_STREAM]++;
+            use(b, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, true);
+            flushBarrier();
+            device.copyInFrame(src.dev, srcOffset, b.dev, dstOffset, bytes);
+            b.inStreamWrite = true;
+            return true;
+        }
+        upload(dst, dstOffset, src.mem.slice((int) srcOffset, (int) bytes));
+        return false;
     }
 
     /** -Diroh.api4.upload=preframe: every upload pre-frame (the behaviour before UPLOAD-SYNC). Repro / A-B only. */

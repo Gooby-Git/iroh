@@ -403,6 +403,15 @@ public abstract class VkGpuDevice implements GpuDevice {
                 VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     }
 
+    /** VL-6: buffer-to-buffer copy recorded now; barriers are the caller's ({@link GpuCore#copyFromHost}). */
+    @Override
+    public void copyInFrame(Object src, long srcOffset, Object dst, long dstOffset, long bytes) {
+        try (MemoryStack s = stackPush()) {
+            vkCmdCopyBuffer(cmd(), ((VkBuf) src).buffer(), ((VkBuf) dst).buffer(),
+                    VkBufferCopy.calloc(1, s).srcOffset(srcOffset).dstOffset(dstOffset).size(bytes));
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------ timestamps
 
     private long[] queryPools;

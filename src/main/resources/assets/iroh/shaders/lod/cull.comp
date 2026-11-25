@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
+#version 460
+// Picks what to draw (DESIGN.md section 9), in three modes:
+//  phase 0 (A): sections visible last frame, no occlusion test; marks them drawn.
+//  phase 1 (B): every candidate is tested against the depth pyramid built from A's frame and the game's terrain; the
+//               result is next frame's visible set, and the visible ones A did not draw are drawn now. Water too.
+//  phase 2:     reference for /vistac culltest: everything that passes range, coverage and frustum, no occlusion.
+// Anything visible this frame is either drawn in A or passes B against depth holding only what is in front of it, so
+// the culling cannot show; the test is conservative (box corners, farthest-depth pyramid).
+layout(local_size_x = 64) in;
+#include "common.glsl"
+#include "frame.glsl"
+#include "coverage.glsl"
+
+struct Cmd { uint count, instances, firstIndex, baseVertex, baseInstance; };
+// Opaque lists are sorted coarsely front to back: one region of REGION commands per (level, distance bucket), BUCKETS
+// buckets across each level's window, a count per region in the header, drawn region by region nearest first, so nearer
+// LODs fill the depth before farther ones are shaded (early depth rejection instead of overdraw).
+#define BUCKETS 8u
+#define REGIONS 40u
+#define REGION 24576u
+layout(std430, binding = 11) buffer Opaque { uint opaqueCount[REGIONS]; Cmd opaque[]; };
+layout(std430, binding = 12) buffer Translucent { uint transCount; uint t1, t2, t3; Cmd trans[]; };
+layout(std430, binding = 14) writeonly buffer TransKeys { float transKeys[]; };
+// Opaque draws that may discard fragments (level crossfade bands, hand-off to real chunks); the rest go to `opaque`
+// and are drawn with early depth tests.
+layout(std430, binding = 16) buffer OpaqueDiscard { uint discardCount[REGIONS]; Cmd opaqueDiscard[]; };
+
+uniform uint slotCount;
+uniform uint phase;
+uniform vec4 planes[6];
+uniform mat4 viewProjN;      // ordinary (not reversed) camera-relative view-projection, for screen rectangles
+uniform sampler2D hiz;       // farthest view distance per texel, with mips
+uniform int hizLevels;
+uniform vec2 screen;
+uniform uint debugMode; // /vistac debug: 1 no frustum, 2 no level ring, 4 no coverage skip, 8 no facing test, 32 no occlusion (16: CPU frustum count in the log)
+
+#define V_VISIBLE 1u
+#define V_DRAWN 2u
+
+// True when every real section inside this level-0 section's box is drawn by the game: the LOD can be skipped.
+// sy: the level-0 section's y (32 blocks each from the dimension's bottom), so its real sections are 2 sy and 2 sy + 1.
+bool fullyCovered(vec3 lo, vec3 hi, int cx, int cz, int sy) {
+    vec3 far3 = max(abs(lo), abs(hi)) + 1.0;
+    if (dot(far3.xz, far3.xz) >= realRadius * realRadius || far3.y >= realRadius) return false;
+    for (int k = 0; k < 8; k++)
+        if (!sectionDrawn(cx + (k & 1), sy * 2 + ((k >> 1) & 1), cz + (k >> 2))
+                || sectionTakeover(cx + (k & 1), sy * 2 + ((k >> 1) & 1), cz + (k >> 2)) < 1.0) return false;
+    return true;
+}
+
+bool occluded(vec3 lo, vec3 hi) {
+    vec2 mn = vec2(1e9), mx = vec2(-1e9);
+    float nearest = 1e30;
+    for (int i = 0; i < 8; i++) {
+        vec3 c = vec3((i & 1) != 0 ? hi.x : lo.x, (i & 2) != 0 ? hi.y : lo.y, (i & 4) != 0 ? hi.z : lo.z);
+        vec4 clip = viewProjN * vec4(c, 1.0);
+        if (clip.w < 0.5) return false; // reaches the camera plane: call it visible
+        vec2 ndc = clip.xy / clip.w;
+        mn = min(mn, ndc);
+        mx = max(mx, ndc);
+        nearest = min(nearest, clip.w);
+    }
+    vec2 uv0 = clamp(mn * 0.5 + 0.5, 0.0, 1.0), uv1 = clamp(mx * 0.5 + 0.5, 0.0, 1.0);
+    vec2 px = (uv1 - uv0) * screen;
+    int level = clamp(int(ceil(log2(max(max(px.x, px.y), 1.0)))), 0, hizLevels - 1);
+    // Pixel -> texel must follow the pyramid's own reduction (texel i of level L holds pixels i * 2^L ..., the last one
+    // also the odd leftovers), not uv * size: with sizes that don't halve evenly that picked a neighbouring texel.
+    ivec2 sz = textureSize(hiz, level);
+    ivec2 p0 = min(ivec2(floor(uv0 * screen)) >> level, sz - 1);
+    ivec2 p1 = min(ivec2(floor(min(uv1 * screen, screen - 1.0))) >> level, sz - 1);
+    float far = 0.0;
+    for (int y = p0.y; y <= p1.y; y++)
+        for (int x = p0.x; x <= p1.x; x++) far = max(far, texelFetch(hiz, ivec2(x, y), level).r);
+    return nearest > far * 1.001 + 0.5;
+}
+
+void push(bool translucent, uint first, uint n, uint slot, float key, bool discards, uint region) {
+    if (n == 0u) return;
+    if (!translucent && discards) {
+        uint i = atomicAdd(discardCount[region], 1u);
+        if (i < REGION) opaqueDiscard[region * REGION + i] = Cmd(n * 6u, 1u, first * 6u, 0u, slot);
+    } else if (translucent) {
+        uint i = atomicAdd(transCount, 1u);
+        trans[i] = Cmd(n * 6u, 1u, first * 6u, 0u, slot);
+        transKeys[i] = key;
+    } else {
+        uint i = atomicAdd(opaqueCount[region], 1u);
+        if (i < REGION) opaque[region * REGION + i] = Cmd(n * 6u, 1u, first * 6u, 0u, slot);
+    }
+}
+
+void main() {
+    uint slot = gl_GlobalInvocationID.x;
+    if (slot >= slotCount) return;
+    uint base = slot * SECTION_WORDS;
+    uint flags = sections[base + 5u];
+    if ((flags & (F_RESIDENT | F_MESHED)) != (F_RESIDENT | F_MESHED)) return;
+    uint vis = sections[base + 21u];
+    if (phase == 0u && (vis & V_VISIBLE) == 0u) return;
+
+    uint level = sections[base + 3u];
+    bool candidate = int(level) < levelCount;
+    float span = float(sectionSpan(level));
+    vec3 lo = sectionRelMin(slot), hi = lo + vec3(span);
+    if (candidate) {
+        vec2 near2 = max(max(lo.xz, -hi.xz), vec2(0.0));
+        float dmin = length(near2);
+        float dmax = length(max(abs(lo.xz), abs(hi.xz)));
+        float from = level == 0u ? 0.0 : levelStart[level] - band * 0.5;
+        float to = int(level) == levelCount - 1 ? levelEnd[level] : levelEnd[level] + band * 0.5;
+        if (level == 2u && levelCount > 3 && boxTouchesPin(lo.xz, hi.xz)) to = levelEnd[levelCount - 1]; // landmark
+        candidate = (debugMode & 2u) != 0u || !(dmax < from || dmin > to);
+    }
+    if (candidate && level == 0u && (debugMode & 4u) == 0u
+            && fullyCovered(lo, hi, int(sections[base]) * 2, int(sections[base + 2u]) * 2, int(sections[base + 1u]))) candidate = false;
+    for (int i = 0; i < 6 && candidate && (debugMode & 1u) == 0u; i++) {
+        vec3 p = mix(lo, hi, greaterThanEqual(planes[i].xyz, vec3(0.0)));
+        if (dot(planes[i].xyz, p) + planes[i].w < 0.0) candidate = false;
+    }
+
+    bool draw = candidate;
+    if (phase == 1u) {
+        bool visible = candidate && ((debugMode & 32u) != 0u || !occluded(lo, hi));
+        sections[base + 21u] = visible ? V_VISIBLE : 0u;
+        draw = visible && (vis & V_DRAWN) == 0u;
+        if (visible) {
+            uint tFirst = sections[base + 18u];
+            push(true, tFirst, sections[base + 19u] - tFirst, slot, length((lo + hi) * 0.5), true, 0u);
+        }
+    } else if (phase == 0u) {
+        if (candidate) sections[base + 21u] = vis | V_DRAWN;
+    } else if (candidate) {
+        uint tFirst = sections[base + 18u];
+        push(true, tFirst, sections[base + 19u] - tFirst, slot, length((lo + hi) * 0.5), true, 0u);
+    }
+    if (!draw) return;
+
+    // Can any fragment of this section be discarded? Near a level boundary (dither) or, for level 0, near the real chunks.
+    vec2 n2 = max(max(lo.xz, -hi.xz), vec2(0.0));
+    float dn = length(n2), df = length(max(abs(lo.xz), abs(hi.xz)));
+    bool discards = level == 0u && dn < realRadius + 2.0;
+    if (int(level) + 1 < levelCount && df > levelEnd[level] - band * 0.5) discards = true;
+    if (level > 0u && dn < levelStart[level] + band * 0.5) discards = true;
+    if (level >= 2u && boxTouchesPin(lo.xz, hi.xz)) discards = true; // landmark edges: level 2 and 3 split per fragment
+
+    // front-to-back region: the level, then how far into its window the section's nearest point is
+    float from0 = level == 0u ? 0.0 : levelStart[level];
+    float t = (length(max(max(lo, -hi), vec3(0.0))) - from0) / max(levelEnd[level] - from0, 1.0);
+    uint region = min(level, 4u) * BUCKETS + uint(clamp(t * float(BUCKETS), 0.0, float(BUCKETS - 1u)));
+    bvec3 below = lessThan(lo, vec3(0.0)), above = greaterThan(hi, vec3(0.0));
+    for (uint d = 0u; d < 6u; d++) {
+        uint a = d >> 1u;
+        bool facing = (d & 1u) == 1u ? below[a] : above[a];
+        if (!facing && (debugMode & 8u) == 0u) continue;
+        uint first = sections[base + 12u + d];
+        push(false, first, sections[base + 13u + d] - first, slot, 0.0, discards, region);
+    }
+}
