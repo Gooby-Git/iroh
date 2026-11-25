@@ -28,7 +28,7 @@ public final class LodHost {
     private static LodSession session;
     private static String failure;
     private static long nextTry;
-    private static boolean reloadListener, stopListener;
+    private static boolean reloadListener, stopListener, chunkListener;
     private static String lastStartError;
 
     private LodHost() {}
@@ -51,6 +51,14 @@ public final class LodHost {
                 ServerStop.register();
             } catch (Throwable t) { // no Fabric lifecycle API: then the LOD server half is off too (LodMain checks it)
                 LOG.debug("Distant Terrain: no server-stop hook ({})", t.toString());
+            }
+        }
+        if (!chunkListener) {
+            chunkListener = true;
+            try {
+                ChunkHook.register();
+            } catch (Throwable t) { // no Fabric client chunk events: unloaded columns keep their mask until the section resets clear it
+                LOG.debug("Distant Terrain: no client chunk events ({})", t.toString());
             }
         }
         if (!reloadListener) {
@@ -182,6 +190,20 @@ public final class LodHost {
             event.register(early, server -> {
                 LodSession s = session;
                 if (s != null) s.stopReaders();
+            });
+        }
+    }
+
+    /** Client chunk load / unload for the hand-off mask (VL-7): an unload gives the column back to the LOD at once. Render thread. */
+    static final class ChunkHook {
+        static void register() {
+            net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
+                LodSession s = session;
+                if (s != null && s.level == level) LodSession.chunkLoaded(level, s.coverage, chunk.getPos().x, chunk.getPos().z);
+            });
+            net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+                LodSession s = session;
+                if (s != null && s.level == level) s.coverage.column(chunk.getPos().x, chunk.getPos().z, false, y -> false);
             });
         }
     }

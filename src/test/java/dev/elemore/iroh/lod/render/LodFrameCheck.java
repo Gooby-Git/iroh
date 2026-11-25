@@ -24,7 +24,7 @@ import static dev.elemore.iroh.lod.render.LodGpuCheck.*;
  * runs, in the game's stage order (BEFORE_MAIN_PASS: feed, uploads, scatter, meshing; then the section listener's events;
  * then AFTER_OPAQUE_TERRAIN: coverage scatter, main depth copy, culls, draws, composite under the main stand-in) with Iroh's
  * upload order emulated by HeadlessGpuDevice (uploads land before the frame's commands). 20 frames: the camera moves and
- * turns, real sections "build" (with the hand-over fade) and "unload" through {@link VistaCoverageRef} as Iroh's section listener
+ * turns, real sections "build" (with the hand-over fade) and "unload" through {@link Coverage} (checked against {@link VistaCoverageRef}, Vista's own) as Iroh's section listener
  * and the chunk events drive it in game, LOD sections are evicted and offered again, the material tables are rewritten
  * once. Checks: no exception from the device's own checks, device memory flat over the 20 frames, goldens at frames 0 /
  * 10 / 19 identical in a second run, LODs drawn, and no sky pixel at the real/LOD hand-over where terrain must show.
@@ -62,21 +62,33 @@ public final class LodFrameCheck {
         }
     }
 
+    /** The fade stamp of every section of the built columns (the replay's whole fade field) equal to the oracle's. */
+    static boolean sameFades(Coverage a, VistaCoverageRef b) {
+        for (int cz = -40; cz < 40; cz++)
+            for (int cx = -40; cx < 40; cx++)
+                for (int sy = MIN_SECTION; sy < MIN_SECTION + SECTIONS_TALL; sy++)
+                    if (a.fadeAt(cx, sy, cz) != b.fadeAt(cx, sy, cz) || a.isBuilt(cx, sy, cz) != b.isBuilt(cx, sy, cz)) return false;
+        return true;
+    }
+
     static int WARM; // pumps spent in the warm-up (prepare-only frames)
 
     record Result(List<String> hashes, int errors, long memGrowth, long ownerGrowth, int[] lodPixels, int[][] seams, long dropped, long held,
                   long coverageWrites) {}
 
     /** Real sections the listener has built: columns within the render distance, nearest first, a few per frame. */
-    static void listenerEvents(VistaCoverageRef cov, Set<Long> built, Cam c, long now, int perFrame) {
+    static int covMismatch, covCompared;
+
+    /** The production hand-off {@link Coverage} and Vista's own Coverage (the oracle) see the same events. */
+    static void listenerEvents(Coverage cov, VistaCoverageRef ref, Set<Long> built, Cam c, long now, int perFrame) {
         int ccx = (int) Math.floor(c.x()) >> 4, ccz = (int) Math.floor(c.z()) >> 4;
         // unload: columns past the render distance (+2 chunks), as the client's chunk events do (the renderer resets them)
         for (Iterator<Long> it = built.iterator(); it.hasNext(); ) {
             long k = it.next();
             int cx = (int) (k >> 32), cz = (int) k;
             if (Math.hypot(cx * 16 + 8 - c.x(), cz * 16 + 8 - c.z()) <= RD + 32) continue;
-            for (int sy = MIN_SECTION; sy < MIN_SECTION + SECTIONS_TALL; sy++) cov.section(cx, sy, cz, false, now);
-            cov.column(cx, cz, false, y -> false);
+            for (int sy = MIN_SECTION; sy < MIN_SECTION + SECTIONS_TALL; sy++) { cov.section(cx, sy, cz, false, now); ref.section(cx, sy, cz, false, now); }
+            cov.column(cx, cz, false, y -> false); ref.column(cx, cz, false, y -> false);
             it.remove();
         }
         // build: the nearest unbuilt columns inside the render distance
@@ -92,8 +104,8 @@ public final class LodFrameCheck {
         for (int i = 0; i < Math.min(perFrame, want.size()); i++) {
             long key = want.get(i)[0];
             int cx = (int) (key >> 32), cz = (int) key;
-            cov.column(cx, cz, true, y -> false); // chunk load: nothing built yet
-            for (int sy = MIN_SECTION; sy < MIN_SECTION + SECTIONS_TALL; sy++) cov.section(cx, sy, cz, true, now);
+            cov.column(cx, cz, true, y -> false); ref.column(cx, cz, true, y -> false); // chunk load: nothing built yet
+            for (int sy = MIN_SECTION; sy < MIN_SECTION + SECTIONS_TALL; sy++) { cov.section(cx, sy, cz, true, now); ref.section(cx, sy, cz, true, now); }
             built.add(key);
         }
     }
@@ -119,7 +131,8 @@ public final class LodFrameCheck {
         BatchSource src = new BatchSource(b);
         LodRenderer lods = newLods(); // sets LodGpuCheck.feed
         src.feed = feed;
-        VistaCoverageRef cov = new VistaCoverageRef(MIN_SECTION, TRANSITION_MS);
+        Coverage cov = new Coverage(MIN_SECTION, TRANSITION_MS);
+        VistaCoverageRef ref = new VistaCoverageRef(MIN_SECTION, TRANSITION_MS);
         LodDriver d = new LodDriver(lods, feed, cov, src);
         Set<Long> built = new HashSet<>();
         long now = 100_000;
@@ -136,14 +149,17 @@ public final class LodFrameCheck {
                 WARM++;
             } while ((feed.queued() > 0 || lods.remeshQueued() > 0) && WARM < 3000);
             // the real terrain the player stands in is already built: columns within half the render distance
-            for (int i = 0; i < 4; i++) listenerEvents(cov, built, c0, now - 10_000, 40);
+            for (int i = 0; i < 4; i++) listenerEvents(cov, ref, built, c0, now - 10_000, 40);
             for (int f = 0; f < FRAMES; f++) {
                 now += FRAME_MS;
                 Cam c = camAt(b, f);
                 try {
                     core.frameStart();
-                    d.beforeMainPass(now, Long.MAX_VALUE);        // FrameStage.BEFORE_MAIN_PASS
-                    listenerEvents(cov, built, c, now, 6);        // the frame's section intake (listener + chunk events)
+                    d.beforeMainPass(now, Long.MAX_VALUE);        // FrameStage.BEFORE_MAIN_PASS (the driver promotes cov's ended fades)
+                    ref.promote(now);
+                    listenerEvents(cov, ref, built, c, now, 6);        // the frame's section intake (listener + chunk events)
+                    covCompared++;
+                    if (!Arrays.equals(cov.maskWords(), ref.maskWords()) || !sameFades(cov, ref)) covMismatch++;
                     ByteBuffer[] main = mainStandIn(b, c, cov.maskWords()); // the game's opaque terrain up to here
                     IrohTargets.upload(mainC, main[0]);
                     IrohTargets.upload(mainD, main[1]);
@@ -245,6 +261,8 @@ public final class LodFrameCheck {
                 a.memGrowth() <= 0 && a.ownerGrowth() <= 0);
         check("coverage reached the GPU through the scatter (" + a.coverageWrites() + " word writes) and no frame was held (" + a.held() + ")",
                 a.coverageWrites() > 0 && a.held() == 0);
+        check("hand-off: production Coverage == Vista's Coverage (mask + fade field) at every frame (" + covMismatch + " mismatches of " + covCompared + ")",
+                covCompared > 0 && covMismatch == 0);
         for (int i = 0; i < GOLDEN_FRAMES.length; i++) {
             int f = GOLDEN_FRAMES[i];
             int[] s = a.seams()[i];

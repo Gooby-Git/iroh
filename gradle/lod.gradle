@@ -211,6 +211,20 @@ tasks.register('lodDebugTest', Test) {
 	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = false; exceptionFormat = 'full' }
 }
 
+// VL-7: the hand-off with real sections (Coverage vs Vista's Coverage, fade timing, delivery-timing variants, intake call).
+// ./gradlew lodCoverageTest ; the pixel replay is lodFrameTest
+tasks.register('lodCoverageTest', Test) {
+	group = 'verification'
+	description = 'Distant Terrain hand-off: Coverage == Vista Coverage, fade timing, delivery variants (JUnit)'
+	dependsOn 'testClasses'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'dev.elemore.iroh.lod.render.CoverageTest' }
+	failOnNoDiscoveredTests = true
+	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = false; exceptionFormat = 'full' }
+}
+
 // VL-6: the renderer core on lavapipe (HeadlessGpuDevice, never the GPU), validation layer on. Vista's recorded seed batch
 // (~/Projects/vista/build/vista-batch, read only; -Plodbatch=<file>) drives the goldens of Vista's own gpuLodTest /
 // gpuLodFrameTest; lodWorldTest renders a real store copy (~/.cache/iroh-lod-world) with D32F and D24S8 main depths.

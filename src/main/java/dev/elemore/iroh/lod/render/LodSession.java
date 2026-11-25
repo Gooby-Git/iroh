@@ -42,6 +42,8 @@ public final class LodSession implements AutoCloseable {
     public final LodClient client;
     private final SeedLods seed;
     private final MaterialPump pump;
+    /** The hand-off with real sections (VL-7); fed by Sections.built / reset and the chunk events, drained by the driver. */
+    public final Coverage coverage;
     private long lastLevelsKey = Long.MIN_VALUE;
     private Levels levels;
 
@@ -77,7 +79,10 @@ public final class LodSession implements AutoCloseable {
             c = new LodClient(store, slices, heap, budget, r, MemoryGuard.BUDGET, () -> LodConfig.INSTANCE.budgetMiB, core.framesInFlight(), true, true);
             this.pump = new MaterialPump(store);
             this.client = c;
-            this.driver = new LodDriver(r, LodDriver.Feed.of(c), LodDriver.CoverageFeed.NONE, pump);
+            this.coverage = new Coverage(level.getMinSection(), LodConfig.INSTANCE.transitionMs);
+            this.driver = new LodDriver(r, LodDriver.Feed.of(c), coverage, pump);
+            seedCoverage(level, coverage);
+            dev.elemore.iroh.apiimpl.Sections.lodCoverage = coverage;
             LodDebug.attach(c);
         } catch (Throwable e) {
             if (c != null) c.close();
@@ -110,7 +115,24 @@ public final class LodSession implements AutoCloseable {
         pump.reload();
     }
 
+    /** Sections the renderer built before this session existed (a start retry, a dimension change): their LODs step aside at once. */
+    private static void seedCoverage(ClientLevel level, Coverage cov) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        int r = mc.options.getEffectiveRenderDistance() + 3, pcx = mc.player.chunkPosition().x, pcz = mc.player.chunkPosition().z;
+        for (int dz = -r; dz <= r; dz++)
+            for (int dx = -r; dx <= r; dx++)
+                if (level.getChunkSource().hasChunk(pcx + dx, pcz + dz)) chunkLoaded(level, cov, pcx + dx, pcz + dz);
+    }
+
+    /** A client chunk load: which of its sections are already built (Fabric ClientChunkEvents, render thread). */
+    static void chunkLoaded(ClientLevel level, Coverage cov, int cx, int cz) {
+        int max = level.getMaxSection();
+        cov.column(cx, cz, true, sy -> sy < max && dev.elemore.iroh.apiimpl.Sections.isBuilt(cx, sy, cz));
+    }
+
     public void beforeMainPass(long nowMs) {
+        coverage.transitionMs = LodConfig.INSTANCE.transitionMs;
         driver.beforeMainPass(nowMs, (long) LodConfig.INSTANCE.uploadMiBPerFrame << 20);
     }
 
@@ -141,6 +163,7 @@ public final class LodSession implements AutoCloseable {
 
     @Override
     public void close() {
+        if (dev.elemore.iroh.apiimpl.Sections.lodCoverage == coverage) dev.elemore.iroh.apiimpl.Sections.lodCoverage = null;
         LodDebug.detach(client);
         client.stopReading();
         try {

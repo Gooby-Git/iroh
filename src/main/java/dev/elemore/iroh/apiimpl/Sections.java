@@ -10,6 +10,14 @@ public final class Sections {
     private static final CopyOnWriteArrayList<SectionListener> LISTENERS = new CopyOnWriteArrayList<>();
     private static volatile FogState fog = new FogState(Float.MAX_VALUE, Float.MAX_VALUE, 0, 0, 0, 0, 0);
 
+    /**
+     * Card VL-7: Distant Terrain's hand-off, called DIRECTLY by the section intake (no listener indirection, so no list walk or
+     * lambda per section and no one-frame hole: the call runs where the section becomes drawable, before the frame's LOD pass).
+     * Set by the LodSession on the render thread, null otherwise. The two call sites that feed {@link #built} / {@link #reset}
+     * (TaskDispatcher's upload of a full compile, RenderSection.reset) are the only intake this needs.
+     */
+    public static volatile dev.elemore.iroh.lod.render.Coverage lodCoverage;
+
     private Sections() {}
 
     public static dev.elemore.iroh.api.IrohFrame.Registration add(SectionListener l) {
@@ -19,10 +27,12 @@ public final class Sections {
     }
 
     public static boolean any() {
-        return !LISTENERS.isEmpty();
+        return lodCoverage != null || !LISTENERS.isEmpty();
     }
 
     public static void built(int sx, int sy, int sz, boolean empty) {
+        dev.elemore.iroh.lod.render.Coverage c = lodCoverage;
+        if (c != null) c.section(sx, sy, sz, true, System.currentTimeMillis());
         for (SectionListener l : LISTENERS) {
             try {
                 l.sectionBuilt(sx, sy, sz, empty);
@@ -34,6 +44,8 @@ public final class Sections {
     }
 
     public static void reset(int sx, int sy, int sz) {
+        dev.elemore.iroh.lod.render.Coverage c = lodCoverage;
+        if (c != null) c.section(sx, sy, sz, false, System.currentTimeMillis());
         for (SectionListener l : LISTENERS) {
             try {
                 l.sectionReset(sx, sy, sz);
