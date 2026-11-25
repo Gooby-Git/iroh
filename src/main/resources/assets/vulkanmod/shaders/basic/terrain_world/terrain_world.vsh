@@ -21,6 +21,13 @@ layout (location = 2) out float vertexDistance;
 #ifdef IROH_VOXEL_SPRITES
 layout (location = 3) flat out uint spriteFlag;  // FSR-Q7b: bit 0 of the light short = animated atlas sprite (knowledge/fsr.md G.10)
 #endif
+#ifdef IROH_GBUFFER
+// NR-1 (No-RT deferred G-buffer variant, dev.elemore.iroh.deferred): the lightmap sample stays separate from the vertex colour
+layout (location = 3) flat out uint gbSprite;   // bit 0 of the light short (animated atlas sprite, FSR-Q7b)
+layout (location = 4) out vec4 gbLight;         // the vertex lightmap sample the forward path multiplies into vertexColor
+layout (location = 5) out vec2 gbLevels;        // block, sky light level / 15
+layout (location = 6) out vec3 gbPos;           // camera-relative position: the fragment derives the face normal from it
+#endif
 
 #define COMPRESSED_VERTEX
 
@@ -59,7 +66,15 @@ void main() {
 
     vertexDistance = fog_distance(pos.xyz, FogShape);
     const vec4 Color = unpackUnorm4x8(PackedColor);
+#ifdef IROH_GBUFFER
+    vertexColor = Color;
+    gbLight = sample_lightmap2(Sampler2, Position.a);
+    gbLevels = vec2(bitfieldExtract(uint(Position.a), 4, 4), bitfieldExtract(uint(Position.a), 12, 4)) * (1.0 / 15.0);
+    gbSprite = uint(Position.a) & 1u;
+    gbPos = pos.xyz;
+#else
     vertexColor = Color * sample_lightmap2(Sampler2, Position.a);
+#endif
 
     texCoord0 = UV0 * UV_INV;
 #ifdef IROH_VOXEL_SPRITES
