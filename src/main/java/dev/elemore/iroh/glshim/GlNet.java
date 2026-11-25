@@ -12,6 +12,7 @@ import org.lwjgl.system.libffi.FFIType;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
@@ -30,7 +31,10 @@ import static org.lwjgl.system.libffi.LibFFI.*;
  * pointer from a per-thread table hung off the JNIEnv (index fixed per function). A thread that never called
  * {@code GL.setCapabilities} uses the global table {@code ThreadLocalUtil.FUNCTION_MISSING_ABORT_TABLE} (2228 entries
  * in 3.3.3), every entry pointing to a native that prints "No context is current..." and aborts the JVM. Under Iroh
- * that is every thread: Iroh never makes a GL context current.
+ * that is every thread: Iroh never makes a GL context current. Exception (WIN-GL): a thread that got a private copy
+ * of the JNI function table before GL.create (an errno / GetLastError saving LWJGL native; on Windows every
+ * LoadLibrary, GL.create's own included) has 0 there instead; {@link #ensureCurrentThread} repairs it, see
+ * {@link ThreadTable}.
  *
  * <p>The net overwrites each entry of that table with a libffi closure:
  * <ul>
@@ -155,6 +159,132 @@ public final class GlNet {
 
     public static boolean installed() {
         return installedTable != 0L;
+    }
+
+    // ---------------------------------------------------------------- per-thread table pointer (WIN-GL)
+
+    /**
+     * WIN-GL (2026-11-25): GL.create runs early on the render thread so that the thread creating GL is the render
+     * thread, then the render thread's table pointer is checked (and repaired) once. Called from Iroh's client
+     * initializer, before Vulkan starts; idempotent. GL.create's TAIL hook ({@code GLM}) installs the net and repairs
+     * whichever thread ran GL.create.
+     */
+    public static void bootstrap(String where) {
+        try {
+            GL.getFunctionProvider(); // GL.<clinit> -> GL.create() unless org.lwjgl.opengl.explicitInit
+        } catch (Throwable t) {
+            GlShim.LOGGER.warn("Iroh GL net: GL library not loaded ({}); GL calls will fail when first made", t.toString());
+        }
+        install();
+        ensureCurrentThread(where);
+    }
+
+    /**
+     * Where the calling thread's GL calls go. LWJGL's GL natives jump through {@code (*env)->reserved3[index]}.
+     * Threads share the JVM's JNINativeInterface until LWJGL gives one a private copy ({@code ThreadLocalUtil
+     * .setupEnvData}): on {@code GL.setCapabilities} and, the WIN-GL root cause, the first time an LWJGL native saves
+     * errno / GetLastError on that thread (Windows: every {@code Library.loadNative} via WinBase.LoadLibrary, GL.create's
+     * own LoadLibrary("opengl32") included). A copy freezes reserved3 at the moment it is made, and GL.create's
+     * {@code setFunctionMissingAddresses} only writes the shared interface, so a copy made before GL.create keeps 0.
+     *
+     * @param state "net" (the safety net), "null" (0: the next GL call reads address 8*index and crashes),
+     *              "abort" (LWJGL's abort table while the net is not installed), "icd" (anything else: a real
+     *              GLCapabilities table of a thread that created a GL context)
+     * @param privateCopy true when the thread has its own JNINativeInterface copy (only then may Iroh write the slot)
+     */
+    public record ThreadTable(String state, boolean privateCopy, long slot, long value) {}
+
+    private static volatile boolean envTried;
+    private static Method envMethod;
+    private static long jniSharedInterface;
+    private static int capabilitiesOffset;
+    private static Field missingTableField;
+
+    private static boolean envAccess() {
+        if (envTried) return envMethod != null;
+        synchronized (GlNet.class) {
+            if (!envTried) {
+                try {
+                    Class<?> tlu = Class.forName("org.lwjgl.system.ThreadLocalUtil");
+                    Method m = tlu.getDeclaredMethod("getThreadJNIEnv");
+                    m.setAccessible(true);
+                    Field shared = tlu.getDeclaredField("JNI_NATIVE_INTERFACE");
+                    shared.setAccessible(true);
+                    Field off = tlu.getDeclaredField("CAPABILITIES_OFFSET");
+                    off.setAccessible(true);
+                    Field missing = tlu.getDeclaredField("FUNCTION_MISSING_ABORT_TABLE");
+                    missing.setAccessible(true);
+                    jniSharedInterface = shared.getLong(null);
+                    capabilitiesOffset = off.getInt(null);
+                    missingTableField = missing;
+                    envMethod = m;
+                } catch (Throwable t) {
+                    GlShim.LOGGER.warn("Iroh GL net: cannot read LWJGL's per-thread GL table ({}); per-thread check disabled", t.toString());
+                }
+                envTried = true;
+            }
+        }
+        return envMethod != null;
+    }
+
+    /** The calling thread's GL table pointer, or null if LWJGL's internals are not reachable. */
+    public static ThreadTable threadTable() {
+        if (!envAccess()) return null;
+        try {
+            long env = (long) envMethod.invoke(null);
+            long functions = memGetAddress(env);
+            long slot = functions + capabilitiesOffset;
+            long value = memGetAddress(slot);
+            long missing = missingTableField.getLong(null);
+            String state;
+            if (value == 0L) state = "null";
+            else if (value == installedTable) state = "net";
+            else if (value == missing) state = "abort";
+            else state = "icd";
+            return new ThreadTable(state, functions != jniSharedInterface, slot, value);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Makes the calling thread's GL calls reach the net when they would otherwise crash: a private copy whose slot is
+     * 0, LWJGL's abort table or another table while no GLFW context is current is pointed at the net. The shared
+     * interface is never written here (GL.create owns it). Logs one line: {@code Iroh GL net: <where> (thread '<name>',
+     * own copy|shared) table=<state> -> ok|fixed|kept (...)}.
+     *
+     * @return the state after the call ("net" when GL calls on this thread now reach the net)
+     */
+    public static String ensureCurrentThread(String where) {
+        ThreadTable t = threadTable();
+        String thread = Thread.currentThread().getName();
+        if (t == null) {
+            GlShim.LOGGER.warn("Iroh GL net: {} (thread '{}') table=unknown -> not checked (LWJGL internals not found)", where, thread);
+            return "unknown";
+        }
+        long net = installedTable;
+        String action;
+        String after = t.state();
+        if (t.state().equals("net")) {
+            action = "ok";
+        } else if (net == 0L) {
+            action = "kept (net not installed: GL library not loaded yet)";
+        } else if (!t.privateCopy()) {
+            action = "kept (shared JNI table is written by GL.create only)";
+        } else if (!t.state().equals("null") && !GlShim.noContext()) {
+            action = "kept (a GL context is current on this thread)";
+        } else {
+            memPutAddress(t.slot(), net);
+            after = memGetAddress(t.slot()) == net ? "net" : t.state();
+            action = after.equals("net") ? "fixed" : "FAILED to fix";
+        }
+        // "icd" kept on a thread with a current context is a real GL thread (DreamDisplays, WaterMedia): not a fault
+        boolean bad = net != 0L && (after.equals("null") || after.equals("abort"));
+        String msg = "Iroh GL net: {} (thread '{}', {}) table={} -> {}";
+        Object[] args = {where, thread, t.privateCopy() ? "own copy" : "shared", t.state(), action};
+        if (bad) GlShim.LOGGER.error(msg + "; a GL call on this thread may crash the game", args);
+        else GlShim.LOGGER.info(msg, args);
+        return after;
     }
 
     public static int handledCount() {

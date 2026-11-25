@@ -16,9 +16,14 @@ import org.lwjgl.opengl.GL45C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.system.JNI;
 
+import static org.lwjgl.system.MemoryUtil.memAddress;
+import static org.lwjgl.system.MemoryUtil.memGetAddress;
+import static org.lwjgl.system.MemoryUtil.memPutAddress;
+
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * Headless proof of the GL safety net (P1-2): real LWJGL GL natives are called on threads that never had a GL
@@ -34,11 +39,54 @@ public final class GlNetTest {
     private static int checks;
 
     public static void main(String[] args) throws Exception {
+        // WIN-GL: an LWJGL native that saves errno / GetLastError (FCNTL.open here, WinBase.LoadLibrary on Windows)
+        // gives the calling thread a private copy of the JNI function table BEFORE GL.create, so its GL table slot
+        // (reserved3) is 0. On Windows GL.create itself does this (LoadLibrary("opengl32")) on the creating thread.
+        int fd = org.lwjgl.system.linux.FCNTL.open("/nonexistent-iroh-glnet", 0, 0);
+        check("pre-GL errno native ran (open failed as expected)", fd == -1);
+        GlNet.ThreadTable mainBefore = GlNet.threadTable();
+        check("win-gl: the errno native gave main its own JNI table copy with GL slot 0",
+                mainBefore != null && mainBefore.privateCopy() && "null".equals(mainBefore.state()));
+        // a second thread in the same state; it repairs itself after GL.create ran on main
+        CountDownLatch ready = new CountDownLatch(1), go = new CountDownLatch(1);
+        Thread pre = new Thread(() -> {
+            org.lwjgl.system.linux.FCNTL.open("/nonexistent-iroh-glnet", 0, 0);
+            ready.countDown();
+            try {
+                go.await();
+            } catch (InterruptedException e) {
+                return;
+            }
+            preCopyChecks();
+        }, "glnet-precopy");
+        pre.start();
+        ready.await();
+
         // GL.<clinit> loads libGL and builds LWJGL's abort table; no Mixin here, so install by hand.
         GL.getFunctionProvider();
         GlNet.install();
         check("net installed", GlNet.installed());
         check("every registered handler bound to a table entry (>= 70)", GlNet.handledCount() >= 70);
+        check("win-gl: crash address 0x12e0 = slot 604 = glDeleteFramebuffers", "glDeleteFramebuffers".equals(GlNet.name(0x12e0 / 8)));
+        GlNet.ThreadTable mainAfter = GlNet.threadTable();
+        check("win-gl: GL.create + install leave main's own copy at 0 (only the shared table is written)",
+                mainAfter != null && "null".equals(mainAfter.state()));
+        if (Boolean.getBoolean("iroh.glnettest.repro")) {
+            // ./gradlew glNetTest -Prepro: the pre-fix behaviour; expected to die with SIGSEGV reading 0x12e0
+            System.out.println("# glnet REPRO: calling glDeleteFramebuffers through a 0 table (expect SIGSEGV at 0x12e0)");
+            System.out.flush();
+            GL30C.glDeleteFramebuffers(1);
+            System.out.println("# glnet REPRO: survived (not reproduced)");
+            System.exit(2);
+        }
+        check("win-gl: ensureCurrentThread repairs main", "net".equals(GlNet.ensureCurrentThread("glNetTest main")));
+        check("win-gl: main table now net", "net".equals(GlNet.threadTable().state()));
+        fboDeleteThroughTable("main");
+        go.countDown();
+        pre.join();
+        Thread z = new Thread(GlNetTest::slotChecks, "glnet-slot");
+        z.start();
+        z.join();
 
         runChecks("main");
         Thread t = new Thread(() -> runChecks("worker"), "glnet-worker");
@@ -169,6 +217,46 @@ public final class GlNetTest {
         // a function the net does not emulate, called with many args
         GL13C.glCompressedTexImage2D(0x0DE1, 0, 0x83F0, 4, 4, 0, (ByteBuffer) null);
         check(where + ": still alive after unhandled calls", true);
+    }
+
+    /** WIN-GL: a thread whose copy was made before GL.create (Windows: every LoadLibrary) repairs itself. */
+    private static void preCopyChecks() {
+        GlNet.ThreadTable t = GlNet.threadTable();
+        check("win-gl precopy: own copy still 0 after GL.create on another thread",
+                t != null && t.privateCopy() && "null".equals(t.state()));
+        check("win-gl precopy: ensureCurrentThread -> net", "net".equals(GlNet.ensureCurrentThread("glNetTest precopy")));
+        fboDeleteThroughTable("precopy");
+        check("win-gl precopy: glCreateBuffers (unhandled) answered 0 through the repaired table", GL45C.glCreateBuffers() == 0);
+    }
+
+    /** WIN-GL: shared table untouched; a copy made after GL.create carries the net; a zeroed / foreign slot is repaired. */
+    private static void slotChecks() {
+        GlNet.ThreadTable s = GlNet.threadTable();
+        check("slot: a fresh thread uses the shared table, which is the net", s != null && !s.privateCopy() && "net".equals(s.state()));
+        check("slot: ensure on the shared table is a no-op", "net".equals(GlNet.ensureCurrentThread("glNetTest shared"))
+                && memGetAddress(s.slot()) == s.value());
+        org.lwjgl.system.ThreadLocalUtil.setupEnvData(); // what an errno / GetLastError native does on first use
+        GlNet.ThreadTable c = GlNet.threadTable();
+        check("slot: a copy made after GL.create carries the net", c != null && c.privateCopy() && "net".equals(c.state()));
+        memPutAddress(c.slot(), 0L); // the Windows render-thread state, written by hand
+        check("slot: zeroed slot reads as null", "null".equals(GlNet.threadTable().state()));
+        check("slot: zeroed slot repaired", "net".equals(GlNet.ensureCurrentThread("glNetTest zeroed")));
+        fboDeleteThroughTable("zeroed");
+        long foreign = memAddress(BufferUtils.createByteBuffer(8 * 16)); // a table that is neither 0 nor the net
+        memPutAddress(c.slot(), foreign);
+        check("slot: foreign table reads as icd", "icd".equals(GlNet.threadTable().state()));
+        check("slot: foreign table without a current context repaired", "net".equals(GlNet.ensureCurrentThread("glNetTest icd")));
+        check("slot: GL call after icd repair answered", GL11C.glGetError() == 0);
+    }
+
+    /** glDeleteFramebuffers through the thread's table reaches Iroh's handler (read binding drops to 0, no Vulkan). */
+    private static void fboDeleteThroughTable(String where) {
+        int fb = GL30C.glGenFramebuffers();
+        GL30C.glBindFramebuffer(0x8CA8, fb); // GL_READ_FRAMEBUFFER: no render pass involved
+        boolean bound = net.vulkanmod.gl.VkGlFramebuffer.getBoundReadId() == fb;
+        GL30C.glDeleteFramebuffers(fb);
+        check(where + ": glGen/Bind/DeleteFramebuffers reach the handlers (read binding " + fb + " -> 0)",
+                fb > 0 && bound && net.vulkanmod.gl.VkGlFramebuffer.getBoundReadId() == 0);
     }
 
     /** P1-2 slice 2 item 3: honest completeness and draw/read buffer state (no Vulkan objects are made here). */

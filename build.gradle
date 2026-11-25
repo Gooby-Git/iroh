@@ -634,6 +634,11 @@ tasks.register('glNetTest', JavaExec) {
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass = 'dev.elemore.iroh.gltest.GlNetTest'
 	jvmArgs '-Diroh.glnet.anythread=true' // no Minecraft render thread in the test
+	// WIN-GL: -Prepro runs the pre-fix path (GL call through a thread table copied before GL.create); expected SIGSEGV
+	if (project.hasProperty('repro')) {
+		jvmArgs '-Diroh.glnettest.repro=true', "-XX:ErrorFile=${layout.buildDirectory.get().asFile}/glnet-repro-hs_err.log"
+		ignoreExitValue = true
+	}
 }
 
 // Headless test of the chunk build defer mode machinery (P1-11): importance rule, wait set, latch contract.
