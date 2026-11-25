@@ -65,6 +65,11 @@ public abstract class VkGpuDevice implements GpuDevice {
         /** Sampled with linear filtering (else nearest); layout when sampled. */
         public final boolean linear;
         public final int sampleLayout;
+        /**
+         * VL-6a: the view descriptors use. Equals {@link #view} except for depth/stencil formats (D24S8, D32F_S8), whose own
+         * view names DEPTH|STENCIL (attachments, barriers) and cannot be sampled: there a depth-only view (lessons P3-4).
+         */
+        public long sampleView;
 
         public VkImg(long image, long view, int format, int width, int height, int aspect, Object alloc) {
             this(image, view, format, width, height, aspect, 1, false, VK_IMAGE_LAYOUT_GENERAL, alloc);
@@ -81,6 +86,7 @@ public abstract class VkGpuDevice implements GpuDevice {
             this.linear = linear;
             this.sampleLayout = sampleLayout;
             this.alloc = alloc;
+            this.sampleView = view;
         }
     }
 
@@ -268,8 +274,11 @@ public abstract class VkGpuDevice implements GpuDevice {
     public Object createImage(String name, int width, int height, int format, boolean depth) {
         int usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
                 | (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
-        VkImg img = allocImage(name, width, height, format, usage, depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
+        // VL-6a: all aspects of the format (D24S8 / D32F_S8 barriers and attachment views name DEPTH|STENCIL)
+        VkImg img = allocImage(name, width, height, format, usage, depth ? DepthFormats.aspects(format) : VK_IMAGE_ASPECT_COLOR_BIT);
         try (MemoryStack s = stackPush()) { // UNDEFINED -> GENERAL once
+            if (img.aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
+                img.sampleView = createView(s, img.image, format, VK_IMAGE_ASPECT_DEPTH_BIT);
             VkImageMemoryBarrier.Buffer b = VkImageMemoryBarrier.calloc(1, s).sType$Default().srcAccessMask(0)
                     .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT).oldLayout(VK_IMAGE_LAYOUT_UNDEFINED)
                     .newLayout(VK_IMAGE_LAYOUT_GENERAL).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
@@ -311,7 +320,8 @@ public abstract class VkGpuDevice implements GpuDevice {
                 VkImg t = texture(textures[i]);
                 w.get(p.storage + i).sType$Default().dstSet(set).dstBinding(p.storage + i).descriptorCount(1)
                         .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                        .pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler(sampler(t.linear)).imageView(t.view).imageLayout(t.sampleLayout));
+                        .pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler((t.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? depthSampler() : sampler(t.linear))
+                                .imageView(t.sampleView).imageLayout(t.sampleLayout));
             }
             vkUpdateDescriptorSets(device(), w, null);
             vkCmdBindDescriptorSets(c, bindPoint, p.layout, 0, s.longs(set), null);
@@ -501,6 +511,93 @@ public abstract class VkGpuDevice implements GpuDevice {
         inRendering = false;
     }
 
+    // ------------------------------------------------------------------------------------------------ VL-6a depth
+
+    /** A view of {@code aspect} of a single-level 2D image (freed with {@link #releaseSampleView} or by the caller). */
+    public long createView(MemoryStack s, long image, int format, int aspect) {
+        VkImageViewCreateInfo vi = VkImageViewCreateInfo.calloc(s).sType$Default().image(image).viewType(VK_IMAGE_VIEW_TYPE_2D).format(format);
+        vi.subresourceRange().aspectMask(aspect).baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+        LongBuffer lb = s.mallocLong(1);
+        check(vkCreateImageView(device(), vi, null, lb), "depth-only view");
+        return lb.get(0);
+    }
+
+    /** Subclasses' destroyImage: the extra depth-only view of a depth/stencil image (deferred like the image). */
+    protected void releaseSampleView(VkImg img) {
+        if (img.sampleView == img.view || img.sampleView == VK_NULL_HANDLE) return;
+        long v = img.sampleView;
+        VkDevice d = device();
+        deferFree(() -> vkDestroyImageView(d, v, null));
+    }
+
+    private long depthSampler = VK_NULL_HANDLE;
+
+    /**
+     * Depth textures: nearest, mip NEAREST, clamp. The colour samplers' mipmapMode LINEAR would need FILTER_LINEAR on the
+     * depth format (VUID-vkCmdDraw-mipmapMode-04770), which D24S8 does not promise; single-level images read the same.
+     */
+    protected long depthSampler() {
+        if (depthSampler == VK_NULL_HANDLE)
+            try (MemoryStack s = stackPush()) {
+                LongBuffer lb = s.mallocLong(1);
+                check(vkCreateSampler(device(), VkSamplerCreateInfo.calloc(s).sType$Default().magFilter(VK_FILTER_NEAREST).minFilter(VK_FILTER_NEAREST)
+                        .mipmapMode(VK_SAMPLER_MIPMAP_MODE_NEAREST).addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                        .addressModeV(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).addressModeW(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).maxLod(0f), null, lb), "depth sampler");
+                depthSampler = lb.get(0);
+            }
+        return depthSampler;
+    }
+
+    @Override
+    public boolean supportsDepthTarget(int vkFormat) {
+        return DepthFormats.aspects(vkFormat) != VK_IMAGE_ASPECT_COLOR_BIT && DepthFormats.has(device().getPhysicalDevice(), vkFormat,
+                VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT
+                        | VK_FORMAT_FEATURE_TRANSFER_DST_BIT);
+    }
+
+    private Pipe depthResolve;
+
+    /**
+     * VL-6a (RQ-VDES-a): {@code src} (any depth format, read through its {@link VkImg#sampleView} in {@link VkImg#sampleLayout})
+     * into {@code dst} (D32F, GENERAL) by a full-screen pass writing gl_FragDepth = the sampled depth (texelFetch, no filtering).
+     * D32F values pass unchanged; D24 values arrive as their unorm conversion. Outside any render pass; barriers around it
+     * (earlier writes of both images -> this pass -> everything after). Cost: one small pass, one pipeline built once.
+     */
+    public void resolveDepth(VkImg src, VkImg dst) {
+        if (dst.format != VK_FORMAT_D32_SFLOAT) throw new IllegalArgumentException("depth resolve into D32F only (got " + dst.format + ")");
+        if ((src.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) == 0) throw new IllegalArgumentException("depth resolve from a depth image only");
+        if (src.width != dst.width || src.height != dst.height)
+            throw new IllegalArgumentException("depth resolve " + src.width + "x" + src.height + " -> " + dst.width + "x" + dst.height);
+        if (depthResolve == null) {
+            ByteBuffer vs = Glsl.compile("iroh:depthResolve.vert", """
+                    #version 450
+                    void main() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }
+                    """, Glsl.VERTEX);
+            ByteBuffer fs = Glsl.compile("iroh:depthResolve.frag", """
+                    #version 450
+                    layout(set = 0, binding = 0) uniform sampler2D src;
+                    void main() { gl_FragDepth = texelFetch(src, ivec2(gl_FragCoord.xy), 0).r; }
+                    """, Glsl.FRAGMENT);
+            try {
+                depthResolve = (Pipe) createDrawPipeline("iroh depth resolve", vs, fs, 0, 1, 0, 0, VK_FORMAT_D32_SFLOAT, VK_COMPARE_OP_ALWAYS, true, BLEND_NONE);
+            } finally {
+                org.lwjgl.system.MemoryUtil.memFree(vs);
+                org.lwjgl.system.MemoryUtil.memFree(fs);
+            }
+        }
+        barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        beginRendering(null, dst, new float[4], 1f, false);
+        try {
+            draw(depthResolve, new Object[0], new Object[]{src}, null, 3, 1);
+        } finally {
+            endRendering();
+        }
+        barrier(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    }
+
     /** Drops cached framebuffers that name an image about to be destroyed. */
     protected void forgetImage(VkImg img) {
         VkDevice d = device();
@@ -538,6 +635,14 @@ public abstract class VkGpuDevice implements GpuDevice {
     /** Destroys render passes and framebuffers (device teardown). */
     protected void destroyShared() {
         destroyQueryPools();
+        if (depthResolve != null) {
+            vkDestroyPipeline(device(), depthResolve.pipeline, null);
+            vkDestroyPipelineLayout(device(), depthResolve.layout, null);
+            vkDestroyDescriptorSetLayout(device(), depthResolve.setLayout, null);
+            depthResolve = null;
+        }
+        if (depthSampler != VK_NULL_HANDLE) vkDestroySampler(device(), depthSampler, null);
+        depthSampler = VK_NULL_HANDLE;
         for (long fb : framebuffers.values()) vkDestroyFramebuffer(device(), fb, null);
         framebuffers.clear();
         for (long rp : renderPasses.values()) vkDestroyRenderPass(device(), rp, null);

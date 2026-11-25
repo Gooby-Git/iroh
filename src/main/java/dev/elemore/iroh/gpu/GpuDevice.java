@@ -118,8 +118,16 @@ public interface GpuDevice {
     /** Fills an image from host texels (RGBA8 / R32F / D32F, tightly packed). Offline only in 4.1. */
     void uploadImage(Object image, ByteBuffer texels);
 
-    /** Copies the main depth into {@code dst} (DEPTH32F, window size). Game: Iroh's scene depth; offline: the stand-in. */
+    /**
+     * Copies the main depth into {@code dst} (DEPTH32F, window size). Game: Iroh's scene depth; offline: the stand-in. VL-6a:
+     * any main depth format (equal formats: an image copy; else a full-screen pass sampling a depth-only view).
+     */
     void copyMainDepth(Object dst);
+
+    /** VL-6a: {@code vkFormat} works as a depth target here (attachment + sampled + transfer). DEPTH32F always does. */
+    default boolean supportsDepthTarget(int vkFormat) {
+        return vkFormat == org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT;
+    }
 
     /** Offline: images standing in for the main colour / depth (tests); in game unsupported. */
     void setMainStandIn(Object color, Object depth);

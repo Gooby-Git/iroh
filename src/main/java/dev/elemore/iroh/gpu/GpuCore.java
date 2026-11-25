@@ -370,7 +370,18 @@ public final class GpuCore {
             this.depth = depth;
         }
 
-        @Override public IrohTargets.Format format() { return depth ? IrohTargets.Format.DEPTH32F : IrohTargets.Format.RGBA8; }
+        /**
+         * VL-6a (api 4.2): the device's REAL main format (D24S8 on NVIDIA / Intel, D32F on AMD); before a device knows it
+         * (offline without stand-ins) the 4.1 answer RGBA8 / DEPTH32F. A format the api cannot name: refused.
+         */
+        @Override public IrohTargets.Format format() {
+            int vk = depth ? device.mainDepthFormat() : device.mainColorFormat();
+            if (vk == 0) return depth ? IrohTargets.Format.DEPTH32F : IrohTargets.Format.RGBA8;
+            IrohTargets.Format f = IrohTargets.Format.of(vk);
+            if (f == null || f.depth != depth)
+                throw new UnsupportedOperationException("the main " + (depth ? "depth" : "colour") + " format " + vk + " has no IrohTargets.Format");
+            return f;
+        }
         // INT-3: the main target's size in the CURRENT phase (render size inside the render-scale world phase)
         @Override public int width() { return worldPhase ? worldW : screenW; }
         @Override public int height() { return worldPhase ? worldH : screenH; }
@@ -931,6 +942,9 @@ public final class GpuCore {
             height = Math.max(1, Math.round((worldPhase ? worldH : screenH) * scale));
         }
         if (width < 1 || height < 1 || width > 16384 || height > 16384) throw new IllegalArgumentException("target size " + width + "x" + height);
+        if (format.depth && format != IrohTargets.Format.DEPTH32F && !device.supportsDepthTarget(format.vkFormat))
+            throw new UnsupportedOperationException(format + " targets are not supported on this device (DEPTH32F is everywhere; the other depth "
+                    + "formats exist for pipelines that join the main target: build those with mainDepth().format())");
         if (!device.frameRecording()) { // V-M31: a clear code, no image created (was: IllegalStateException after the image existed)
             lastRefusal = "OUTSIDE_FRAME: " + ownerId + ": target " + name + " needs a recording frame; create targets from a "
                     + "FrameStage hook (FrameStage.BEFORE_MAIN_PASS), not from a client tick or init";
@@ -1045,10 +1059,10 @@ public final class GpuCore {
         return new Tex(o, name, bytes, w, h, device.createTexture(name, w, h, levels, texels, linear));
     }
 
-    /** Offline: targets standing in for the game's main colour (RGBA8) and depth (DEPTH32F). */
+    /** Offline: targets standing in for the game's main colour and depth (VL-6a: any colour + any depth format, as on devices). */
     public void standInMain(RenderTargetHandle color, RenderTargetHandle depth) {
         Target c = target(color), d = target(depth);
-        if (c.format != IrohTargets.Format.RGBA8 || d.format != IrohTargets.Format.DEPTH32F) throw new IllegalArgumentException("RGBA8 + DEPTH32F");
+        if (c.format.depth || !d.format.depth) throw new IllegalArgumentException("a colour target + a depth target");
         device.setMainStandIn(c.dev, d.dev);
     }
 
@@ -1082,6 +1096,7 @@ public final class GpuCore {
 
     public void uploadTarget(RenderTargetHandle target, ByteBuffer texels) {
         Target t = target(target);
+        if (t.format.depth && t.format != IrohTargets.Format.DEPTH32F) throw new IllegalArgumentException("upload into " + t.name + ": depth uploads are DEPTH32F only");
         if (texels == null || !texels.isDirect() || texels.remaining() < (long) t.width * t.height * 4)
             throw new IllegalArgumentException("upload into " + t.name + ": a direct buffer of " + ((long) t.width * t.height * 4) + " bytes");
         checkOutside("upload");
@@ -1353,8 +1368,8 @@ public final class GpuCore {
         if (color != mainColor || depth != mainDepth) throw new IllegalArgumentException("the main target: mainColor() with mainDepth()");
         if (clear) throw new IllegalArgumentException("the main target is never cleared by a mod");
         if (inMain || passColor != null || passDepth != null) throw new IllegalStateException("a pass is already open");
-        if (device.mainColorFormat() != IrohTargets.Format.RGBA8.vkFormat || device.mainDepthFormat() != IrohTargets.Format.DEPTH32F.vkFormat)
-            throw new UnsupportedOperationException("main target formats " + device.mainColorFormat() + "/" + device.mainDepthFormat() + " are not RGBA8/D32F");
+        mainColor.format(); // VL-6a: any main formats the api can name (pipelines are checked against them at each draw)
+        mainDepth.format();
         passReads.clear();
         // UPLOAD-SYNC: an IN-STREAM upload still needs its barrier; the main pass cannot hold one, so place it before the
         // join (outside the pass when possible, else one pass break). US-REV: a declared read with a QUEUED upload is
@@ -1410,11 +1425,11 @@ public final class GpuCore {
     }
 
     private IrohTargets.Format passColorFormat() {
-        return inMain ? IrohTargets.Format.RGBA8 : passColor == null ? null : passColor.format;
+        return inMain ? mainColor.format() : passColor == null ? null : passColor.format;
     }
 
     private IrohTargets.Format passDepthFormat() {
-        return inMain ? IrohTargets.Format.DEPTH32F : passDepth == null ? null : passDepth.format;
+        return inMain ? mainDepth.format() : passDepth == null ? null : passDepth.format;
     }
 
     private Indirect drawPipe(IndirectPipelineHandle pipeline, String what) {

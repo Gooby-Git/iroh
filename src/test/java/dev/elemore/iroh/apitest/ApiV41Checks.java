@@ -98,9 +98,22 @@ final class ApiV41Checks {
         core.endRendering();
         check.accept("v41 main pass left", rec.log.get(rec.log.size() - 1).equals("endMain"));
         rec.mainBound = false;
+        // VL-6a (api 4.2, RQ-VDES-a): a D24S8 main depth (NVIDIA / Intel) is joined by pipelines built for its REAL format
         rec.mainDepth = VK_FORMAT_D24_UNORM_S8_UINT;
-        check.accept("v41 main pass refused when the main depth is not D32F", throwsUoe(() -> core.beginRendering(mc, md, false, null, 1f)));
+        check.accept("v42 main depth token reports the device's D24S8", md.format() == IrohTargets.Format.DEPTH24_STENCIL8
+                && mc.format() == IrohTargets.Format.RGBA8);
+        IndirectPipelineHandle comp24 = core.indirectPipeline("vista", "composite24", VS_FULL, FS_TEX, 0, 1, 0, mc.format(), md.format(),
+                org.lwjgl.vulkan.VK10.VK_COMPARE_OP_ALWAYS, true, IrohTargets.Blend.UNDER);
+        core.beginRendering(mc, md, false, null, 1f, out);
+        check.accept("v42 a DEPTH32F pipeline is refused in a D24S8 main join", throwsIae(() -> core.draw(comp, new IrohCompute.Binding[0], new GpuTexture[]{color}, null, 3, 1)));
+        core.draw(comp24, new IrohCompute.Binding[0], new GpuTexture[]{color}, null, 3, 1);
+        core.endRendering();
+        check.accept("v42 a pipeline for mainDepth().format() draws in the D24S8 main join", rec.log.get(rec.log.size() - 1).equals("endMain")
+                && rec.log.get(rec.log.size() - 2).startsWith("draw"));
+        rec.mainDepth = org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM;
+        check.accept("v42 a main depth format the api cannot name is refused", throwsUoe(() -> core.beginRendering(mc, md, false, null, 1f)));
         rec.mainDepth = VK_FORMAT_D32_SFLOAT;
+        comp24.close();
 
         // ---- copies
         RenderTargetHandle depth2 = core.createTarget("vista", "depth2", IrohTargets.Format.DEPTH32F, 0, 0, 1);

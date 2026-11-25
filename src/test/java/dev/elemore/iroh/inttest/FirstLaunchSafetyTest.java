@@ -178,7 +178,7 @@ public final class FirstLaunchSafetyTest {
         FeatureFailures.resetForTest("");
         GpuLifecycle.resetForTest();
         GpuLifecycle.install(2, 800, 600);
-        check("api41 default: apiMinor 1, self-check api41=on", dev.elemore.iroh.api.IrohApi.apiMinor() == 1 && StartupReport.line().contains("api41=on"));
+        check("api41 default: apiMinor 2 (4.2 rides on 4.1), self-check api41=on", dev.elemore.iroh.api.IrohApi.apiMinor() == 2 && StartupReport.line().contains("api41=on"));
         GpuLifecycle.resetForTest();
 
         // ---- device features: forced failure at device creation

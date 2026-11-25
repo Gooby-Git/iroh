@@ -61,6 +61,13 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
 
     private record Mem(long memory, long size) {}
 
+    /** VL-6a: {@code -Diroh.headless.validation=true} enables the validation layer on every headless device of the JVM. */
+    public static final boolean VALIDATION = Boolean.getBoolean("iroh.headless.validation");
+    /** Validation errors reported on this device (only with {@link #VALIDATION}); also printed as "  ! vk ..." lines. */
+    public final List<String> validationErrors = java.util.Collections.synchronizedList(new ArrayList<>());
+    private final VkDebugUtilsMessengerCallbackEXT messengerCb;
+    private final long messenger;
+
     /**
      * UPLOAD-SYNC test switches. {@code betweenFrames}: no frame is recording (game: a client tick, AFTER_PRESENT; GpuCore
      * then uses the pre-frame path or defers). {@code mainPassBound}: emulates the game's main pass being bound (no
@@ -75,9 +82,29 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
         try (MemoryStack s = stackPush()) {
             VkApplicationInfo app = VkApplicationInfo.calloc(s).sType$Default().pApplicationName(s.UTF8("iroh-api-replay")).apiVersion(VK_API_VERSION_1_2);
             VkInstanceCreateInfo ici = VkInstanceCreateInfo.calloc(s).sType$Default().pApplicationInfo(app);
+            if (VALIDATION) // VL-6a: opt-in (-Diroh.headless.validation=true): the layer + a messenger counting errors (validationErrors)
+                ici.ppEnabledLayerNames(s.pointers(s.UTF8("VK_LAYER_KHRONOS_validation")))
+                        .ppEnabledExtensionNames(s.pointers(s.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)));
             PointerBuffer pp = s.mallocPointer(1);
-            check(vkCreateInstance(ici, null, pp), "vkCreateInstance");
+            check(vkCreateInstance(ici, null, pp), VALIDATION ? "vkCreateInstance (validation layer missing?)" : "vkCreateInstance");
             instance = new VkInstance(pp.get(0), ici);
+            if (VALIDATION) {
+                messengerCb = VkDebugUtilsMessengerCallbackEXT.create((sev, type, data, user) -> {
+                    String msg = VkDebugUtilsMessengerCallbackDataEXT.create(data).pMessageString();
+                    validationErrors.add(msg);
+                    System.out.println("  ! vk " + msg.substring(0, Math.min(400, msg.length())).replace('\n', ' '));
+                    return VK_FALSE;
+                });
+                LongBuffer ml = s.mallocLong(1);
+                check(EXTDebugUtils.vkCreateDebugUtilsMessengerEXT(instance, VkDebugUtilsMessengerCreateInfoEXT.calloc(s).sType$Default()
+                        .messageSeverity(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+                        .messageType(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT)
+                        .pfnUserCallback(messengerCb), null, ml), "messenger");
+                messenger = ml.get(0);
+            } else {
+                messengerCb = null;
+                messenger = VK_NULL_HANDLE;
+            }
             IntBuffer n = s.mallocInt(1);
             vkEnumeratePhysicalDevices(instance, n, null);
             PointerBuffer devs = s.mallocPointer(Math.max(1, n.get(0)));
@@ -95,6 +122,8 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
                 }
             }
             if (chosen == null) {
+                if (messenger != VK_NULL_HANDLE) EXTDebugUtils.vkDestroyDebugUtilsMessengerEXT(instance, messenger, null);
+                if (messengerCb != null) messengerCb.free();
                 vkDestroyInstance(instance, null);
                 throw new IllegalStateException("no CPU Vulkan device (lavapipe) found; the api exerciser never uses a GPU");
             }
@@ -162,6 +191,11 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
     }
 
     @Override public String name() { return "headless:" + deviceName; }
+
+    /** VL-6a: the main depth format the GAME would pick on this (possibly profile-simulated) device (DeviceManager rule). */
+    public int gameDepthFormat(boolean use24) {
+        return DepthFormats.pick(phys, use24);
+    }
     @Override public boolean supportsDrawIndirectCount() { return drawIndirectCount; }
     @Override public long capBytes() { return cap; }
     @Override public boolean canRecordOutsideMainPass() { return !inRendering && !mainPassBound; }
@@ -280,7 +314,9 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
     @Override
     public void copyMainDepth(Object dst) {
         if (mainDepth == null) throw new UnsupportedOperationException("no main depth stand-in (GpuCore.standInMain)");
-        copyImage(mainDepth, dst);
+        VkImg d = (VkImg) dst;
+        if (d.format == mainDepth.format) copyImage(mainDepth, dst);
+        else resolveDepth(mainDepth, d); // VL-6a: D24S8 / D24 / D32F_S8 main depth, as on NVIDIA / Intel
     }
 
     @Override
@@ -514,7 +550,7 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
             for (int l = 0; l < im.levels; l++) {
                 int w = Math.max(1, im.width >> l), h = Math.max(1, im.height >> l);
                 r.get(l).bufferOffset(off);
-                r.get(l).imageSubresource().aspectMask(im.aspect).mipLevel(l).baseArrayLayer(0).layerCount(1);
+                r.get(l).imageSubresource().aspectMask(copyAspect(im.aspect)).mipLevel(l).baseArrayLayer(0).layerCount(1);
                 r.get(l).imageExtent().width(w).height(h).depth(1);
                 off += (long) w * h * bpp;
             }
@@ -529,6 +565,7 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
     public void destroyImage(Object image) {
         VkImg img = (VkImg) image;
         forgetImage(img);
+        releaseSampleView(img);
         later.add(() -> {
             vkDestroyImageView(device, img.view, null);
             vkDestroyImage(device, img.image, null);
@@ -536,6 +573,11 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
             vkFreeMemory(device, m.memory(), null);
             allocated -= m.size();
         });
+    }
+
+    /** Buffer <-> image copies name ONE aspect: the depth of a depth/stencil image (4 bytes per texel; D24 in the low 24 bits). */
+    private static int copyAspect(int aspect) {
+        return (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? VK_IMAGE_ASPECT_DEPTH_BIT : aspect;
     }
 
     @Override
@@ -584,7 +626,7 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
         try (MemoryStack s = stackPush()) {
             barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
             VkBufferImageCopy.Buffer r = VkBufferImageCopy.calloc(1, s);
-            r.imageSubresource().aspectMask(im.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            r.imageSubresource().aspectMask(copyAspect(im.aspect)).mipLevel(0).baseArrayLayer(0).layerCount(1);
             r.imageExtent().width(im.width).height(im.height).depth(1);
             vkCmdCopyImageToBuffer(cmd(), im.image, VK_IMAGE_LAYOUT_GENERAL, st.buffer(), r);
         }
@@ -634,7 +676,9 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
         vkDestroyFence(device, fence, null);
         vkDestroyCommandPool(device, cmdPool, null);
         vkDestroyDevice(device, null);
+        if (messenger != VK_NULL_HANDLE) EXTDebugUtils.vkDestroyDebugUtilsMessengerEXT(instance, messenger, null);
         vkDestroyInstance(instance, null);
+        if (messengerCb != null) messengerCb.free();
         memProps.free();
     }
 }

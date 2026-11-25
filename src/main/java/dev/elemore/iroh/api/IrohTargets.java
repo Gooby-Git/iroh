@@ -17,11 +17,23 @@ public final class IrohTargets {
     private IrohTargets() {
     }
 
+    /**
+     * Target formats. api 4.2 (VL-6a): the main depth is whatever the device gives Iroh (D24S8 on NVIDIA / Intel, D32F on
+     * AMD, D32F later with reversed Z): {@code mainDepth().format()} names it, so build pipelines that join the main
+     * target with {@code mainColor().format()} / {@code mainDepth().format()}, never a fixed DEPTH32F. The 24-bit and
+     * stencil formats are for that; as {@link #create} targets they exist only where the device supports them.
+     */
     public enum Format {
         RGBA8(VK_FORMAT_R8G8B8A8_UNORM, 4, false),
         RGBA16F(VK_FORMAT_R16G16B16A16_SFLOAT, 8, false),
         R32F(VK_FORMAT_R32_SFLOAT, 4, false),
-        DEPTH32F(VK_FORMAT_D32_SFLOAT, 4, true);
+        DEPTH32F(VK_FORMAT_D32_SFLOAT, 4, true),
+        /** api 4.2: 24-bit unorm depth + 8-bit stencil (Iroh's main depth on NVIDIA / Intel). */
+        DEPTH24_STENCIL8(VK_FORMAT_D24_UNORM_S8_UINT, 4, true),
+        /** api 4.2: 24-bit unorm depth, 8 bits unused. */
+        DEPTH24(VK_FORMAT_X8_D24_UNORM_PACK32, 4, true),
+        /** api 4.2: 32-bit float depth + 8-bit stencil. */
+        DEPTH32F_STENCIL8(VK_FORMAT_D32_SFLOAT_S8_UINT, 8, true);
 
         public final int vkFormat, bytesPerTexel;
         public final boolean depth;
@@ -30,6 +42,12 @@ public final class IrohTargets {
             this.vkFormat = vkFormat;
             this.bytesPerTexel = bytesPerTexel;
             this.depth = depth;
+        }
+
+        /** api 4.2: the Format of a VkFormat, or null when the api has none. */
+        public static Format of(int vkFormat) {
+            for (Format f : values()) if (f.vkFormat == vkFormat) return f;
+            return null;
         }
     }
 
@@ -68,7 +86,9 @@ public final class IrohTargets {
     /**
      * Copies the main depth into {@code target} (DEPTH32F, same size as the window). In game only, at
      * {@link FrameStage#AFTER_OPAQUE_TERRAIN} or later (Iroh ends and resumes the main pass around the copy). Throws
-     * {@link UnsupportedOperationException} where there is no main target (offline devices).
+     * {@link UnsupportedOperationException} where there is no main target (offline devices). api 4.2: any main depth
+     * format (a D32F main depth is copied; D24S8 / D24 / D32F_S8 are read through a depth-only view by a full-screen
+     * pass, so D24 values arrive with 24-bit precision). Depth convention: standard Z, clear 1, LEQUAL.
      */
     public static void mainDepthCopy(RenderTargetHandle target) {
         GpuCore.get().mainDepthCopy(target);
@@ -76,7 +96,8 @@ public final class IrohTargets {
 
     /**
      * api 4.1: tokens for the game's main colour / depth target, usable only as the attachments of {@link #beginRendering}
-     * (pipelines made for RGBA8 + DEPTH32F). In game that pass JOINS the bound main pass at a world stage (no clear, no
+     * (api 4.2: pipelines made for {@code mainColor().format()} + {@code mainDepth().format()}, the device's real formats;
+     * 4.1 said RGBA8 + DEPTH32F, which held on AMD only). In game that pass JOINS the bound main pass at a world stage (no clear, no
      * barriers inside): every buffer or target it reads must have been written before the last settle, i.e. in
      * {@link FrameStage#BEFORE_MAIN_PASS} or inside {@link #runOutsideMainPass}. Offline: stand-ins (GpuCore.standInMain).
      */

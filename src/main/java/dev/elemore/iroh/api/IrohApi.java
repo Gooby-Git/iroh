@@ -32,8 +32,13 @@ public final class IrohApi {
      */
     public static final int API_VERSION = 4;
 
-    /** Minor version within {@link #API_VERSION} (additions only). 4.1 = card V-M3: sampled textures (GpuTexture, Iroh textures), compute textures, Blend, draw, main tokens, runOutsideMainPass, copies, IrohProfile. */
-    public static final int API_MINOR = 1;
+    /**
+     * Minor version within {@link #API_VERSION} (additions only). 4.1 = card V-M3: sampled textures (GpuTexture, Iroh textures),
+     * compute textures, Blend, draw, main tokens, runOutsideMainPass, copies, IrohProfile. 4.2 = card VL-6a: the main tokens'
+     * {@code format()} is the device's real format, Format DEPTH24_STENCIL8 / DEPTH24 / DEPTH32F_STENCIL8 + {@code Format.of},
+     * mainDepthCopy from any main depth format.
+     */
+    public static final int API_MINOR = 2;
 
     private static final Set<Capability> CAPABILITIES = Collections.unmodifiableSet(
             EnumSet.of(Capability.SECTION_VISIBILITY, Capability.FACE_CULL_VETO, Capability.LEAF_CULLING,

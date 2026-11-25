@@ -490,6 +490,20 @@ tasks.register('upscaleDefaultOffTest', JavaExec) {
 	workingDir = projectDir
 }
 
+// VL-6a (RQ-VDES-a): api-4 main depth path (LOD-style composite joining the main target + mainDepthCopy) with every main depth
+// format the game can pick (D24S8 on NVIDIA/Intel, D32F on AMD) on lavapipe, sync validation on. ./gradlew mainDepthRepro ;
+// last line "# maindepth PASS|FAIL n/n"; "# maindepth-format <fmt>" = the format Iroh's own pick gives on this (profiled) device.
+tasks.register('mainDepthRepro', JavaExec) {
+	group = 'verification'
+	description = 'api-4 main depth copy + main-target composite with a D24S8 / D32F main depth on lavapipe'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.apitest.MainDepthRepro'
+	jvmArgs '-Xmx1g', '-Djava.awt.headless=true', '-Diroh.headless.validation=true'
+	ext.syncval = true
+	doFirst { useLavapipe(it) }
+}
+
 // P4-1a velocity pass golden test on lavapipe (the test also refuses any non-CPU device).
 // ./gradlew velocityGoldenTest ; last line "# velocitygolden PASS n/n"; debug PNGs in build/p4-1a/
 tasks.register('velocityGoldenTest', JavaExec) {

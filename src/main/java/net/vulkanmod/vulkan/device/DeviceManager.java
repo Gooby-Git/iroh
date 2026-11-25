@@ -336,14 +336,9 @@ public abstract class DeviceManager {
     // Use the optimal most performant depth format for the specific GPU
     // Nvidia performs best with 24 bit depth, while AMD is most performant with 32-bit float
     public static int findDepthFormat(boolean use24BitsDepthFormat) {
-        int[] formats = use24BitsDepthFormat ? new int[]
-                {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT}
-                : new int[]{VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT};
-
-        return findSupportedFormat(
-                VK_IMAGE_TILING_OPTIMAL,
-                VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                formats);
+        // Iroh VL-6a: one rule shared with the offline harnesses (DepthFormats); the main depth is also SAMPLED, so the pick
+        // requires SAMPLED_IMAGE too (every profile in tools/hw-profiles has it on every candidate: same pick as before)
+        return dev.elemore.iroh.gpu.DepthFormats.pick(physicalDevice, use24BitsDepthFormat);
     }
 
     private static int findSupportedFormat(int tiling, int features, int... formatCandidates) {

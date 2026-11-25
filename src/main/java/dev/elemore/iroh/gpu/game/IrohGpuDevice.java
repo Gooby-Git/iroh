@@ -56,6 +56,7 @@ public final class IrohGpuDevice extends VkGpuDevice {
     }
 
     public void destroy() {
+        MainDepth.release(); // VL-6a: the depth-only view of the main depth
         for (long p : pools) vkDestroyDescriptorPool(device(), p, null);
         destroyShared();
     }
@@ -295,6 +296,7 @@ public final class IrohGpuDevice extends VkGpuDevice {
     public void destroyImage(Object image) {
         VkImg img = (VkImg) image;
         forgetImage(img);
+        releaseSampleView(img); // VL-6a: depth-only view of a D24S8 / D32F_S8 target
         ((VulkanImage) img.alloc).free();
     }
 

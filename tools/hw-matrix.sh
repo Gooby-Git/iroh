@@ -12,7 +12,7 @@ export JAVA_HOME=${IROH_JAVA_HOME:-/home/gooby/.local/share/mise/installs/java/t
 LAYER_DIR=${VK_PROFILES_LAYER_DIR:-$HOME/.local/share/vulkan/explicit_layer.d}
 [ -f "$LAYER_DIR/VkLayer_khronos_profiles.json" ] || { echo "profiles layer missing in $LAYER_DIR"; exit 2; }
 # task list: "gradle args" ; tasks absent from the worktree are skipped
-TASKS=("float16Repro" "attachLayoutRepro" "freshTexRepro" "vkStackRepro -PstackKb=48" "packThreadRepro" "packReplay" "rtDeviceChainRepro" "rtReplay" "hwCapsRepro" "terrainIndirectRepro")
+TASKS=("float16Repro" "attachLayoutRepro" "freshTexRepro" "vkStackRepro -PstackKb=48" "packThreadRepro" "packReplay" "rtDeviceChainRepro" "rtReplay" "hwCapsRepro" "terrainIndirectRepro" "mainDepthRepro")
 have() { grep -q "register('$1'" "$WT/build.gradle"; }
 
 run_cell() { # profile(or BASE) task-args -> prints "VERDICT|harness|valerr|note"
@@ -44,6 +44,7 @@ run_cell() { # profile(or BASE) task-args -> prints "VERDICT|harness|valerr|note
 
 tasks=(); for t in "${TASKS[@]}"; do have "${t%% *}" && [[ "${t%% *}" =~ $TFILTER ]] && tasks+=("$t"); done
 [[ " ${tasks[*]} " == *hwCapsRepro* ]] && : > "$OUT/tiers.txt"  # only a run that includes hwCapsRepro rewrites the tier table
+[[ " ${tasks[*]} " == *mainDepthRepro* ]] && : > "$OUT/depth.txt"  # VL-6a: main depth format per profile
 echo "worktree $WT ($(git -C "$WT" rev-parse --short HEAD)) tasks: ${tasks[*]}" | tee "$OUT/matrix.txt"
 declare -A BH BV
 for t in "${tasks[@]}"; do r=$(run_cell BASE "$t"); BH[$t]=${r%%|*}; rest=${r#*|}; BV[$t]=${rest%%|*}; echo "BASE  ${t%% *}: $r" | tee -a "$OUT/matrix.txt"; done
@@ -58,7 +59,9 @@ for pf in "$PROF"/$GLOB.json; do
     line+=$(printf ' %-16s' "$c")
     # H1B: the production tier line of hwCapsRepro goes to tiers.txt (one row per profile)
     [ "${t%% *}" = hwCapsRepro ] && grep -ah '^# hwcaps-tier' "$OUT/$p/hwCapsRepro.log" | tail -1 | sed "s|^# hwcaps-tier|$p|" >> "$OUT/tiers.txt"
+    # VL-6a: the main depth format Iroh picks on that profile + the mainDepthRepro cell (api-4 depth copy / LOD composite)
+    [ "${t%% *}" = mainDepthRepro ] && echo "$p $(grep -ah '^# maindepth-format' "$OUT/$p/mainDepthRepro.log" | tail -1 | cut -d' ' -f3-) -> $c" >> "$OUT/depth.txt"
   done
   echo "$line" | tee -a "$OUT/matrix.txt"
 done
-echo "logs: $OUT/<profile>/<task>.log ; BASE = no profile layer ; * = profiles layer reported an error ; SKIP = harness precondition absent on that profile (not a failure) ; tiers: $OUT/tiers.txt" | tee -a "$OUT/matrix.txt"
+echo "logs: $OUT/<profile>/<task>.log ; BASE = no profile layer ; * = profiles layer reported an error ; SKIP = harness precondition absent on that profile (not a failure) ; tiers: $OUT/tiers.txt ; main depth: $OUT/depth.txt" | tee -a "$OUT/matrix.txt"
