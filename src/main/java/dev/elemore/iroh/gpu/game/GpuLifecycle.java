@@ -111,6 +111,7 @@ public final class GpuLifecycle {
     }
 
     public static void worldUnloaded() {
+        dev.elemore.iroh.lod.render.LodHost.beforeWorldUnload(); // VL-6: stop the LOD's reader thread before its staging is freed
         GpuCore c = GpuCore.orNull();
         if (c == null) return;
         int n = c.freeAll();

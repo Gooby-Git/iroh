@@ -267,6 +267,25 @@ public final class LodClient implements AutoCloseable {
                 residency.lastPlanMs, residency.candidates, residency.ready.size());
     }
 
+    /**
+     * VL-6: stops the residency thread (it reads the store and writes into the slice memory) and waits for it; nothing else.
+     * Any thread: the integrated server's stop (before it closes the stores) and world unload (before the staging is freed).
+     */
+    public void stopReading() {
+        residency.stop();
+        if (thread != null) {
+            thread.interrupt();
+            try {
+                thread.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (thread.isAlive()) LOG_STOP.warn("Distant Terrain: the residency thread did not stop within 2 s");
+        }
+    }
+
+    private static final org.apache.logging.log4j.Logger LOG_STOP = org.apache.logging.log4j.LogManager.getLogger("Iroh");
+
     /** Frees everything this client holds. The caller makes sure no frame in flight still reads the slices or the heap. */
     @Override
     public void close() {

@@ -79,7 +79,7 @@ public final class LodSession implements AutoCloseable {
             this.client = c;
             this.driver = new LodDriver(r, LodDriver.Feed.of(c), LodDriver.CoverageFeed.NONE, pump);
             LodDebug.attach(c);
-        } catch (RuntimeException | LinkageError e) {
+        } catch (Throwable e) {
             if (c != null) c.close();
             if (r != null) r.close();
             if (seed != null) seed.close();
@@ -88,6 +88,16 @@ public final class LodSession implements AutoCloseable {
         LodHost.LOG.info("Distant Terrain: renderer up for {} (rung {}, {} MiB fixed + voxel heap up to {} x {} MiB; LOD limit {} MiB; {}{})",
                 level.dimension().location(), r.rung.name(), r.fixedBytes() >> 20, r.maxChunks(), r.chunkBytes >> 20, limit >> 20,
                 seed != null ? "singleplayer store + seed LODs" : "singleplayer store", r.refusals.isEmpty() ? "" : "; refused: " + r.refusals);
+    }
+
+    /**
+     * Stops every thread that reads the store or writes the mapped staging (the residency reader, the seed planner and
+     * workers) and waits for them. Any thread: the integrated server's stop runs it BEFORE the LOD server closes the
+     * stores, world unload BEFORE Iroh frees the staging. The GPU side is closed later on the render thread ({@link #close}).
+     */
+    public void stopReaders() {
+        client.stopReading();
+        if (seed != null) seed.close();
     }
 
     /** Every GPU object is still Iroh's (world unload / a failed hook frees owner iroh-lod). */
@@ -132,6 +142,7 @@ public final class LodSession implements AutoCloseable {
     @Override
     public void close() {
         LodDebug.detach(client);
+        client.stopReading();
         try {
             driver.close();
         } finally {

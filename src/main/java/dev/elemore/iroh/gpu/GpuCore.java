@@ -281,7 +281,7 @@ public final class GpuCore {
         /** The mapped memory (a direct buffer, position 0, limit = size). Invalid after {@link #close}. */
         public ByteBuffer memory() {
             checkAlive();
-            return mem.duplicate().clear();
+            return mem.duplicate().clear().order(java.nio.ByteOrder.nativeOrder());
         }
 
         @Override void release() { device.destroyBuffer(dev); }
@@ -501,7 +501,15 @@ public final class GpuCore {
                     + (o.bytes >> 20) + " MiB)";
             return null;
         }
-        return new HostBuffer(o, name, bytes, device.createHostBuffer(bytes));
+        Object dev = device.createHostBuffer(bytes);
+        try {
+            return new HostBuffer(o, name, bytes, dev);
+        } catch (RuntimeException e) { // the mapping failed: undo the owner's count, free the buffer
+            o.bytes -= bytes;
+            o.live.removeIf(r -> r instanceof HostBuffer h && h.dev == dev);
+            device.destroyBuffer(dev);
+            throw e;
+        }
     }
 
     /**

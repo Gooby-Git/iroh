@@ -22,22 +22,37 @@ import java.util.EnumSet;
 public final class LodHost {
     static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Iroh");
     static final boolean TRACE = Boolean.getBoolean("iroh.lod.trace");
-    private static final long RETRY_MS = 1000;
+    private static final long RETRY_MS = 1000, START_RETRY_MS = 30_000;
 
     private static IrohFrame.Registration before, after;
     private static LodSession session;
     private static String failure;
     private static long nextTry;
-    private static boolean reloadListener;
+    private static boolean reloadListener, stopListener;
+    private static String lastStartError;
 
     private LodHost() {}
 
     /** Render thread / init: registers the hooks (idempotent). */
     public static synchronized void install() {
         if (before != null) return;
+        failure = null;
         EnumSet<RenderPath> raster = EnumSet.of(RenderPath.RASTER);
-        before = IrohFrame.addHook(FrameStage.BEFORE_MAIN_PASS, 0, raster, LodHost::beforeMainPass);
-        after = IrohFrame.addHook(FrameStage.AFTER_OPAQUE_TERRAIN, 0, raster, LodHost::afterOpaque);
+        try {
+            before = IrohFrame.addHook(FrameStage.BEFORE_MAIN_PASS, 0, raster, LodHost::beforeMainPass);
+            after = IrohFrame.addHook(FrameStage.AFTER_OPAQUE_TERRAIN, 0, raster, LodHost::afterOpaque);
+        } catch (RuntimeException | LinkageError e) { // all or nothing: a half-installed feature is not inert
+            uninstall();
+            throw e;
+        }
+        if (!stopListener) {
+            stopListener = true;
+            try {
+                ServerStop.register();
+            } catch (Throwable t) { // no Fabric lifecycle API: then the LOD server half is off too (LodMain checks it)
+                LOG.debug("Distant Terrain: no server-stop hook ({})", t.toString());
+            }
+        }
         if (!reloadListener) {
             reloadListener = true;
             try {
@@ -53,6 +68,23 @@ public final class LodHost {
         if (before != null) before.close();
         if (after != null) after.close();
         before = after = null;
+        closeSession();
+        failure = null;
+        lastStartError = null;
+    }
+
+    /**
+     * World unload (GpuLifecycle, render thread), BEFORE Iroh frees every owner's GPU objects: the session's reader threads
+     * stop (they write into the mapped staging), then the session closes and frees its own objects.
+     */
+    public static void beforeWorldUnload() {
+        LodSession s = session;
+        if (s == null) return;
+        try {
+            s.stopReaders();
+        } catch (RuntimeException e) {
+            LOG.warn("Distant Terrain: stopping the readers at world unload: {}", e.toString());
+        }
         closeSession();
     }
 
@@ -106,8 +138,16 @@ public final class LodHost {
             nextTry = now + RETRY_MS;
             try {
                 s = session = LodSession.open(mc.level);
+                lastStartError = null;
             } catch (Throwable t) {
-                fail("start", t);
+                // a start can fail for a passing reason (memory refused at join, no rung fits now): retry later, log each new reason once
+                nextTry = now + START_RETRY_MS;
+                String why = t.toString();
+                if (!why.equals(lastStartError)) {
+                    LOG.warn("Distant Terrain: renderer could not start, retrying in {} s: {}", START_RETRY_MS / 1000, why);
+                    if (TRACE) LOG.warn("Distant Terrain: stack", t);
+                }
+                lastStartError = why;
                 return;
             }
             if (s == null) return;
@@ -127,6 +167,22 @@ public final class LodHost {
             s.afterOpaque(ctx, System.currentTimeMillis());
         } catch (Throwable t) {
             fail("AFTER_OPAQUE_TERRAIN", t);
+        }
+    }
+
+    /**
+     * The integrated server's stop: the LOD server half closes its stores in SERVER_STOPPING, so the client's readers of
+     * those stores (residency thread, seed LODs) stop first, in an earlier phase of the same event. Server thread.
+     */
+    static final class ServerStop {
+        static void register() {
+            var early = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("iroh", "lod_client_readers");
+            var event = net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING;
+            event.addPhaseOrdering(early, net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+            event.register(early, server -> {
+                LodSession s = session;
+                if (s != null) s.stopReaders();
+            });
         }
     }
 

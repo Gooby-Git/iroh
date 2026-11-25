@@ -461,6 +461,9 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
             PointerBuffer pp = s.mallocPointer(1);
             check(vkMapMemory(device, ((Mem) b.alloc()).memory(), 0, bytes, 0, pp), "vkMapMemory host buffer");
             mapped.put(b, MemoryUtil.memByteBuffer(pp.get(0), (int) bytes));
+        } catch (RuntimeException e) {
+            freeBuf(b);
+            throw e;
         }
         return b;
     }

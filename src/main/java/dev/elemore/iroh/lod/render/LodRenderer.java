@@ -393,8 +393,9 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         long len = (slice.length + 3) & ~3L; // slices are 16-byte aligned in the ring, spans whole KiB: the padding stays inside both
         if (core.copyFromHost(staging, slice.offset, dst, span.byteOffset(), len)) copiedInStream++;
         copiedBytes += len;
-        if (slots.add(slice.key, address(span), slice.update) == LodSlots.Result.OK) uploadedTotal++;
-        else droppedTotal++; // accepts() said there was a slot: only a misuse lands here
+        if (slots.add(slice.key, address(span), slice.update) != LodSlots.Result.OK) // accepts() said there was a slot
+            throw new IllegalStateException("Distant Terrain: no slot for " + slice.key + " after accepts() (the heap span would leak)");
+        uploadedTotal++;
     }
 
     /** LodClient.Sink: the section is gone. */
@@ -653,6 +654,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
 
     /** Window-sized targets (Iroh refits them to the phase: render size in the world phase); the Hi-Z buffer follows their size. */
     private void ensureTargets() {
+        refused = false; // per call: an earlier own(null) elsewhere must not fail every later frame
         if (lodColor == null) {
             lodColor = own(core.createTarget(OWNER, "lod colour", IrohTargets.Format.RGBA8, 0, 0, 1));
             lodDepth = own(core.createTarget(OWNER, "lod depth", IrohTargets.Format.DEPTH32F, 0, 0, 1));
