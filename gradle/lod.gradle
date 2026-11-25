@@ -99,3 +99,48 @@ tasks.register('lodResidencyTest', Test) {
 		if (project.hasProperty('lodNativeRequired')) systemProperty 'iroh.lod.nativeRequired', 'true'
 	}
 }
+
+// VL-5 RQ-VDES-b: JNI vs FFM on the residency read path over a real store copy. Builds the ffi-bench library (cargo feature
+// `ffi-bench`, never shipped) into iroh-native/build-lod/natives-bench and loads it as the native library.
+// ./gradlew lodReadBench [-Prounds=7]; last line "# lodffm ... verdict=KEEP_JNI|FFM_WINS"
+tasks.register('lodFfiBenchNative', Exec) {
+	group = 'build'
+	description = 'libiroh_lod with the ffi-bench feature (JNI exports + plain C twins for the FFM A/B)'
+	workingDir = file('iroh-native/lod')
+	environment 'CARGO_TARGET_DIR', file('iroh-native/build-lod/target-ffi').absolutePath
+	commandLine 'nice', '-n', '10', 'cargo', 'build', '--release', '--offline', '-j3', '--features', 'ffi-bench'
+	doLast {
+		copy { from 'iroh-native/build-lod/target-ffi/release/libiroh_lod.so'; into 'iroh-native/build-lod/natives-bench/linux-x64' }
+	}
+}
+tasks.register('lodReadBench', JavaExec) {
+	group = 'verification'
+	description = 'JNI vs FFM (critical and not) per-section read into a direct slice + bare crossing cost, real store copy'
+	dependsOn 'testClasses', 'lodFfiBenchNative'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.lod.client.LodReadBench'
+	jvmArgs '-Xmx2g', '--enable-native-access=ALL-UNNAMED'
+	workingDir = projectDir
+	doFirst {
+		systemProperty 'iroh.lod.native', file('iroh-native/build-lod/natives-bench/linux-x64/libiroh_lod.so').absolutePath
+		if (project.hasProperty('rounds')) systemProperty 'rounds', project.property('rounds')
+	}
+}
+
+// VL-5: LOD budget on a real Vulkan device (lavapipe HeadlessGpuDevice, never the GPU): chunks as device buffers, slice
+// uploads, guard pressure -> chunks freed before an optional request is refused, startup rung ladder, close frees all.
+// ./gradlew lodResidencyGpuTest ; last line "# lodgpubudget PASS|FAIL n/n"
+tasks.register('lodResidencyGpuTest', JavaExec) {
+	group = 'verification'
+	description = 'Distant Terrain budget on lavapipe: share, pressure eviction before refusal, ladder, no leaks'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.lod.client.ResidencyGpuBudgetTest'
+	jvmArgs '-Xmx2g', '-Djava.awt.headless=true', '-Diroh.headless.validation=true', '--enable-native-access=ALL-UNNAMED'
+	workingDir = projectDir
+	doFirst {
+		project.useLavapipe(it)
+		def lib = file('iroh-native/natives/linux-x64/libiroh_lod.so')
+		if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
+	}
+}
