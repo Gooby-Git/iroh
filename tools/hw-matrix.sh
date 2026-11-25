@@ -12,8 +12,8 @@ export JAVA_HOME=${IROH_JAVA_HOME:-/home/gooby/.local/share/mise/installs/java/t
 LAYER_DIR=${VK_PROFILES_LAYER_DIR:-$HOME/.local/share/vulkan/explicit_layer.d}
 [ -f "$LAYER_DIR/VkLayer_khronos_profiles.json" ] || { echo "profiles layer missing in $LAYER_DIR"; exit 2; }
 # task list: "gradle args" ; tasks absent from the worktree are skipped
-TASKS=("float16Repro" "attachLayoutRepro" "freshTexRepro" "vkStackRepro -PstackKb=48" "packThreadRepro" "packReplay" "rtDeviceChainRepro" "rtReplay" "hwCapsRepro" "terrainIndirectRepro" "mainDepthRepro")
-have() { grep -q "register('$1'" "$WT/build.gradle"; }
+TASKS=("float16Repro" "attachLayoutRepro" "freshTexRepro" "vkStackRepro -PstackKb=48" "packThreadRepro" "packReplay" "rtDeviceChainRepro" "rtReplay" "hwCapsRepro" "terrainIndirectRepro" "mainDepthRepro" "lodMeshTest" "lodWorldTest")
+have() { grep -q "register('$1'" "$WT/build.gradle" || grep -q "'$1'" "$WT/gradle/lod.gradle" 2>/dev/null; } # VL-6: LOD tasks in gradle/lod.gradle
 
 run_cell() { # profile(or BASE) task-args -> prints "VERDICT|harness|valerr|note"
   local prof=$1 targs=$2 name log rc

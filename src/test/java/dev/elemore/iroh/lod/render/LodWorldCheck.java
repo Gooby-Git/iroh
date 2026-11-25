@@ -250,6 +250,8 @@ public final class LodWorldCheck {
             ResidencyHeap heap = new ResidencyHeap(r.chunkBytes, r.maxChunks(), core.framesInFlight(), r, gate);
             LodClient client = new LodClient(store, new ResidencySlices(r.slicesMemory()), heap, budget, r, mb, () -> 0, core.framesInFlight(), false, false);
             LodDriver driver = new LodDriver(r, LodDriver.Feed.of(client), LodDriver.CoverageFeed.NONE, LodDriver.MaterialFeed.NONE);
+            System.out.println("     tier: " + (dev.supportsDrawIndirectCount() ? "T-A (vkCmdDrawIndexedIndirectCount)" : "T-B (zero-tail compute + fixed-count MDI)")
+                    + ", device " + dev.deviceName);
             System.out.println("     rung " + r.rung.name() + " (limit " + (limit >> 20) + " MiB, chunks " + r.maxChunks() + " x " + (r.chunkBytes >> 20) + " MiB)");
             try {
                 int top = groundTop(store, -64, 0, 0);
@@ -300,6 +302,9 @@ public final class LodWorldCheck {
                         e32[0] == 0 && e32[1] == 0 && e32[2] > 1000 && e32[3] > 1000);
 
                 // scene 2 again, forced D24S8 main depth (NVIDIA / Intel): the composite pipeline follows the real format
+                if (!dev.supportsDepthTarget(VK_FORMAT_D24_UNORM_S8_UINT)) {
+                    System.out.println("     D24S8: not a depth attachment format on this device (AMD profiles): Iroh's main depth is D32F there; skipped");
+                } else {
                 Main d24 = new Main(VK_FORMAT_D24_UNORM_S8_UINT);
                 int[] n24 = frame(driver, d24, c, lv, near, now += 16);
                 float[] main24 = mainDepth(d24);
@@ -311,6 +316,7 @@ public final class LodWorldCheck {
                 check("D24S8 vs D32F main depth: the same picture up to 24-bit depth rounding (" + dd + " of " + W * H + " pixels differ)",
                         dd <= W * H / 1000);
                 d24.close();
+                }
 
                 long held = core.ownerBytes(LodRenderer.OWNER);
                 check("memory: " + (held >> 20) + " MiB under owner iroh-lod, inside the LOD share " + (MemoryShares.Owner.LOD.ceiling(mb.cap()) >> 20)
