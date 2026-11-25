@@ -13,8 +13,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -24,10 +22,10 @@ import java.util.stream.Stream;
  * (logged by the runtime and listed by {@link #scan}); a pack that loads with a known gap carries warnings, never a
  * silent fallback. {@code -Diroh.pack.navidsonOnly=true} (or env {@code IROH_PACK_NAVIDSON_ONLY=1}) forces the old rule.
  * <p>
- * Known gaps (RQ-VL9-d, not fixed here): a {@code //} comment ending in a backslash (the preprocessor splices the next
- * line; warned, and a pack that breaks on it fails to compile and is refused), custom textures that cannot be read from
- * a zip or folder (warned: the sampler gets a neutral texture), raw 3D {@code .dat} / {@code TEXTURE_3D} custom
- * textures and a sampler name declared with two dimensionalities or as 3D where Iroh binds a 2D target (refused).
+ * RQ-VL9-d (fixed in R-VL9d): a {@code //} comment ending in a backslash no longer swallows the next line, custom
+ * textures load from zips, raw 1D/2D/3D texels ({@code .dat}, {@code TEXTURE_3D}) are decoded, and each program binds
+ * the dimensionality it declares. Still warned: a custom texture that is missing, has a size its format words do not
+ * match, or an unsupported raw format (the sampler gets a neutral texture).
  */
 public final class PackCapability {
 
@@ -51,9 +49,6 @@ public final class PackCapability {
     /** one row of the pack list */
     public record Entry(String name, Verdict verdict) {}
 
-    private static final Pattern BUILTIN_2D = Pattern.compile("(colortex|gcolor|gdepth|gnormal|composite|shadowcolor|shadowtex|depthtex)\\d*|gdepthtex|shadow|watershadow");
-    private static final Pattern SPLICE = Pattern.compile("(?m)//[^\\n]*\\\\[ \\t]*\\r?$");
-    private static final Set<String> GLSL_EXT = Set.of("glsl", "fsh", "vsh", "csh", "gsh", "tcs", "tes", "inc", "h", "frag", "vert", "comp");
 
     private static final Map<String, Verdict> LATEST = new TreeMap<>();
 
@@ -87,7 +82,8 @@ public final class PackCapability {
         failed.forEach((cls, ids) -> refusals.add(ids.size() + " program(s) cannot be built (" + cls + "): "
                 + String.join(", ", ids.subList(0, Math.min(4, ids.size()))) + (ids.size() > 4 ? ", ..." : "")));
 
-        // sampler dimensionality (RQ-VL9-d): one binding name = one dimensionality, and Iroh's own targets are 2D
+        // sampler dimensionality (RQ-VL9-d, fixed): each program binds its own declared dimensionality (a 3D declaration of
+        // a name that is a 2D target elsewhere gets the custom 3D texture, else a neutral 3D one), so no refusal.
         Map<String, Set<String>> dims = new TreeMap<>();
         Set<String> sampled = new LinkedHashSet<>();
         for (FrontEnd.Unit u : r.units) {
@@ -100,51 +96,47 @@ public final class PackCapability {
                         sampled.add(d.name);
                     }
         }
-        dims.forEach((name, ds) -> {
-            if (ds.size() > 1)
-                refusals.add("sampler " + name + " is declared with different dimensionalities " + ds
-                        + " (Iroh binds one view per name; RQ-VL9-d sampler dimensionality)");
-            else if (ds.contains("3D") && BUILTIN_2D.matcher(name).matches())
-                refusals.add("sampler " + name + " is declared 3D but is one of Iroh's 2D targets (RQ-VL9-d sampler dimensionality)");
-        });
-
-        // custom textures
-        boolean zip = !"memory".equals(pack.origin()) && !Files.isDirectory(Path.of(pack.origin()));
+        // custom textures (folder and zip packs alike, 2D images and raw 1D/2D/3D texels)
         Map<String, String> all = new LinkedHashMap<>(r.properties.customTextures);
-        r.properties.textures.forEach((k, v) -> all.putIfAbsent(k.substring(k.indexOf('.') + 1), v));
+        r.properties.textures.forEach((k, v) -> all.putIfAbsent(baseName(k.substring(k.indexOf('.') + 1)), v));
         for (Map.Entry<String, String> e : all.entrySet()) {
             String name = e.getKey();
             String v = e.getValue().strip();
             if (!sampled.contains(name) || v.contains(":") && !v.contains("TEXTURE_") || v.startsWith("fallback"))
                 continue;
-            String file = v.split("\\s+")[0];
-            if (v.contains("TEXTURE_3D") || file.toLowerCase(Locale.ROOT).endsWith(".dat"))
-                refusals.add("custom texture " + name + " (" + file + ") is a raw 3D texture: not supported yet (RQ-VL9-d)");
-            else if (zip)
-                warnings.add("custom texture " + name + " (" + file + ") cannot be read from a zip pack: the sampler gets a neutral texture (RQ-VL9-d)");
-            else if (!pack.exists(file))
-                warnings.add("custom texture " + name + " (" + file + ") is missing from the pack: neutral texture");
-        }
-
-        // a // comment ending in a backslash: Iroh's preprocessor splices the next line into it (RQ-VL9-d)
-        List<String> spliced = new ArrayList<>();
-        for (String p : pack.paths()) {
-            int dot = p.lastIndexOf('.');
-            if (dot < 0 || !GLSL_EXT.contains(p.substring(dot + 1).toLowerCase(Locale.ROOT)))
+            CustomTexture ct = CustomTexture.parse(v);
+            if (ct == null)
                 continue;
-            String t = pack.text(p);
-            Matcher m = t == null ? null : SPLICE.matcher(t);
-            if (m != null && m.find())
-                spliced.add(p + ":" + (1 + (int) t.substring(0, m.start()).chars().filter(c -> c == '\n').count()));
+            byte[] data = pack.bytes(ct.path());
+            if (ct.dim() == 1) {
+                warnings.add("custom texture " + name + " (" + ct.path() + ") is 1D: not supported, neutral texture");
+                continue;
+            }
+            if (data == null) {
+                warnings.add("custom texture " + name + " (" + ct.path() + ") is missing from the pack: neutral texture");
+            } else if (ct.raw()) {
+                String prob = ct.problem();
+                if (prob != null)
+                    warnings.add(prob + ": neutral texture");
+                else if (data.length != ct.expectedBytes())
+                    warnings.add("custom texture " + name + " (" + ct.path() + "): " + data.length + " bytes, its format words need "
+                            + ct.expectedBytes() + ": neutral texture");
+            }
+            Set<String> ds = dims.get(name);
+            if (ds != null && !ds.contains(ct.dim() + "D"))
+                warnings.add("custom texture " + name + " (" + ct.path() + ") is " + ct.dim() + "D but the programs declare " + ds
+                        + ": it is never bound");
         }
-        if (!spliced.isEmpty())
-            warnings.add(spliced.size() + " file(s) have a // comment ending in a backslash, e.g. " + spliced.get(0)
-                    + ": the next line is spliced into the comment (RQ-VL9-d); a program that depends on it fails to build and is refused above");
 
         Status s = !refusals.isEmpty() ? Status.REFUSED : warnings.isEmpty() ? Status.SUPPORTED : Status.WARNINGS;
         Verdict v = new Verdict(s, List.copyOf(refusals), List.copyOf(warnings));
         record(pack.name(), v);
         return v;
+    }
+
+    /** {@code colortex6.1}: the pack's trailing index word is not part of the sampler name (UNVERIFIED reading of the Photon line) */
+    public static String baseName(String name) {
+        return name.replaceFirst("\\.\\d+$", "");
     }
 
     private static String dimOf(String type) {

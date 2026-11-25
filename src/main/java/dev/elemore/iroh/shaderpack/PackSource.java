@@ -104,6 +104,73 @@ public final class PackSource {
         throw new IOException("not a pack folder or zip: " + path);
     }
 
+    /**
+     * One file of a pack (a custom texture) read straight from its folder or zip: {@code rel} is relative to
+     * {@code shaders/} like every pack path. Exact name first, then a case-insensitive match (as {@link #bytes}).
+     * Returns null when the pack or the file is missing or the file is over {@link #MAX_FILE}.
+     */
+    public static byte[] readFile(Path origin, String rel) throws IOException {
+        String want = normalise("", rel);
+        if (want == null)
+            return null;
+        if (Files.isDirectory(origin)) {
+            Path root = origin.resolve("shaders");
+            Path f = root.resolve(want).normalize();
+            if (!f.startsWith(root.normalize()))
+                return null;
+            if (!Files.isRegularFile(f)) {
+                Path dir = f.getParent();
+                if (dir == null || !Files.isDirectory(dir))
+                    return null;
+                try (Stream<Path> s = Files.list(dir)) {
+                    f = s.filter(x -> x.getFileName().toString().equalsIgnoreCase(f0(want))).findFirst().orElse(null);
+                }
+                if (f == null)
+                    return null;
+            }
+            return Files.size(f) > MAX_FILE ? null : Files.readAllBytes(f);
+        }
+        if (!Files.isRegularFile(origin))
+            return null;
+        try (ZipFile zip = new ZipFile(origin.toFile())) {
+            String prefix = null;
+            for (ZipEntry e : Collections.list(zip.entries())) {
+                String n = e.getName().replace('\\', '/');
+                int i = n.indexOf("shaders/");
+                if (i >= 0 && (i == 0 || (n.lastIndexOf('/', i - 2) < 0 && n.charAt(i - 1) == '/'))) {
+                    String p = n.substring(0, i + "shaders/".length());
+                    if (prefix == null || p.length() < prefix.length())
+                        prefix = p;
+                }
+            }
+            if (prefix == null)
+                return null;
+            ZipEntry hit = null;
+            for (ZipEntry e : Collections.list(zip.entries())) {
+                String n = e.getName().replace('\\', '/');
+                if (e.isDirectory() || !n.startsWith(prefix))
+                    continue;
+                String r = n.substring(prefix.length());
+                if (r.equals(want)) {
+                    hit = e;
+                    break;
+                }
+                if (hit == null && r.equalsIgnoreCase(want))
+                    hit = e;
+            }
+            if (hit == null)
+                return null;
+            try (InputStream in = zip.getInputStream(hit)) {
+                byte[] b = in.readNBytes(MAX_FILE + 1);
+                return b.length > MAX_FILE ? null : b;
+            }
+        }
+    }
+
+    private static String f0(String p) {
+        return p.substring(p.lastIndexOf('/') + 1);
+    }
+
     /** For self-made test packs held in memory. */
     public static PackSource of(String name, Map<String, String> textFiles) {
         Map<String, byte[]> files = new TreeMap<>();

@@ -66,8 +66,8 @@ public final class PackCapabilityTest {
         Map<String, String[]> zoo = new LinkedHashMap<>();
         zoo.put("complementary", new String[]{home + "/Projects/navidson/base/ComplementaryUnbound_r5.9.zip", "load"});
         zoo.put("bsl", new String[]{home + "/.local/share/atlauncher/instances/Picklefart/shaderpacks/BSL_v8.2.09.zip", "load"});
-        zoo.put("photon", new String[]{home + "/Downloads/photon_v1.4.zip", "refuse"});
-        zoo.put("bliss", new String[]{home + "/Downloads/Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip", "refuse"});
+        zoo.put("photon", new String[]{home + "/Downloads/photon_v1.4.zip", "load"});
+        zoo.put("bliss", new String[]{home + "/Downloads/Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip", "load"});
         for (var e : zoo.entrySet()) {
             Path p = Paths.get(e.getValue()[0]);
             if (!Files.isRegularFile(p)) {
@@ -75,9 +75,12 @@ public final class PackCapabilityTest {
                 continue;
             }
             Verdict v = verdict(PackSource.open(p), env);
-            if (e.getValue()[1].equals("load"))
+            if (e.getValue()[1].equals("load")) {
                 check("zoo " + e.getKey() + " loads", v.loads());
-            else
+                if (e.getKey().equals("photon") || e.getKey().equals("bliss"))
+                    check("zoo " + e.getKey() + " has no loader-gap refusal or custom texture / splice warning (RQ-VL9-d fixed)",
+                            v.refusals().isEmpty() && v.warnings().stream().noneMatch(w -> w.contains("custom texture") || w.contains("backslash")));
+            } else
                 check("zoo " + e.getKey() + " is refused with a named reason", !v.loads() && !v.refusals().isEmpty());
         }
 
@@ -90,20 +93,25 @@ public final class PackCapabilityTest {
         check("in-memory plain pack loads, no warnings", plain.loads() && plain.warnings().isEmpty());
 
         Map<String, String> splice = new LinkedHashMap<>(base);
-        splice.put("composite.fsh", splice.get("composite.fsh").replace("/* ok */", "// comment ending with a backslash \\\nconst int N = 4;"));
+        splice.put("composite.fsh", splice.get("composite.fsh").replace("/* ok */", "// comment ending with a backslash \\\nconst int N = 4;")
+                .replace("texture(colortex0, uv)", "texture(colortex0, uv) * float(N)"));
         Verdict sv = verdict(PackSource.of("mem-splice", splice), env);
-        check("backslash-ended // comment is flagged (refused or warned, never silent)", !sv.refusals().isEmpty() || !sv.warnings().isEmpty());
+        check("backslash-ended // comment: the next line is kept, the pack loads without a warning (RQ-VL9-d)", sv.loads() && sv.warnings().isEmpty());
 
         Map<String, String> three = new LinkedHashMap<>(base);
-        three.put("shaders.properties", "customTexture.colortex0=lut.dat TEXTURE_3D RGBA8 32 32 32 RGBA UNSIGNED_BYTE\n");
-        three.put("lut.dat", "x");
+        three.put("shaders.properties", "texture.composite.colortex0=lut.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE\n");
+        three.put("composite.fsh", "#version 330\nin vec2 uv;\nuniform sampler3D colortex0;\nvoid main(){ gl_FragData[0] = texture(colortex0, vec3(uv,0.)); }\n");
+        three.put("lut.dat", "12345678");
         Verdict tv = verdict(PackSource.of("mem-3d", three), env);
-        check("raw 3D .dat custom texture is refused with a named reason", !tv.loads() && tv.refusals().stream().anyMatch(s -> s.contains("3D")));
+        check("raw 3D .dat custom texture of the right size loads with no warning", tv.loads() && tv.warnings().isEmpty());
+        three.put("lut.dat", "x");
+        Verdict tw = verdict(PackSource.of("mem-3d-short", three), env);
+        check("a raw texture of the wrong size loads with a named warning (neutral texture)", tw.loads() && tw.warnings().stream().anyMatch(s -> s.contains("lut.dat")));
 
         Map<String, String> dim = new LinkedHashMap<>(base);
         dim.put("composite.fsh", "#version 330\nin vec2 uv;\nuniform sampler3D colortex0;\nvoid main(){ gl_FragData[0] = texture(colortex0, vec3(uv,0.)); }\n");
         Verdict dv = verdict(PackSource.of("mem-dim", dim), env);
-        check("a 3D declaration of a name Iroh binds 2D is refused", !dv.loads() && dv.refusals().stream().anyMatch(s -> s.contains("colortex0")));
+        check("a 3D declaration of a name Iroh binds 2D loads (neutral 3D texture, per program)", dv.loads());
 
         var list = PackCapability.scan(Paths.get("src/test/packs"), env);
         check("pack list covers the test packs, with t08 refused and t01 loading",

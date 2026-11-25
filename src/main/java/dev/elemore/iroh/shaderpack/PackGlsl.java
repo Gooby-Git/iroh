@@ -149,6 +149,26 @@ public final class PackGlsl {
             FUNC_RENAMES.put(e[0], e[1]);
     }
 
+    /**
+     * Built-in functions that older GLSL did not have (name -> version that introduced it): a pack declaring an older
+     * version may define a function of the same name (Bliss: {@code float fma(float,float,float)} under #version 120), which
+     * collides with the 4.60 built-in; every use of that name is renamed. GLSL spec built-in function tables (public).
+     */
+    static final Map<String, Integer> NEWER_BUILTINS = new HashMap<>();
+
+    static {
+        for (String n : new String[]{"transpose", "outerProduct"})
+            NEWER_BUILTINS.put(n, 120);
+        for (String n : new String[]{"round", "roundEven", "trunc", "modf", "isnan", "isinf", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"})
+            NEWER_BUILTINS.put(n, 130);
+        NEWER_BUILTINS.put("inverse", 140);
+        NEWER_BUILTINS.put("determinant", 150);
+        for (String n : new String[]{"fma", "frexp", "ldexp", "bitCount", "bitfieldExtract", "bitfieldInsert", "bitfieldReverse", "findLSB",
+                "findMSB", "uaddCarry", "usubBorrow", "umulExtended", "imulExtended", "packUnorm2x16", "unpackUnorm2x16", "packSnorm2x16",
+                "unpackSnorm2x16", "packHalf2x16", "unpackHalf2x16", "packUnorm4x8", "unpackUnorm4x8", "packSnorm4x8", "unpackSnorm4x8"})
+            NEWER_BUILTINS.put(n, 400);
+    }
+
     /** Keywords of 4.60 that older GLSL let packs use as names; renamed when used as a name. */
     static final Set<String> NEW_KEYWORDS = Set.of("sample", "patch", "subroutine", "precise", "buffer", "shared",
             "coherent", "volatile", "restrict", "readonly", "writeonly", "resource", "atomic_uint", "noperspective",
@@ -1131,8 +1151,15 @@ public final class PackGlsl {
                 r.referenced.add(m.name());
 
         // ---- generate
-        String blockText = blockCode(r);
         for (Unit u : units.values()) {
+            // RQ-VL9-d: the block is shared by the stages, but a stage that has its own variable of a member's name (Bliss
+            // deferred.vsh: a global `vec3 sunVec` where only the fragment stage declares `uniform vec3 sunVec`) must not
+            // see that member: its block lists only the members it declares or never mentions (offsets are explicit)
+            Set<String> own = new HashSet<>();
+            for (Decl d : u.decls)
+                if (d.kind.equals("uniform"))
+                    own.add(d.name);
+            String blockText = blockCode(r, m -> own.contains(m.name()) || !u.idents.contains(m.name()));
             Gen g = new Gen(u, r, blockText, varyingLoc, vInLoc, all, samplerMap, imageMap, bufMap, fragDataSize, privateUniforms);
             g.structVaryings = structVaryings;
             String out = g.emit();
@@ -1159,11 +1186,13 @@ public final class PackGlsl {
         return 0;
     }
 
-    private static String blockCode(Result r) {
-        if (r.uniforms.isEmpty())
+    private static String blockCode(Result r, java.util.function.Predicate<UniformMember> visible) {
+        if (r.uniforms.isEmpty() || r.uniforms.stream().noneMatch(visible))
             return "";
         StringBuilder sb = new StringBuilder("layout(std140, set = 0, binding = 0) uniform IrohPackUniforms {\n");
         for (UniformMember m : r.uniforms) {
+            if (!visible.test(m))
+                continue;
             sb.append("    layout(offset = ").append(m.offset()).append(") ").append(m.type()).append(' ').append(m.name());
             if (m.array() > 0)
                 sb.append('[').append(m.array()).append(']');
@@ -1298,6 +1327,9 @@ public final class PackGlsl {
             for (Map.Entry<String, String> e : FUNC_RENAMES.entrySet())
                 if (!u.functions.contains(e.getKey()))
                     renames.put(e.getKey(), e.getValue());
+            for (Map.Entry<String, Integer> e : NEWER_BUILTINS.entrySet())
+                if (u.version < e.getValue() && u.functions.contains(e.getKey()))
+                    renames.put(e.getKey(), e.getKey() + "_iroh");
             for (Map.Entry<String, String[]> e : UNIFORM_BUILTINS.entrySet())
                 renames.put(e.getKey(), e.getValue()[0]);
             if (u.stage == Stage.VERTEX) {

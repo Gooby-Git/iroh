@@ -2,6 +2,7 @@ package dev.elemore.iroh.shaderpack.runtime;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.elemore.iroh.shaderpack.PackSource;
 import dev.elemore.iroh.shaderpack.graph.FormatCaps;
 import dev.elemore.iroh.shaderpack.graph.PackData;
 import dev.elemore.iroh.shaderpack.graph.PackPlan;
@@ -2084,7 +2085,7 @@ public final class FrameExecutor {
                         sampler = "NEAREST";
                 }
                 case "image" -> h = images.get(res);
-                case "custom", "dynamic" -> h = customTexture(name, res, kind);
+                case "custom", "dynamic" -> h = customTexture(name, res, kind, type);
                 case "geometry" -> {
                     if (geoIn != null)
                         h = geoTexture(res, geoIn);
@@ -2095,23 +2096,49 @@ public final class FrameExecutor {
                 }
             }
         }
+        // RQ-VL9-d: this program declares a 3D sampler for a name that is a 2D target elsewhere (Photon: depthtex0, colortex0/6/7
+        // in the stages that bind no 3D custom texture): the 2D image would clash with the 3D view, so it reads a neutral 3D one
+        if (h != null && type.contains("3D") && read != null && !storage && !"image".equals(read.get("kind")) && !"custom".equals(read.get("kind"))
+                && !"dynamic".equals(read.get("kind")))
+            h = null;
         if (h == null)
             h = dummy(type, fmt, storage);
         return GpuBackend.Bind.image(h, sampler);
     }
 
-    /** custom textures: pack files decoded once (PNG); dynamic (mod) textures as neutral 1x1 until the game supplies them */
-    private Integer customTexture(String sampler, String res, String kind) {
-        String key = "custom:" + sampler;
+    /**
+     * Custom textures: pack files (folder or zip) decoded once, per (texture line, declared dimensionality); a 2D image
+     * file (PNG) or raw texels in the line's own format ({@code TEXTURE_3D RGB16F 32 64 32 RGB HALF_FLOAT}). Dynamic (mod)
+     * textures, resource-location textures and anything unreadable are a neutral texture of the declared dimensionality
+     * until the game supplies them (the capability gate warns about the unreadable ones).
+     */
+    private Integer customTexture(String sampler, String res, String kind, String declaredType) {
+        int declared = declaredType.contains("3D") ? 3 : declaredType.contains("1D") ? 1 : 2;
+        String key = "custom:" + res + ":" + declared + "D";
         if (images.containsKey(key))
             return images.get(key);
         Integer h = null;
-        if (kind.equals("custom") && !res.contains(":") && !res.startsWith("fallback")) {
-            Path pack = Path.of(data.origin());
-            Path file = Files.isDirectory(pack) ? pack.resolve("shaders").resolve(res) : null;
-            if (file != null && Files.isRegularFile(file)) {
-                try {
-                    BufferedImage bi = javax.imageio.ImageIO.read(file.toFile());
+        dev.elemore.iroh.shaderpack.CustomTexture ct = kind.equals("custom") ? dev.elemore.iroh.shaderpack.CustomTexture.parse(res) : null;
+        if (ct != null && ct.dim() == declared && declared != 1) {
+            try {
+                byte[] file = PackSource.readFile(Path.of(data.origin()), ct.path());
+                if (file == null) {
+                    problems.add("custom texture " + res + " not found in " + data.origin());
+                } else if (ct.raw()) {
+                    float[] px = ct.decode(file);
+                    GpuBackend.ImageDesc d = new GpuBackend.ImageDesc("pack:" + key, ct.vk(), ct.w(), ct.h(), ct.d() > 1 ? ct.d() : 1, 1,
+                            Set.of("SAMPLED", "TRANSFER_DST", "TRANSFER_SRC"));
+                    if (ct.dim() == 3 && ct.d() < 2) {
+                        problems.add("custom texture " + res + ": a 3D texture needs depth 2 or more");
+                    } else if (gate.allow(d.name(), d.bytes())) {
+                        h = newImage(d);
+                        atOneOff();
+                        access(h, "TRANSFER_WRITE");
+                        gpu.upload(h, px);
+                        recorded();
+                    }
+                } else {
+                    BufferedImage bi = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(file));
                     if (bi != null && (long) bi.getWidth() * bi.getHeight() <= 4096L * 4096) {
                         float[] px = new float[bi.getWidth() * bi.getHeight() * 4];
                         for (int y = 0; y < bi.getHeight(); y++)
@@ -2133,15 +2160,13 @@ public final class FrameExecutor {
                             recorded();
                         }
                     }
-                } catch (IOException e) {
-                    problems.add("custom texture " + res + ": " + e.getMessage());
                 }
-            } else {
-                problems.add("custom texture " + res + " not readable from " + pack + " (zip packs: P3-4)");
+            } catch (IOException | IllegalArgumentException e) {
+                problems.add("custom texture " + res + ": " + e.getMessage());
             }
         }
         if (h == null)
-            h = dummy("sampler2D", null, false);
+            h = dummy(declared == 3 ? "sampler3D" : "sampler2D", null, false);
         images.put(key, h);
         return h;
     }
@@ -2162,7 +2187,7 @@ public final class FrameExecutor {
         if (h != null)
             return h;
         Set<String> usage = storage ? Set.of("STORAGE", "SAMPLED", "TRANSFER_DST") : Set.of("SAMPLED", "TRANSFER_DST");
-        h = newImage(new GpuBackend.ImageDesc("pack:" + key, vk, 1, 1, 1, 1, usage));
+        h = newImage(new GpuBackend.ImageDesc("pack:" + key, vk, 1, 1, three ? 2 : 1, 1, usage));
         if (depth) {
             atOneOff();
             access(h, "TRANSFER_WRITE");

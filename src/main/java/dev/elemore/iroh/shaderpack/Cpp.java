@@ -275,9 +275,17 @@ public final class Cpp {
             // join continuation lines (directives and text alike, as the compiler does)
             int consumed = 1;
             while (line.endsWith("\\") && i + consumed < lines.length) {
+                if (!propertiesMode && endsInLineComment(line, inComment)) {
+                    // RQ-VL9-d: a '//' comment ending in a backslash does not swallow the next line (GL drivers read pack
+                    // sources that way; the backslash is dropped so the downstream compiler does not splice either)
+                    line = line.substring(0, line.length() - 1);
+                    break;
+                }
                 line = line.substring(0, line.length() - 1) + lines[i + consumed];
                 consumed++;
             }
+            if (!propertiesMode && line.endsWith("\\") && endsInLineComment(line, inComment))
+                line = line.substring(0, line.length() - 1);
             i += consumed;
             boolean live = conds.isEmpty() || conds.get(conds.size() - 1).live;
 
@@ -434,6 +442,37 @@ public final class Cpp {
         flush(block, blockOrigins);
         if (!conds.isEmpty())
             throw new CppException(file, lines.length, "unterminated #if (" + conds.size() + " open)");
+    }
+
+    /** Whether {@code line} (starting outside or inside a block comment as given) ends inside a {@code //} comment. */
+    static boolean endsInLineComment(String line, boolean in) {
+        int n = line.length();
+        int i = 0;
+        while (i < n) {
+            if (in) {
+                int e = line.indexOf("*/", i);
+                if (e < 0)
+                    return false;
+                in = false;
+                i = e + 2;
+            } else {
+                char c = line.charAt(i);
+                if (c == '/' && i + 1 < n && line.charAt(i + 1) == '/')
+                    return true;
+                if (c == '/' && i + 1 < n && line.charAt(i + 1) == '*') {
+                    in = true;
+                    i += 2;
+                    continue;
+                }
+                if (c == '"') {
+                    int e = line.indexOf('"', i + 1);
+                    i = e < 0 ? n : e + 1;
+                    continue;
+                }
+                i++;
+            }
+        }
+        return false;
     }
 
     /** Whether a block comment is open at the end of {@code line} given the state at its start. */

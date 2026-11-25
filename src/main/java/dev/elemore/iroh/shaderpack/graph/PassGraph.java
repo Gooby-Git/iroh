@@ -510,6 +510,12 @@ public final class PassGraph {
 
     // --------------------------------------------------------------------------------------------- passes
 
+    /** 1, 2 or 3 for a sampler type such as sampler3D / usampler2D / sampler2DShadow, 0 when unknown */
+    static int declaredDim(String type) {
+        Matcher m = Pattern.compile("sampler([123])D").matcher(type == null ? "" : type);
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
     private String stageOfTexture(String passStage) {
         return switch (passStage) {
             case "shadow", "gbuffers-solid", "gbuffers-translucent" -> "gbuffers";
@@ -806,9 +812,20 @@ public final class PassGraph {
             r.put("name", name);
             r.put("type", s.getValue());
             String override = null;
+            int declared = declaredDim(s.getValue());
             for (String key : new String[]{texStage + "." + name, texStage + "." + aliasOf(name)})
-                if (textures.has(key))
-                    override = textures.get(key).getAsString();
+                for (Map.Entry<String, JsonElement> te : textures.entrySet()) {
+                    // "stage.colortex6.1": a trailing index word is not part of the sampler name (UNVERIFIED reading)
+                    String k = te.getKey();
+                    if (!(k.equals(key) || k.startsWith(key + ".") && k.substring(key.length() + 1).matches("\\d+")))
+                        continue;
+                    // GL keeps one binding per texture target on a unit: a custom texture only reaches the programs that
+                    // declare its dimensionality, the others keep their own binding (RQ-VL9-d)
+                    String v = te.getValue().getAsString();
+                    dev.elemore.iroh.shaderpack.CustomTexture ct = dev.elemore.iroh.shaderpack.CustomTexture.parse(v);
+                    if (ct == null || declared == 0 || ct.dim() == declared)
+                        override = v;
+                }
             String canon = canonical(name);
             if (override != null) {
                 r.put("kind", "custom");
