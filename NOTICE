@@ -35,3 +35,9 @@ Vista's native crate (owner code, relicensed LGPL-3.0-only into Iroh by its owne
   Minecraft's noise / density-function / Mth code (and density.rs of Larion's density function types, Apache-2.0,
   com.badgerson.larion.density_function_types). They are NOT part of the public Iroh repository's default artifacts: the public
   build (build-lod.sh without --seed; build-windows.sh always) contains none of them and the Java side uses its own seed path.
+
+Vista's Vulkan LOD renderer and shaders (owner code, relicensed LGPL-3.0-only into Iroh by its owner; VL-6):
+  src/main/java/dev/elemore/iroh/lod/render/ (LodRenderer from com.vista.vk.VkLods, LodSlots, LodShaderSource, LodPrograms,
+  LodDriver, LodSession, LodView, Materials, TintProbe) and src/main/resources/assets/iroh/shaders/lod/ (Vista's GLSL files).
+  Modified for Iroh: Iroh's gpu layer instead of the api-4 facade, chunked voxel heap addressing, mapped staging uploads,
+  tsort shared-memory packing, read-only graphics-stage buffers. Each file carries an SPDX header.
