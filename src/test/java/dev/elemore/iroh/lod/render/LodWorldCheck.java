@@ -327,6 +327,32 @@ public final class LodWorldCheck {
                         + e32[2] + " LOD + " + e32[3] + " near pixels), LOD depth written to the main depth (" + e32[1] + " depth errors)",
                         e32[0] == 0 && e32[1] == 0 && e32[2] > 1000 && e32[3] > 1000);
 
+                // VL-9: a shader pack in full mode. PACK: the pack's LOD programs draw the lists, Iroh composites nothing;
+                // LATE (a pack without LOD programs): the composite runs after the pack's picture, identical to NOW
+                r.compositeMode(LodRenderer.Composite.PACK);
+                int[] pk = frame(driver, d32, c, lv, near, now += 16);
+                int untouched = 0;
+                for (int i = 0; i < W * H; i++)
+                    if (pk[i] == near[0].getInt(i * 4)) untouched++;
+                dev.elemore.iroh.shaderpack.runtime.PackLod pl = r.packLists();
+                boolean buffersOk = pl != null && pl.buffers().size() == 8 && pl.buffers().values().stream().allMatch(h -> h != 0L) && pl.indexBuffer() != 0L;
+                int regions = r.effective(lv).count() * 8;
+                check("VL-9 pack mode: no composite (" + untouched + " of " + W * H + " main pixels untouched), lists for the pack: "
+                        + (pl == null ? "none" : pl.opaque().size() + " opaque (" + regions + " regions x A/B x early/discard), " + pl.water().size()
+                        + " water, " + pl.buffers().size() + " buffers"), untouched == W * H && buffersOk && pl.opaque().size() == regions * 4
+                        && pl.water().size() == 1 && pl.opaque().stream().filter(dl -> dl.early()).count() == regions * 2);
+                var pf = r.packFrame(new double[]{c.x, c.y, c.z}, new double[16], null, 0.05, RD);
+                check("VL-9 pack frame values: LOD near 16, far " + (pf == null ? -1 : pf.far()) + ", distance " + (pf == null ? -1 : pf.renderDistance()),
+                        pf != null && pf.near() == 16 && pf.far() > pf.renderDistance() && pf.renderDistance() == r.effective(lv).distance());
+                r.compositeMode(LodRenderer.Composite.LATE);
+                int[] lt0 = frame(driver, d32, c, lv, near, now += 16);
+                r.compositeLate();
+                dev.flush();
+                int[] lt = pixels(d32.color);
+                check("VL-9 late composite (pack without LOD programs): nothing before it (" + diff(lt0, pk) + " px differ from the untouched main), "
+                        + "then the NOW picture (" + diff(lt, n32) + " px differ)", diff(lt0, pk) == 0 && Arrays.equals(lt, n32));
+                r.compositeMode(LodRenderer.Composite.NOW);
+
                 // scene 2 again, forced D24S8 main depth (NVIDIA / Intel): the composite pipeline follows the real format
                 if (!dev.supportsDepthTarget(VK_FORMAT_D24_UNORM_S8_UINT)) {
                     System.out.println("     D24S8: not a depth attachment format on this device (AMD profiles): Iroh's main depth is D32F there; skipped");

@@ -123,6 +123,8 @@ public final class GeometryNeeds {
             return "IrohPackTerrain " + WIDE_TERRAIN_BYTES + " B (wide terrain vertex)";
         if (c.startsWith("lod_vista"))
             return "none: Vista pulls quads from SSBOs (bindings 21-26)";
+        if (c.startsWith("lod_dh") || c.equals("shadow_lod_dh"))
+            return "none: Iroh's LOD quads pulled from SSBOs (set 1, 21-26) by the generated dh_* vertex front end (VL-9)";
         return switch (c) {
             case "sky_basic" -> "POSITION / POSITION_COLOR (vanilla sky buffers)";
             case "sky_textured" -> "POSITION_TEX (sun, moon)";

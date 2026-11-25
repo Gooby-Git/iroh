@@ -19,8 +19,10 @@ import java.util.Set;
  *       flag defined but not served sends every program down a branch that cannot work.</li>
  *   <li>vendor / renderer / OS from the {@link Env} (the device at run time; the harness takes options).</li>
  *   <li>{@code MC_RENDER_STAGE_*} constants: values in the order of the OptiFine list, NONE = 0.</li>
- *   <li>No {@code DISTANT_HORIZONS}: Iroh does not support DH (DECISIONS #13). {@code VISTA} only when Vista
- *       is present (the {@link Env} says so).</li>
+ *   <li>LODs (VL-9): with Iroh's LOD renderer on ({@link Env#vista}), a pack with {@code vista_*} programs gets
+ *       {@code VISTA} (Navidson's contract), else a pack with {@code dh_*} programs gets {@code DISTANT_HORIZONS} and
+ *       its {@code dh_*} programs draw Iroh's LODs (the Distant Horizons program set as Iris exposes it to packs;
+ *       interface names only, no DH or Iris code). {@link #lodPath} decides; neither macro without LODs.</li>
  * </ul>
  */
 public final class StandardMacros {
@@ -66,17 +68,61 @@ public final class StandardMacros {
             "GL_KHR_shader_subgroup_basic", "GL_KHR_shader_subgroup_vote", "GL_KHR_shader_subgroup_arithmetic",
             "GL_KHR_shader_subgroup_ballot", "GL_KHR_shader_subgroup_shuffle");
 
-    /** What the macros describe. */
-    public record Env(String vendor, String renderer, String os, boolean vista, boolean labPbr, Set<String> features) {
+    /**
+     * What the macros describe. {@code vista}: Iroh's LOD renderer draws far terrain (the name predates VL-9; it means
+     * "LODs present" for every LOD program set). {@code lodPrefer}: which program set serves the LODs when a pack has
+     * both ("auto" = vista_* first, "dh", "vista", "none").
+     */
+    public record Env(String vendor, String renderer, String os, boolean vista, boolean labPbr, Set<String> features, String lodPrefer) {
+        public Env(String vendor, String renderer, String os, boolean vista, boolean labPbr, Set<String> features) {
+            this(vendor, renderer, os, vista, labPbr, features, "auto");
+        }
+
         public static Env defaults() {
             return new Env("AMD", "RADEON", "LINUX", true, true, SERVED_FEATURES);
         }
+
+        public Env withLod(boolean on, String prefer) {
+            return new Env(vendor, renderer, os, on, labPbr, features, prefer == null ? "auto" : prefer);
+        }
+    }
+
+    /** VL-9: which program set draws Iroh's LODs for one pack. */
+    public enum LodPath { NONE, VISTA, DH }
+
+    /** VL-9: {@code hasVista} / {@code hasDh}: the pack ships vista_terrain / dh_terrain in some program folder. */
+    public static LodPath lodPath(Env env, boolean hasVista, boolean hasDh) {
+        if (!env.vista())
+            return LodPath.NONE;
+        return switch (env.lodPrefer()) {
+            case "none" -> LodPath.NONE;
+            case "dh" -> hasDh ? LodPath.DH : hasVista ? LodPath.VISTA : LodPath.NONE;
+            default -> hasVista ? LodPath.VISTA : hasDh ? LodPath.DH : LodPath.NONE;
+        };
+    }
+
+    /** VL-9: the pack's LOD path from its files (any program folder: root, worldN, dimension folders). */
+    public static LodPath lodPath(Env env, PackSource pack) {
+        boolean v = false, d = false;
+        for (String p : pack.paths()) {
+            String f = p.substring(p.lastIndexOf('/') + 1).toLowerCase(java.util.Locale.ROOT);
+            if (f.equals("vista_terrain.vsh") || f.equals("vista_terrain.fsh"))
+                v = true;
+            if (f.equals("dh_terrain.vsh") || f.equals("dh_terrain.fsh"))
+                d = true;
+        }
+        return lodPath(env, v, d);
     }
 
     private StandardMacros() {}
 
-    /** Macros for GLSL sources and for the properties files (Cpp-ready: name -> body). */
+    /** Macros for GLSL sources and for the properties files (Cpp-ready: name -> body); VISTA as before VL-9 when LODs are on. */
     public static Map<String, String> of(Env env) {
+        return of(env, env.vista() ? LodPath.VISTA : LodPath.NONE);
+    }
+
+    /** VL-9: macros with the pack's LOD path: VISTA (vista_* programs) or DISTANT_HORIZONS (dh_* programs) or neither. */
+    public static Map<String, String> of(Env env, LodPath lod) {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("MC_VERSION", "12101");
         m.put("MC_GL_VERSION", "460");
@@ -108,8 +154,10 @@ public final class StandardMacros {
                 "TERRACOTTA", "NETHER_STONE", "WATER", "GRASS", "AIR", "ILLUMINATED"};
         for (int i = 0; i < dh.length; i++)
             m.put("DH_BLOCK_" + dh[i], String.valueOf(i));
-        if (env.vista())
+        if (lod == LodPath.VISTA)
             m.put("VISTA", "");
+        else if (lod == LodPath.DH)
+            m.put("DISTANT_HORIZONS", "");
         return m;
     }
 

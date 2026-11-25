@@ -228,6 +228,12 @@ public final class PackGlsl {
         boolean texCoordDynamic;
         boolean hasMain;
         final Set<String> keywordRenames = new HashSet<>();
+        /** VL-9: a dh_* vertex stage drawing Iroh's LODs: no vertex inputs, {@link LodPull} fills them before main */
+        public boolean lodPull;
+        /** VL-9: pull mode decodes Iroh's LOD quads (dh_*); false = inputs read zero (vista_* pull their own quads) */
+        public boolean lodPullDecode = true;
+        /** VL-9 vista path: {loaded, fade} coverage reads rewritten to buffers ({@link LodPull#rewriteCoverage}) */
+        public boolean[] lodCoverage;
 
         Unit(Stage stage, String text, List<Tok> toks) {
             this.stage = stage;
@@ -270,6 +276,11 @@ public final class PackGlsl {
                 if (u.idents.contains(e.getKey()) && !declared.contains(e.getKey()))
                     u.decls.add(implicit("in", e.getValue(), e.getKey()));
         return u;
+    }
+
+    /** VL-9: a declaration the translator emits itself (statement -1), for {@link LodPull} */
+    static Decl implicitDecl(String kind, String type, String name) {
+        return implicit(kind, type, name);
     }
 
     private static Decl implicit(String kind, String type, String name) {
@@ -859,7 +870,7 @@ public final class PackGlsl {
                 block.put("iroh_ModelViewProjectionMatrix", new String[]{"mat4", "", "builtin:gl_ModelViewProjectionMatrix", null});
                 r.builtinsUsed.add("ftransform");
             }
-            if (u.stage == Stage.VERTEX && (u.uses("gl_Vertex") || u.uses("ftransform")))
+            if (u.stage == Stage.VERTEX && !u.lodPull && (u.uses("gl_Vertex") || u.uses("ftransform")))
                 // P3-5/P3-6: gl_Vertex = raw.xyz * decode.x + decode.yzw + the section offset Iroh encodes in baseInstance (DrawBuffers.encodeSectionOffset; 0 for every other draw) (terrain: the wide vertex int16 positions; float
                 // vertex formats: (1, 0, 0, 0))
                 block.put("iroh_VertexDecode", new String[]{"vec4", "", "builtin:iroh_VertexDecode", null});
@@ -1021,7 +1032,12 @@ public final class PackGlsl {
 
         // ---- vertex inputs
         Map<String, Integer> vInLoc = new HashMap<>();
-        if (vs != null) {
+        if (vs != null && vs.lodPull) { // VL-9: pulled from the LOD buffers, no vertex input at all
+            for (Map.Entry<String, String[]> e : VERTEX_BUILTIN_INPUTS.entrySet())
+                if (vs.uses(e.getKey()) || (e.getKey().equals("gl_Vertex") && vs.uses("ftransform")))
+                    r.builtinsUsed.add(e.getKey());
+            r.notes.add("vertex: LOD pull mode (dh_* program on Iroh's LODs): attributes read from the LOD buffers, no vertex inputs");
+        } else if (vs != null) {
             int nextUnknown = 24;
             List<String> unknown = new ArrayList<>();
             for (Decl d : vs.decls)
@@ -1449,7 +1465,27 @@ public final class PackGlsl {
             }
         }
 
+        /** VL-9 pull mode: compatibility inputs the stage uses (GLSL name -> type) */
+        Map<String, String> pullGlobals() {
+            Map<String, String> m = new LinkedHashMap<>();
+            for (Map.Entry<String, String[]> e : VERTEX_BUILTIN_INPUTS.entrySet())
+                if (u.uses(e.getKey()) || (e.getKey().equals("gl_Vertex") && u.uses("ftransform")))
+                    m.put(e.getValue()[0], e.getValue()[1]);
+            return m;
+        }
+
+        /** VL-9 pull mode: the stage's own vertex inputs, now globals (name -> type) */
+        Map<String, String> pullInputs() {
+            Map<String, String> m = new LinkedHashMap<>();
+            for (Decl d : u.decls)
+                if (d.kind.equals("in") && d.array.isEmpty())
+                    m.put(renames.getOrDefault(d.name, d.name), d.type);
+            return m;
+        }
+
         String inText(Decl d, String name) {
+            if (u.stage == Stage.VERTEX && u.lodPull)
+                return d.type + " " + name + d.array + "; ";
             if (u.stage == Stage.VERTEX)
                 return "layout(location = " + vInLoc.get(d.name) + ") in " + d.type + " " + name + d.array + "; ";
             if (u.stage == Stage.FRAGMENT) {
@@ -1537,6 +1573,9 @@ public final class PackGlsl {
                 if (d.stmt < 0)
                     sb.append(declText(d, new HashSet<>())).append('\n');
             if (u.stage == Stage.VERTEX) {
+                if (u.lodPull) // VL-9: the compatibility inputs are plain globals the LOD pull fills
+                    pullGlobals().forEach((n, t) -> sb.append(t).append(' ').append(n).append(";\n"));
+                else
                 for (Map.Entry<String, String[]> e : VERTEX_BUILTIN_INPUTS.entrySet())
                     if (e.getKey().equals("gl_Vertex")) {
                         if (u.uses("gl_Vertex") || u.uses("ftransform"))
@@ -1594,6 +1633,10 @@ public final class PackGlsl {
                 sb.append("vec4 iroh_shadow2DGrad(sampler2DShadow s, vec3 c, vec2 dx, vec2 dy) { return vec4(textureGrad(s, c, dx, dy)); }\n");
             if (u.uses("ftransform") && u.stage == Stage.VERTEX)
                 sb.append("vec4 iroh_ftransform() { return iroh_ModelViewProjectionMatrix * iris_Vertex; }\n");
+            if (u.lodPull && u.stage == Stage.VERTEX)
+                sb.append(LodPull.function(pullGlobals(), u.lodPullDecode));
+            if (u.lodCoverage != null)
+                sb.append(LodPull.coverageFunctions(u.lodCoverage));
             return sb.toString();
         }
 
@@ -1609,7 +1652,12 @@ public final class PackGlsl {
                         sb.append("    ").append(e.getKey()).append(" = ").append(zero(e.getValue()[0], e.getValue()[1])).append(";\n");
                 if (allVaryings.containsKey("iroh_FrontColor") && !u.uses("gl_FrontColor"))
                     sb.append("    iroh_FrontColor = vec4(1.0);\n");
-                if (u.uses("gl_Vertex") || u.uses("ftransform"))
+                if (u.lodPull) { // VL-9: LOD vertex pulled from the LOD buffers, then the pack's own inputs
+                    sb.append("    iroh_LodPull();\n");
+                    for (String l : LodPull.inputAssignments(pullInputs()))
+                        sb.append("    ").append(l).append('\n');
+                }
+                else if (u.uses("gl_Vertex") || u.uses("ftransform"))
                     sb.append("    iris_Vertex = vec4(iroh_InVertex.xyz * iroh_VertexDecode.x + iroh_VertexDecode.yzw + vec3((ivec3(gl_InstanceIndex) >> ivec3(0, 16, 8)) & 255), 1.0);\n");
             }
             for (String p : prologue)

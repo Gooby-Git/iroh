@@ -48,6 +48,10 @@ public final class PassGraph {
     public static final List<GeometryClass> GEOMETRY = List.of(
             new GeometryClass("sky_basic", "gbuffers_skybasic", "solid", "sky, horizon, stars, void (renderSky)"),
             new GeometryClass("sky_textured", "gbuffers_skytextured", "solid", "sun, moon (renderSky)"),
+            // VL-9: Iroh's LODs through the pack's Distant Horizons-style programs, drawn BEFORE the real terrain into
+            // the LOD depth (dhDepthTex0): the real terrain then draws over them, the order packs written for DH under
+            // Iris expect (their dh_terrain discards only the band near the vanilla edge)
+            new GeometryClass("lod_dh", "dh_terrain", "solid", "Iroh LODs, DH-style program (VL-9)"),
             new GeometryClass("terrain_solid", "gbuffers_terrain_solid", "solid", "RenderType.solid sections"),
             new GeometryClass("terrain_cutout_mipped", "gbuffers_terrain_cutout", "solid", "RenderType.cutoutMipped sections"),
             new GeometryClass("terrain_cutout", "gbuffers_terrain_cutout", "solid", "RenderType.cutout sections"),
@@ -65,6 +69,7 @@ public final class PassGraph {
             new GeometryClass("hand_solid", "gbuffers_hand", "solid", "first-person hand, opaque"),
             new GeometryClass("terrain_translucent", "gbuffers_water", "translucent", "RenderType.translucent sections"),
             new GeometryClass("lod_vista_water", "vista_water", "translucent", "Vista far water (Phase 9 contract)"),
+            new GeometryClass("lod_dh_water", "dh_water", "translucent", "Iroh LOD water, DH-style program (VL-9; reads depthtex0 to stay behind real terrain)"),
             new GeometryClass("block_entities_translucent", "gbuffers_block_translucent", "translucent", "translucent block entities"),
             new GeometryClass("entities_translucent", "gbuffers_entities_translucent", "translucent", "translucent entity render types"),
             new GeometryClass("particles_translucent", "gbuffers_particles_translucent", "translucent", "translucent particles"),
@@ -79,6 +84,7 @@ public final class PassGraph {
             new GeometryClass("shadow_entities", "shadow_entities", "shadow-opaque", "entities (shadowEntities)"),
             new GeometryClass("shadow_block_entities", "shadow_block", "shadow-opaque", "block entities (shadowBlockEntities)"),
             new GeometryClass("shadow_lightning", "shadow_lightning", "shadow-opaque", "lightning"),
+            new GeometryClass("shadow_lod_dh", "dh_shadow", "shadow-opaque", "Iroh LODs into the shadow map, DH-style program (VL-9)"),
             new GeometryClass("shadow_translucent", "shadow_water", "shadow-translucent", "translucent sections (shadowTranslucent)"));
 
     public static final class Pass {
@@ -532,7 +538,9 @@ public final class PassGraph {
         p.program = prog;
         p.unit = u.id;
         p.geometry.add(gc.name());
-        p.depth = shadowPass ? "shadow depth (test + write)" : "main depth (vanilla test/write state of the render type)";
+        p.depth = shadowPass ? "shadow depth (test + write)" : isLod(gc.name())
+                ? "LOD depth (dhDepthTex0 / vistaDepthTex0: Iroh's own, cleared to 1 each frame, test + write; VL-9)"
+                : "main depth (vanilla test/write state of the render type)";
         String prefix = shadowPass ? "shadowcolor" : "colortex";
         List<Integer> db = attachments(u, p);
         reads(dir, f, scene, u, p, stage);
@@ -552,6 +560,11 @@ public final class PassGraph {
                 f.issues.add(new Issue(Severity.WARN, p.id, "geometry pass samples " + res + ", which it also writes: needs a copy of that half (Vitrail TargetCopies)"));
         f.passes.add(p);
         return p;
+    }
+
+    /** VL-9: a class drawn from Iroh's LOD buffers (into the LOD depth, not the main depth) */
+    public static boolean isLod(String geometryClass) {
+        return geometryClass.startsWith("lod_") || geometryClass.equals("shadow_lod_dh");
     }
 
     private boolean idExists(Frame f, String id) {
@@ -816,7 +829,7 @@ public final class PassGraph {
             } else if (name.equals("depthtex0") || name.equals("gdepthtex")) {
                 r.put("kind", "depth");
                 r.put("resource", stage.startsWith("gbuffers") ? "main depth (attached: feedback, needs the depthtex1 copy or a read-only depth layout)" : "main depth");
-                if (stage.equals("gbuffers-translucent") || stage.equals("gbuffers-solid"))
+                if ((stage.equals("gbuffers-translucent") || stage.equals("gbuffers-solid")) && p.geometry.stream().noneMatch(PassGraph::isLod))
                     f.issues.add(new Issue(Severity.WARN, p.id, "geometry pass samples depthtex0 while main depth is attached: bind a copy (Iris semantics UNVERIFIED)"));
             } else if (name.equals("depthtex1")) {
                 r.put("kind", "depth");

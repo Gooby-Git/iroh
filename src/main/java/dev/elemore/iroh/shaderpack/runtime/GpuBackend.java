@@ -38,7 +38,8 @@ public interface GpuBackend extends AutoCloseable {
 
     /**
      * P3-5 geometry pipeline state (null = fullscreen quad). layout: {@code wide-terrain} (36-byte WideTerrainVertex,
-     * indexed quads) or {@code float-entity} (later). depthFormat: the depth attachment's VkFormat name (null = none).
+     * indexed quads) or {@code float-entity} (later); VL-9 {@code lod-pull}: no vertex input at all (the vertex stage
+     * pulls Iroh's LOD quads from storage buffers). depthFormat: the depth attachment's VkFormat name (null = none).
      */
     record Geo(String layout, String depthFormat, boolean depthTest, boolean depthWrite, boolean cullBack, boolean alphaBlend) {}
 
@@ -65,14 +66,26 @@ public interface GpuBackend extends AutoCloseable {
         }
     }
 
-    /** what feeds one slot: an image (with a sampler kind LINEAR / NEAREST / COMPARE / STORAGE) or a buffer */
-    record Bind(int image, String sampler, int buffer) {
+    /**
+     * what feeds one slot: an image (with a sampler kind LINEAR / NEAREST / COMPARE / STORAGE) or a buffer. VL-9:
+     * {@code external} = a storage VkBuffer another renderer owns (Iroh's LOD buffers), bound whole; the executor never
+     * frees it and its owner orders its writes before the pack reads them.
+     */
+    record Bind(int image, String sampler, int buffer, long external) {
+        public Bind(int image, String sampler, int buffer) {
+            this(image, sampler, buffer, 0L);
+        }
+
         public static Bind image(int image, String sampler) {
             return new Bind(image, sampler, -1);
         }
 
         public static Bind buffer(int buffer) {
             return new Bind(-1, null, buffer);
+        }
+
+        public static Bind external(long vkBuffer) {
+            return new Bind(-1, null, -1, vkBuffer);
         }
     }
 

@@ -1091,6 +1091,19 @@ public final class GpuCore {
         return t;
     }
 
+    /**
+     * VL-9: the VkBuffer behind a buffer of this layer (a shader pack's LOD programs draw Iroh's LOD lists out of it), 0
+     * when the device is not Vulkan. The owner keeps it alive; Iroh's own draws of the same buffers order its writes.
+     */
+    public long vkBuffer(GpuBuffer b) {
+        return buf(b).dev instanceof VkGpuDevice.VkBuf v ? v.buffer() : 0L;
+    }
+
+    /** VL-9: whether indirect lists are drawn with a GPU count (tier T-A); false = zero-tailed lists drawn whole (T-B) */
+    public boolean supportsDrawIndirectCount() {
+        return device.supportsDrawIndirectCount();
+    }
+
     /** The device's object behind a buffer (offline readback in tests: HeadlessGpuDevice.readBuffer). */
     public Object nativeBuffer(GpuBuffer b) {
         return buf(b).dev;

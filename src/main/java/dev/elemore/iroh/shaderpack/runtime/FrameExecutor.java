@@ -355,7 +355,9 @@ public final class FrameExecutor {
             }
             try {
                 List<String> layouts = new ArrayList<>();
-                if (p.kind.equals("geometry"))
+                if (p.kind.equals("geometry") && isLodPass(p))
+                    layouts.add("lod-pull"); // VL-9: vertex pulling from Iroh's LOD buffers
+                else if (p.kind.equals("geometry"))
                     for (PackFrameInputs.Geometry g : batchesFor(p, in))
                         if (g.layout() != null && !layouts.contains(g.layout()))
                             layouts.add(g.layout());
@@ -365,6 +367,9 @@ public final class FrameExecutor {
                 // P3-9 (S): one pipeline per (program, vertex layout) over the same SPIR-V; the first under the pass id
                 for (int li = 0; li < layouts.size(); li++)
                     pipelines.put(li == 0 ? p.id : p.id + "|" + layouts.get(li), gpu.createPipeline(pipelineDesc(p, u, layouts.get(li))));
+                PackData.Unit eu = earlyUnit(p);
+                if (eu != null) // VL-9: Navidson's vista_terrain_early draws the lists that need no discard
+                    pipelines.put(p.id + "|early", gpu.createPipeline(pipelineDesc(p, eu, "lod-pull")));
             } catch (IOException | RuntimeException e) {
                 problems.add(p.id + ": pipeline not created: " + e);
             }
@@ -378,6 +383,8 @@ public final class FrameExecutor {
         int st = STAGES.indexOf(p.stage);
         if (st < start)
             return false;
+        if (p.kind.equals("geometry") && isLodPass(p)) // VL-9: pipelines whenever LODs are expected (lists come and go)
+            return lodExpected || in.lod() != null;
         if (p.kind.equals("geometry")) {
             // pipelines for every terrain-class pass once geometry is supplied at all (a class absent in the first
             // frame, e.g. no water in view, still draws later); other classes only when their batches exist
@@ -501,8 +508,12 @@ public final class FrameExecutor {
             boolean shadow = shadowPass(p);
             Integer dh = images.get(shadow ? "shadowtex0" : "depthtex0");
             String df = dh != null ? gpu.desc(dh).vkFormat() : "D32_SFLOAT";
+            if (isLodPass(p) && !shadow) { // VL-9: the LOD depth, standard GL depth like the pack's own
+                Integer ld = images.get("lod:depth0");
+                df = ld != null ? gpu.desc(ld).vkFormat() : "D32_SFLOAT";
+            }
             boolean sky = p.geometry.stream().anyMatch(g -> g.startsWith("sky_"));
-            boolean terrain = layout.equals("wide-terrain");
+            boolean terrain = layout.equals("wide-terrain") || layout.equals("lod-pull");
             // P3-9: sky draws test nothing and write no depth (vanilla: depthMask false, drawn first); vanilla-format
             // classes keep culling off (entity models, particles and the hand are drawn without GL_CULL_FACE often)
             geo = new GpuBackend.Geo(layout, df, !sky, !sky, terrain && !shadow, false);
@@ -582,6 +593,15 @@ public final class FrameExecutor {
                         clearPlan.add(new Object[]{h, clearColour(t, null, in), t.name.equals("colortex0") && t.clearColor == null});
                 }
             }
+        }
+        for (String lk : LOD_DEPTHS) { // VL-9: the LOD depth and its copy start every frame empty (far)
+            Integer h = images.get(lk);
+            if (h == null)
+                continue;
+            atRegion(R_BEGIN, 2, h, Sync.PIPE_XFER, "clear");
+            access(h, "TRANSFER_WRITE");
+            gpu.clear(h, FAR_DEPTH);
+            recorded();
         }
         for (int ci = 0; ci < clearPlan.size(); ci++) {
             Object[] cp = clearPlan.get(ci);
@@ -743,7 +763,11 @@ public final class FrameExecutor {
                     gpu.timeEnd(p.id);
                 }
                 case "geometry" -> {
-                    if (!hasBatches(p, in)) {
+                    if (isLodPass(p)) {
+                        gpu.timeBegin(p.id);
+                        lodGeometry(p, in);
+                        gpu.timeEnd(p.id);
+                    } else if (!hasBatches(p, in)) {
                         if (tracing) trace.add("skip " + p.id + " (no geometry supplied)");
                     } else {
                         gpu.timeBegin(p.id);
@@ -897,6 +921,8 @@ public final class FrameExecutor {
         List<GpuBackend.GeoDraw> geoDraws;
         // capture
         int capSrc = -1, capDst = -1;
+        // VL-9 LOD pass: vista_terrain_early's own samplers
+        Map<Integer, GpuBackend.Bind> earlySet0;
     }
 
     private final Map<PassGraph.Pass, PassCache> passCache = new java.util.IdentityHashMap<>();
@@ -1707,6 +1733,181 @@ public final class FrameExecutor {
         };
     }
 
+    // ================================================================================================== VL-9 LODs
+
+    static final String[] LOD_DEPTHS = {"lod:depth0", "lod:depth1"};
+    /** VL-9: pipelines for the LOD passes even before the first frame that has LODs (they come and go with the world) */
+    private boolean lodExpected = true;
+    /** VL-9: binds are being resolved for a LOD pass (its attachment is lod:depth0) */
+    private boolean bindingLod;
+
+    public void expectLod(boolean on) {
+        lodExpected = on;
+    }
+
+    /** VL-9: a pass drawing Iroh's LODs (dh_* or vista_* programs) */
+    static boolean isLodPass(PassGraph.Pass p) {
+        return p.kind.equals("geometry") && p.geometry.stream().anyMatch(PassGraph::isLod);
+    }
+
+    /** VL-9: Navidson's vista_terrain_early beside a lod_vista pass (served), else null */
+    private PackData.Unit earlyUnit(PassGraph.Pass p) {
+        if (!p.kind.equals("geometry") || !p.geometry.contains("lod_vista") || p.unit == null || !p.unit.endsWith("vista_terrain"))
+            return null;
+        PackData.Unit e = data.units.get(p.unit + "_early");
+        return e != null && e.enabled && e.passed ? e : null;
+    }
+
+    /**
+     * VL-9: one LOD pass: the LOD renderer's culled lists drawn with the pack's LOD program(s) into the program's
+     * DRAWBUFFERS targets and the LOD depth (shadow: the shadow map), vertices pulled from the LOD buffers (set 1). Main
+     * passes: gl_ModelViewMatrix = gbufferModelView, gl_ProjectionMatrix = dhProjection (the game projection with the LOD
+     * near / far), gl_TextureMatrix identity (the pull hands normalised light). After the opaque LODs the LOD depth is
+     * copied into lod:depth1 (dhDepthTex1 / vistaDepthTex1).
+     */
+    private void lodGeometry(PassGraph.Pass p, PackFrameInputs in) {
+        Integer pipe = pipelines.get(p.id);
+        PackLod lod = in.lod();
+        if (pipe == null || lod == null) {
+            if (tracing) trace.add("skip " + p.id + (pipe == null ? " (no pipeline)" : " (no LODs this frame)"));
+            return;
+        }
+        boolean shadow = shadowPass(p), water = p.stage.equals("gbuffers-translucent");
+        List<PackLod.DrawList> lists = shadow ? lod.shadow() : water ? lod.water() : lod.opaque();
+        PackData.Unit u = data.units.get(p.unit);
+        PackData.Unit eu = earlyUnit(p);
+        Integer earlyPipe = eu != null ? pipelines.get(p.id + "|early") : null;
+        PassCache c = passCache.get(p);
+        if (c == null || c.set0 == null) {
+            c = new PassCache();
+            mipped = Set.of();
+            geoIn = in;
+            bindingLod = !shadow;
+            try {
+                c.set0 = binds(p, u, 0);
+                c.earlySet0 = eu != null ? binds(p, eu, 0) : null;
+            } finally {
+                bindingLod = false;
+                geoIn = null;
+            }
+            c.colour = new int[p.writes.size()];
+            for (int i = 0; i < c.colour.length; i++) {
+                Map<String, Object> w = p.writes.get(i);
+                Integer h = imageFor((String) w.get("target"), (String) w.get("half"));
+                if (h == null) {
+                    problems.add(p.id + ": no image for " + w.get("target") + "/" + w.get("half"));
+                    return;
+                }
+                c.colour[i] = h;
+            }
+            Integer depth = images.get(shadow ? "shadowtex0" : "lod:depth0");
+            if (depth == null) {
+                problems.add(p.id + ": no " + (shadow ? "shadow" : "LOD") + " depth image");
+                return;
+            }
+            c.depth = depth;
+            GpuBackend.ImageDesc dd = gpu.desc(depth);
+            c.viewport = new int[]{0, 0, dd.width(), dd.height()};
+            c.batchUbos.add(newBlock(u));
+            if (eu != null)
+                c.batchUbos.add(newBlock(eu));
+            passCache.put(p, c);
+        }
+        Map<String, double[]> base = in.uniforms();
+        double[] view = shadow ? base.get("shadowModelView") : base.get("gbufferModelView");
+        double[] proj = shadow ? base.get("shadowProjection") : base.get(p.geometry.contains("lod_vista") || p.geometry.contains("lod_vista_water")
+                ? "vistaProjection" : "dhProjection");
+        if (view == null || proj == null) {
+            problems.add(p.id + ": no " + (shadow ? "shadow" : "LOD") + " matrices in the inputs");
+            return;
+        }
+        Map<String, double[]> per = new HashMap<>();
+        double[] viewInv = Mat.invert(view), projInv = Mat.invert(proj), mvp = Mat.mul(proj, view), nrm = Mat.normal(view);
+        for (String k : new String[]{"iroh_ModelViewMatrix", "modelViewMatrix"})
+            per.put(k, view);
+        for (String k : new String[]{"iroh_ModelViewMatrixInverse", "modelViewMatrixInverse"})
+            per.put(k, viewInv);
+        for (String k : new String[]{"iroh_ProjectionMatrix", "projectionMatrix"})
+            per.put(k, proj);
+        for (String k : new String[]{"iroh_ProjectionMatrixInverse", "projectionMatrixInverse"})
+            per.put(k, projInv);
+        per.put("iroh_ModelViewProjectionMatrix", mvp);
+        per.put("iroh_NormalMatrix", nrm);
+        per.put("normalMatrix", nrm);
+        per.put("iroh_TextureMatrix", IDENTITY);
+        per.put("blockEntityId", MINUS_ONE);
+        per.put("entityId", MINUS_ONE);
+        per.put("renderStage", new double[]{shadow ? 0 : water ? 12 : 6});
+        per.put("chunkOffset", new double[]{0, 0, 0});
+        Map<String, double[]> vals = new Layered(per, base);
+        int vw = viewW(), vh = viewH();
+        fillUniforms(u, c.batchUbos.get(0), vals, false, vw, vh);
+        if (eu != null)
+            fillUniforms(eu, c.batchUbos.get(1), vals, false, vw, vh);
+        // set 1: the LOD buffers (per frame: the LOD renderer may rebuild them), the program's own SSBOs otherwise
+        Map<Integer, GpuBackend.Bind> set1 = lodSet1(p, u, lod), earlySet1 = eu != null ? lodSet1(p, eu, lod) : null;
+        List<GpuBackend.GeoBatch> main = new ArrayList<>(), early = new ArrayList<>();
+        for (PackLod.DrawList l : lists) {
+            PackFrameInputs.Indirect ind = new PackFrameInputs.Indirect(0L, lod.indexBuffer(), org.lwjgl.vulkan.VK10.VK_INDEX_TYPE_UINT32,
+                    l.buffer(), l.offset(), l.maxDraws(), l.stride(), l.countBuffer(), l.countOffset());
+            boolean e = l.early() && earlyPipe != null;
+            (e ? early : main).add(new GpuBackend.GeoBatch((e ? c.batchUbos.get(1) : c.batchUbos.get(0)).array(), -1, 0, 0L, 0L, ind));
+        }
+        int minor = 32;
+        // early-Z lists first (no discard: the depth test runs before their shading), then the rest
+        if (!early.isEmpty())
+            lodDraw(p, new GpuBackend.GeoDraw(p.id, earlyPipe, c.colour, c.depth, c.viewport, c.earlySet0, earlySet1, early), minor++);
+        if (!main.isEmpty())
+            lodDraw(p, new GpuBackend.GeoDraw(p.id, pipe, c.colour, c.depth, c.viewport, c.set0, set1, main), minor);
+        if (!shadow && !water) { // the opaque LOD depth for dhDepthTex1 / vistaDepthTex1 (and for the water pass's reads)
+            Integer d0 = images.get("lod:depth0"), d1 = images.get("lod:depth1");
+            if (d0 != null && d1 != null) {
+                atOrdered(curPos, 48, 0, Sync.PIPE_XFER, p.id + ":lod depth1");
+                access(d0, "TRANSFER_READ");
+                access(d1, "TRANSFER_WRITE");
+                gpu.copy(d0, d1);
+                recorded();
+            }
+        }
+        if (tracing) trace.add("lod " + p.id + " lists " + lists.size() + " (early " + early.size() + ") into " + (shadow ? "shadowtex0" : "lod:depth0"));
+        drawCount++;
+    }
+
+    private void lodDraw(PassGraph.Pass p, GpuBackend.GeoDraw d, int minor) {
+        atOrdered(curPos, minor, SyncPlan.REPEAT, Sync.PIPE_DRAW, p.id);
+        accessBinds(d.set0(), "STORAGE_WRITE");
+        accessBuffers(d.set1());
+        for (int h : d.colour())
+            access(h, "ATTACHMENT_WRITE");
+        access(d.depth(), "ATTACHMENT_WRITE");
+        gpu.drawGeometry(d);
+        recorded();
+    }
+
+    /** set 1 of a LOD program: the bindings the LOD renderer serves are its buffers, every other one the pack's own */
+    private Map<Integer, GpuBackend.Bind> lodSet1(PassGraph.Pass p, PackData.Unit u, PackLod lod) {
+        Map<Integer, GpuBackend.Bind> m = new TreeMap<>();
+        JsonObject r = u.reflection();
+        if (!r.has("buffers"))
+            return m;
+        Map<Integer, Long> lb = lod.buffers();
+        for (JsonElement e : r.getAsJsonArray("buffers")) {
+            JsonObject o = e.getAsJsonObject();
+            if (o.get("set").getAsInt() != 1)
+                continue;
+            int b = o.get("binding").getAsInt();
+            Long ext = lb.get(b);
+            if (ext != null && ext != 0L) {
+                m.put(b, GpuBackend.Bind.external(ext));
+            } else {
+                String key = "ssbo:" + b;
+                Integer h = uniformBuffers.computeIfAbsent(key, x -> gpu.createBuffer("pack:" + key, ssboBytes(b)));
+                m.put(b, GpuBackend.Bind.buffer(h));
+            }
+        }
+        return m;
+    }
+
     /** depth captures: depthtex1 / depthtex2 := depthtex0 now, shadowtex1 := shadowtex0 now */
     private void capture(PassGraph.Pass p, PackFrameInputs in) {
         if (in.geometry().isEmpty()) {
@@ -1865,6 +2066,23 @@ public final class FrameExecutor {
                 }
                 case "shadowdepth" -> h = images.get(res);
                 case "noise" -> h = images.get("noisetex");
+                case "lod" -> { // VL-9: Iroh's LOD depth, the real depth and the atlas for the LOD programs
+                    String n = res.contains(" ") ? res.substring(0, res.indexOf(' ')) : res;
+                    switch (n) {
+                        // inside a LOD pass the LOD depth is the attachment: its opaque copy is read instead
+                        case "dhDepthTex", "dhDepthTex0", "vistaDepthTex0" -> h = images.get(bindingLod ? "lod:depth1" : "lod:depth0");
+                        case "dhDepthTex1", "vistaDepthTex1" -> h = images.get("lod:depth1");
+                        case "vistaRealDepth" -> h = images.get("depthtex0");
+                        case "vistaAtlas" -> {
+                            if (geoIn != null)
+                                h = geoTexture("draw texture (atlas / entity texture)", geoIn);
+                        }
+                        default -> {
+                        }
+                    }
+                    if (!n.equals("vistaAtlas") && !type.contains("Shadow"))
+                        sampler = "NEAREST";
+                }
                 case "image" -> h = images.get(res);
                 case "custom", "dynamic" -> h = customTexture(name, res, kind);
                 case "geometry" -> {

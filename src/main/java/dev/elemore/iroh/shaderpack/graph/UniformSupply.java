@@ -108,7 +108,7 @@ public final class UniformSupply {
                 "vistaRenderDistance", "vistaNearPlane", "vistaFarPlane", "vistaBand", "vistaCamChunk", "vistaFadeMs", "vistaFadeNow",
                 "vistaLevelCount", "vistaLevelStart", "vistaLevelEnd", "vistaLoadedRadius", "vistaLodNearFar", "vistaProjection",
                 "vistaProjectionInverse", "vistaPreviousProjection", "vistaRealDepthOn", "vistaRealNearFar", "vistaRealRadius");
-        r("Distant Horizons (unsupported under Iroh: stays zero)", F, N, "dhProjection", "dhProjectionInverse", "dhPreviousProjection",
+        r("Distant Horizons-style LOD uniforms as Iris exposes them (VL-9: Iroh's LODs; interface names only)", F, N, "dhProjection", "dhProjectionInverse", "dhPreviousProjection",
                 "dhNearPlane", "dhFarPlane", "dhRenderDistance");
     }
 

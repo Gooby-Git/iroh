@@ -49,12 +49,12 @@ public final class FrontEnd {
         public final List<String> notes = new ArrayList<>();
         public final List<String> warnings = new ArrayList<>();
 
-        Unit(String dir, String program, String id, boolean compute, boolean enabled) {
+        Unit(String dir, String program, String id, boolean compute, boolean enabled, StandardMacros.LodPath lod) {
             this.dir = dir;
             this.program = program;
             this.id = id;
             this.compute = compute;
-            String why = unservedReason(program);
+            String why = unservedReason(program, lod);
             this.offReason = why != null ? why : enabled ? null : "switched off by program." + program + ".enabled";
             this.enabled = enabled && why == null;
         }
@@ -83,6 +83,8 @@ public final class FrontEnd {
         public final List<Unit> units = new ArrayList<>();
         public final List<String> packErrors = new ArrayList<>();
         public Map<String, String> macros;
+        /** VL-9: which program set draws Iroh's LODs (vista_* or dh_*), NONE without LODs or LOD programs */
+        public StandardMacros.LodPath lodPath = StandardMacros.LodPath.NONE;
         public long millis;
     }
 
@@ -93,10 +95,22 @@ public final class FrontEnd {
      * and compiled (so the report shows what they would need) but a failure does not fail the pack.
      */
     public static String unservedReason(String program) {
+        return unservedReason(program, StandardMacros.LodPath.NONE);
+    }
+
+    /**
+     * VL-9: the LOD path decides which LOD program set is served. dh_* draw Iroh's LODs on the DH path (the program set
+     * Iris exposes for Distant Horizons; Iroh pulls the vertices from its own LOD buffers), vista_* on the VISTA path.
+     */
+    public static String unservedReason(String program, StandardMacros.LodPath lod) {
         if (program.startsWith("clrwl_"))
             return "Colorwheel (Flywheel's Iris bridge) program: its clrwl_* functions come from that mod at link time";
-        if (program.startsWith("dh_"))
-            return "Distant Horizons program (DH is unsupported under Iroh, DECISIONS #13; its dhMaterialId etc. are DH's)";
+        if (program.startsWith("dh_") && lod != StandardMacros.LodPath.DH)
+            return lod == StandardMacros.LodPath.VISTA ? "LODs drawn by this pack's vista_* programs (VL-9: vista_* before dh_*)"
+                    : "Distant Horizons-style LOD program: Iroh's LODs are off (no LOD renderer), nothing to draw";
+        if (program.startsWith("vista_") && lod != StandardMacros.LodPath.VISTA)
+            return lod == StandardMacros.LodPath.DH ? "LODs drawn by this pack's dh_* programs (LOD path forced to dh)"
+                    : "Vista LOD program: Iroh's LODs are off, nothing to draw";
         if (program.startsWith("voxy_"))
             return "Voxy program (Voxy is unsupported under Iroh, DECISIONS #13)";
         if (ProgramSet.family(program) == ProgramSet.Family.EXTRA)
@@ -108,7 +122,8 @@ public final class FrontEnd {
         long t0 = System.nanoTime();
         PackResult res = new PackResult();
         res.pack = pack;
-        Map<String, String> std = StandardMacros.of(cfg.env());
+        res.lodPath = StandardMacros.lodPath(cfg.env(), pack);
+        Map<String, String> std = StandardMacros.of(cfg.env(), res.lodPath);
         res.macros = std;
 
         // (iii) options first: the properties files are preprocessed with option macros
@@ -131,14 +146,14 @@ public final class FrontEnd {
         for (Map.Entry<String, Map<String, ProgramSet.Program>> d : res.programs.byDir.entrySet()) {
             for (ProgramSet.Program p : d.getValue().values()) {
                 if (!p.stages.isEmpty()) {
-                    Unit u = new Unit(p.dir, p.name, p.id(), false, p.enabled);
+                    Unit u = new Unit(p.dir, p.name, p.id(), false, p.enabled, res.lodPath);
                     p.stages.forEach((k, v) -> u.paths.put(Stage.of(k), v));
                     u.notes.addAll(p.notes);
                     res.units.add(u);
                 }
                 for (String c : p.computes) {
                     String file = c.substring(c.lastIndexOf('/') + 1);
-                    Unit u = new Unit(p.dir, p.name, (p.dir.isEmpty() ? "" : p.dir + "/") + file, true, p.enabled);
+                    Unit u = new Unit(p.dir, p.name, (p.dir.isEmpty() ? "" : p.dir + "/") + file, true, p.enabled, res.lodPath);
                     u.paths.put(Stage.COMPUTE, c);
                     res.units.add(u);
                 }
@@ -158,7 +173,8 @@ public final class FrontEnd {
 
         Map<String, String> glslMacros = new LinkedHashMap<>(std);
         glslMacros.putAll(StandardMacros.glslOnly());
-        res.units.parallelStream().forEach(u -> assemble(pack, u, glslMacros, res.options));
+        StandardMacros.LodPath lodPath = res.lodPath;
+        res.units.parallelStream().forEach(u -> assemble(pack, u, glslMacros, res.options, lodPath));
 
         // pack-wide binding table for samplers and images (stable: standard names fixed, the rest sorted)
         Set<String> opaque = new TreeSet<>();
@@ -198,7 +214,7 @@ public final class FrontEnd {
         return Collections.unmodifiableMap(m);
     }
 
-    private static void assemble(PackSource pack, Unit u, Map<String, String> macros, OptionModel options) {
+    private static void assemble(PackSource pack, Unit u, Map<String, String> macros, OptionModel options, StandardMacros.LodPath lod) {
         for (Map.Entry<Stage, String> e : u.paths.entrySet()) {
             Cpp cpp = new Cpp((from, path) -> {
                 String base = from.contains("/") ? from.substring(0, from.lastIndexOf('/')) : "";
@@ -226,7 +242,18 @@ public final class FrontEnd {
             for (String n : cpp.notes())
                 u.notes.add(n);
             try {
-                u.parsed.put(e.getKey(), PackGlsl.analyze(e.getKey(), cpp.text()));
+                String text = cpp.text();
+                boolean[] cov = new boolean[2];
+                if (lod == StandardMacros.LodPath.VISTA && u.program.startsWith("vista_"))
+                    text = LodPull.rewriteCoverage(text, cov); // VL-9: coverage mask / fade are buffers under Iroh
+                PackGlsl.Unit pu = PackGlsl.analyze(e.getKey(), text);
+                if (cov[0] || cov[1])
+                    LodPull.addCoverage(pu, cov[0], cov[1]);
+                if (lod == StandardMacros.LodPath.DH && u.program.startsWith("dh_") && e.getKey() == Stage.VERTEX)
+                    LodPull.apply(pu); // VL-9: a dh_* vertex stage pulls Iroh's LOD quads
+                if (lod == StandardMacros.LodPath.VISTA && u.program.startsWith("vista_") && e.getKey() == Stage.VERTEX)
+                    LodPull.noInputs(pu); // VL-9: vista_* pull their own quads: no vertex input
+                u.parsed.put(e.getKey(), pu);
             } catch (PackGlsl.TranslateException ex) {
                 String where = where(u, e.getKey(), ex.line);
                 u.fail("parse", classOf("parse", ex.getMessage()), where + ": " + ex.getMessage());

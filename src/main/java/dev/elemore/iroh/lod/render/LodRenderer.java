@@ -684,7 +684,27 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         hiz = own(core.createBuffer(OWNER, "hi-z", texels * 4, GpuCore.STORAGE));
     }
 
-    /** AFTER_OPAQUE_TERRAIN (a world frame stage). Ends with the composite under the main image. */
+    /**
+     * VL-9: where the LOD image goes. NOW: composited under the main image at the end of {@link #render} (no shader pack);
+     * PACK: not composited, the pack's LOD programs draw this frame's lists ({@link #packLists}); LATE: composited by
+     * {@link #compositeLate} after a pack without LOD programs presented its picture.
+     */
+    public enum Composite { NOW, PACK, LATE }
+
+    private Composite compositeMode = Composite.NOW;
+    private Frame lastFrame;
+    private LodView lastView;
+    private long listsFrame = -1;
+
+    public void compositeMode(Composite c) {
+        compositeMode = c;
+    }
+
+    public Composite compositeMode() {
+        return compositeMode;
+    }
+
+    /** AFTER_OPAQUE_TERRAIN (a world frame stage). Ends with the composite under the main image (VL-9: unless a pack takes it). */
     public void render(LodView v) {
         if (materialHold > 0) { // a full material rewrite is waiting for the in-flight frames that read the old tables
             framesHeld++;
@@ -741,6 +761,24 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
             core.profileEnd(OWNER);
             LodProfile.end();
         });
+        lastFrame = f;
+        lastView = v;
+        listsFrame = frameCount;
+        if (compositeMode != Composite.NOW) return; // VL-9: the pack draws the lists, or the composite waits for the pack's picture
+        compositeNow(f, v);
+    }
+
+    /**
+     * VL-9: the composite of the last {@link #render} under the main image now (a pack without LOD programs presented its
+     * picture and copied its depth into the main depth): the main depth is copied again first.
+     */
+    public void compositeLate() {
+        if (lastFrame == null || listsFrame != frameCount) return;
+        core.runOutsideMainPass(() -> core.mainDepthCopy(depthCopy));
+        compositeNow(lastFrame, lastView);
+    }
+
+    private void compositeNow(Frame f, LodView v) {
         LodProfile.begin(LodProfile.COMPOSITE);
         core.profileBegin(OWNER, "composite");
         ByteBuffer push = use("composite", w -> {
@@ -755,6 +793,60 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         core.profileEnd(OWNER);
         LodProfile.end();
     }
+
+    /** VL-9: this frame's lists for a pack's LOD programs, null before the first render of this frame. Render thread. */
+    private dev.elemore.iroh.shaderpack.runtime.PackLod packCache;
+    private long packCacheFrame = -1;
+
+    public dev.elemore.iroh.shaderpack.runtime.PackLod packLists() {
+        if (lastFrame == null || listsFrame != frameCount) return null;
+        if (packCacheFrame == listsFrame) return packCache; // the executor asks once per LOD pass
+        packCacheFrame = listsFrame;
+        return packCache = buildPackLists();
+    }
+
+    private dev.elemore.iroh.shaderpack.runtime.PackLod buildPackLists() {
+        java.util.Map<Integer, Long> b = new java.util.HashMap<>();
+        GpuBuffer[] src = {sections, pageTable, quads, materials, biomes, faces, loaded, fade};
+        int[] at = {21, 22, 23, 24, 25, 26, 27, 28}; // shaderpack.LodPull bindings (the Vista contract numbers, coverage 27/28)
+        for (int i = 0; i < src.length; i++) b.put(at[i], core.vkBuffer(src[i]));
+        boolean count = core.supportsDrawIndirectCount(); // T-B: prepareIndirectCount zero-tailed the lists, draw them whole
+        int regions = lastFrame.lv.count() * BUCKETS;
+        java.util.List<dev.elemore.iroh.shaderpack.runtime.PackLod.DrawList> opaque = new java.util.ArrayList<>();
+        for (GpuBuffer[] phase : new GpuBuffer[][]{{opaqueA, discardA}, {opaqueB, discardB}})
+            for (int r = 0; r < regions; r++)
+                for (int k = 0; k < 2; k++) {
+                    long list = core.vkBuffer(phase[k]);
+                    opaque.add(new dev.elemore.iroh.shaderpack.runtime.PackLod.DrawList(list, REGIONS * 4L + (long) r * rung.region() * 20,
+                            count ? list : 0L, r * 4L, rung.region(), 20, k == 0));
+                }
+        long ws = core.vkBuffer(transSorted);
+        java.util.List<dev.elemore.iroh.shaderpack.runtime.PackLod.DrawList> water = java.util.List.of(
+                new dev.elemore.iroh.shaderpack.runtime.PackLod.DrawList(ws, 16, count ? ws : 0L, 0, rung.slots(), 20, false));
+        long idx = core.vkBuffer(index);
+        return new dev.elemore.iroh.shaderpack.runtime.PackLod() {
+            @Override public java.util.Map<Integer, Long> buffers() { return b; }
+            @Override public long indexBuffer() { return idx; }
+            @Override public java.util.List<DrawList> opaque() { return opaque; }
+            @Override public java.util.List<DrawList> water() { return water; }
+        };
+    }
+
+    /** VL-9: the LOD frame values a pack reads (dh* / vista* / the pull's camera), from the last render's levels and clock */
+    public dev.elemore.iroh.shaderpack.runtime.PackLod.Frame packFrame(double[] cam, double[] projection, double[] previous, double realNear, double realFar) {
+        LodView v = lastView;
+        if (v == null) return null;
+        Levels lv = effective(v.levels());
+        int rdChunks = v.renderDistanceBlocks() / 16;
+        float far = lv.distance() * 1.5f + 1024f;
+        int cx = (int) Math.floor(cam[0]), cz = (int) Math.floor(cam[2]);
+        return new dev.elemore.iroh.shaderpack.runtime.PackLod.Frame(cam[0], cam[1], cam[2], minY, PACK_NEAR, far, lv.distance(), projection, previous,
+                lv.start(), lv.end(), lv.count(), lv.band(), Math.min(127, rdChunks + 2), cx >> 4, cz >> 4, v.renderDistanceBlocks(),
+                fadeNow, fadeMs, realNear, realFar);
+    }
+
+    /** VL-9: the near plane of the LOD projection a pack draws with (Vista's vistaNearPlane) */
+    static final float PACK_NEAR = 16f;
 
     private void frameUniforms(LodShaderSource.Writer w, Frame f) {
         w.i("camBlock", f.bx, f.by, f.bz).f("camFrac", f.fx, f.fy, f.fz).i("minY", minY);

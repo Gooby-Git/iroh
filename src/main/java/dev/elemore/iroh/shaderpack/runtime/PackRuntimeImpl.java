@@ -35,6 +35,9 @@ final class PackRuntimeImpl {
 
     private record Loaded(PackData data, PackPlan plan) {}
 
+    /** VL-9: the loaded pack's LOD program set (NONE: Iroh composites its own LOD shading after the pack) */
+    static volatile StandardMacros.LodPath lodPath = StandardMacros.LodPath.NONE;
+
     private volatile CompletableFuture<Loaded> loading;
     private volatile Loaded loaded;
     private volatile boolean failed;
@@ -70,13 +73,17 @@ final class PackRuntimeImpl {
                 try {
                     String saved = Files.isRegularFile(opt) ? Files.readString(opt, StandardCharsets.UTF_8) : null;
                     long t0 = System.nanoTime();
-                    FrontEnd.PackResult r = FrontEnd.run(src, new FrontEnd.Config(StandardMacros.Env.defaults(), saved, true, dump));
+                    // VL-9: LOD programs (vista_* or dh_*) only while Iroh's LODs are on; -Diroh.pack.lodPath=auto|dh|vista|none
+                    StandardMacros.Env env = StandardMacros.Env.defaults().withLod(dev.elemore.iroh.lod.LodFeature.active(),
+                            System.getProperty("iroh.pack.lodPath", "auto"));
+                    FrontEnd.PackResult r = FrontEnd.run(src, new FrontEnd.Config(env, saved, true, dump));
                     if (!r.packErrors.isEmpty())
                         throw new IllegalStateException("front end refused the pack: " + r.packErrors);
                     PackData d = PackData.load(dump);
                     PackPlan p = PackPlan.build(d);
                     log("loaded " + d.name + " in " + (System.nanoTime() - t0) / 1_000_000 + " ms, folders " + p.frames.keySet()
-                            + ", " + p.errors() + " plan errors");
+                            + ", " + p.errors() + " plan errors, LOD programs " + r.lodPath);
+                    lodPath = r.lodPath;
                     return new Loaded(d, p);
                 } catch (Exception e) {
                     throw new RuntimeException(e);

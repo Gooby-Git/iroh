@@ -191,6 +191,21 @@ public final class HeadlessVkBackend extends VkPackBackend {
                         .shaderDrawParameters(q11.shaderDrawParameters() && a.multiDrawIndirect());
                 f2.pNext(e11.address());
             }
+            // VL-9: drawIndirectCount where offered (DeviceManager does the same; the LOD lists are count-headed) and, on
+            // ALL, shaderDrawParameters (gl_BaseInstance: Navidson's vista_* programs) where offered
+            VkPhysicalDeviceVulkan11Features p11 = VkPhysicalDeviceVulkan11Features.calloc(s).sType$Default();
+            VkPhysicalDeviceVulkan12Features p12 = VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default().pNext(p11.address());
+            vkGetPhysicalDeviceFeatures2(phys, VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(p12.address()));
+            VkPhysicalDeviceVulkan12Features e12 = VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default()
+                    .drawIndirectCount(p12.drawIndirectCount() && features != Features.GAME_NO_PACK);
+            if (features == Features.ALL) {
+                VkPhysicalDeviceVulkan11Features a11 = VkPhysicalDeviceVulkan11Features.calloc(s).sType$Default()
+                        .shaderDrawParameters(p11.shaderDrawParameters());
+                e12.pNext(a11.address());
+            } else {
+                e12.pNext(f2.pNext());
+            }
+            f2.pNext(e12.address());
             vertexStores = f2.features().vertexPipelineStoresAndAtomics();
             fragmentStores = f2.features().fragmentStoresAndAtomics();
             independentBlend = f2.features().independentBlend();

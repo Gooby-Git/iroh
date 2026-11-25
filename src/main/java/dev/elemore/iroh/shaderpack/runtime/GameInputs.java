@@ -93,6 +93,18 @@ final class GameInputs implements PackFrameInputs {
         u.put("aspectRatio", new double[]{(double) w / h});
         u.put("near", new double[]{0.05});
         u.put("far", new double[]{mc.options.getEffectiveRenderDistance() * 16.0});
+        PackLod.Source lodSource = PackLod.Hub.source; // VL-9: dh* / vista* / iroh_Lod* values for every pass
+        if (lodSource != null) {
+            PackLod.Frame lf = lodSource.frame(cam, proj, u.get("gbufferPreviousProjection"), 0.05, mc.options.getEffectiveRenderDistance() * 16.0);
+            if (lf != null)
+                PackLod.frameUniforms(u, lf);
+        }
+        if (!u.containsKey("dhFarPlane")) { // no LOD session (yet, or a server without one): neutral non-zero values, never 0 planes
+            double rd = mc.options.getEffectiveRenderDistance() * 16.0;
+            PackLod.frameUniforms(u, new PackLod.Frame(cam[0], cam[1], cam[2], level != null ? level.getMinBuildHeight() : -64, 16, rd * 1.5 + 1024,
+                    (int) rd, proj, u.get("gbufferPreviousProjection"), null, null, 0, 1f, 0, (int) Math.floor(cam[0]) >> 4,
+                    (int) Math.floor(cam[2]) >> 4, 0f, 0, 300f, 0.05, rd));
+        }
         u.put("frameCounter", new double[]{frameCounter});
         u.put("frameTime", new double[]{dt});
         u.put("frameTimeCounter", new double[]{frameTimeCounter});
@@ -235,6 +247,13 @@ final class GameInputs implements PackFrameInputs {
     @Override
     public java.util.List<Geometry> geometry() {
         return full ? geometry : java.util.List.of();
+    }
+
+    /** VL-9: the LOD renderer's lists of this frame (full mode only; the pack's LOD programs draw them) */
+    @Override
+    public PackLod lod() {
+        PackLod.Source s = PackLod.Hub.source;
+        return full && s != null ? s.current() : null;
     }
 
     @Override

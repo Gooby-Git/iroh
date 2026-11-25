@@ -703,6 +703,23 @@ tasks.register('packReplay', JavaExec) {
 	doFirst { useLavapipe(it) }
 }
 
+// VL-9: Iroh's LODs through shader packs' LOD programs (DH-style dh_* and Navidson's vista_*) on lavapipe + validation.
+// ./gradlew packLodTest [-Pgolden=check|update] [-Pcases=dh,navidson-vista,...]; last line "# packlod PASS n/n".
+tasks.register('packLodTest', JavaExec) {
+	systemProperty 'iroh.pack.syncDebug', 'true' // B-3B: old tracker in parallel + SyncCheck on every declared access
+	group = 'verification'
+	description = 'Iroh LODs drawn by shader pack LOD programs (dh_* / vista_*) on lavapipe with validation'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.packtest.PackLodTest'
+	ext.syncval = true // core + synchronization validation (the harness enables the layer itself)
+	jvmArgs '-Xmx4g', '-Djava.awt.headless=true'
+	workingDir = projectDir
+	if (project.hasProperty('golden')) systemProperty 'packlod.golden', project.property('golden')
+	if (project.hasProperty('cases')) systemProperty 'packlod.cases', project.property('cases')
+	doFirst { useLavapipe(it) }
+}
+
 // P3-3 PACK terrain vertex (36 B) packing vs hand-computed fields. ./gradlew wideVertexTest ; last line "# widevertex PASS n/n"
 tasks.register('wideVertexTest', JavaExec) {
 	group = 'verification'

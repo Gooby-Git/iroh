@@ -64,8 +64,8 @@ public final class UniformCatalog {
         t("mat4", N, "shadow pass matrices", "shadowModelView", "shadowModelViewInverse", "shadowProjection",
                 "shadowProjectionInverse");
         t("float", N, "GPU readback smoothed", "centerDepthSmooth");
-        t("mat4", N, "LOD (Distant Horizons; not served by Iroh)", "dhProjection", "dhProjectionInverse", "dhPreviousProjection");
-        t("float", N, "LOD (Distant Horizons; not served by Iroh)", "dhNearPlane", "dhFarPlane");
+        t("mat4", N, "LOD (Distant Horizons-style; served for Iroh's LODs, VL-9)", "dhProjection", "dhProjectionInverse", "dhPreviousProjection");
+        t("float", N, "LOD (Distant Horizons-style; served for Iroh's LODs, VL-9)", "dhNearPlane", "dhFarPlane");
         t("ivec3", N, "Vista LOD contract", "vistaCamBlock");
         t("vec3", N, "Vista LOD contract", "vistaCamFrac");
         t("float", N, "Vista LOD contract", "vistaMinY", "vistaNearPlane", "vistaFarPlane", "vistaRenderDistance");

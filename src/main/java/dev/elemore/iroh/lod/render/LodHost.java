@@ -24,7 +24,7 @@ public final class LodHost {
     static final boolean TRACE = Boolean.getBoolean("iroh.lod.trace");
     private static final long RETRY_MS = 1000, START_RETRY_MS = 30_000;
 
-    private static IrohFrame.Registration before, after;
+    private static IrohFrame.Registration before, after, afterSky, worldEnd;
     private static LodSession session;
     private static String failure;
     private static long nextTry;
@@ -41,6 +41,11 @@ public final class LodHost {
         try {
             before = IrohFrame.addHook(FrameStage.BEFORE_MAIN_PASS, 0, raster, LodHost::beforeMainPass);
             after = IrohFrame.addHook(FrameStage.AFTER_OPAQUE_TERRAIN, 0, raster, LodHost::afterOpaque);
+            // VL-9: with a shader pack in full mode the pack's gbuffers run at BEFORE_ENTITIES, BEFORE AFTER_OPAQUE_TERRAIN
+            // is dispatched: the LOD cull runs after the sky instead, and a pack without LOD programs gets the composite
+            // after its picture (WORLD_END follows the pack's present)
+            afterSky = IrohFrame.addHook(FrameStage.AFTER_SKY, 0, raster, LodHost::afterSky);
+            worldEnd = IrohFrame.addHook(FrameStage.WORLD_END, 0, raster, LodHost::worldEnd);
         } catch (RuntimeException | LinkageError e) { // all or nothing: a half-installed feature is not inert
             uninstall();
             throw e;
@@ -75,7 +80,9 @@ public final class LodHost {
     public static synchronized void uninstall() {
         if (before != null) before.close();
         if (after != null) after.close();
-        before = after = null;
+        if (afterSky != null) afterSky.close();
+        if (worldEnd != null) worldEnd.close();
+        before = after = afterSky = worldEnd = null;
         closeSession();
         failure = null;
         lastStartError = null;
@@ -115,6 +122,7 @@ public final class LodHost {
     private static void closeSession() {
         LodSession s = session;
         session = null;
+        dev.elemore.iroh.shaderpack.runtime.PackLod.Hub.source = null; // VL-9: no LODs for the pack
         if (s == null) return;
         try {
             s.close();
@@ -147,6 +155,7 @@ public final class LodHost {
             try {
                 s = session = LodSession.open(mc.level);
                 lastStartError = null;
+                publish(s);
             } catch (Throwable t) {
                 // a start can fail for a passing reason (memory refused at join, no rung fits now): retry later, log each new reason once
                 nextTry = now + START_RETRY_MS;
@@ -167,10 +176,56 @@ public final class LodHost {
         }
     }
 
+    /** VL-9: the shader-pack path reads this frame's lists and values from the session's renderer */
+    private static void publish(LodSession s) {
+        if (s == null) return;
+        LodRenderer r = s.driver.renderer;
+        dev.elemore.iroh.shaderpack.runtime.PackLod.Hub.source = new dev.elemore.iroh.shaderpack.runtime.PackLod.Source() {
+            @Override
+            public dev.elemore.iroh.shaderpack.runtime.PackLod current() {
+                return session == s && r.compositeMode() == LodRenderer.Composite.PACK ? r.packLists() : null;
+            }
+
+            @Override
+            public dev.elemore.iroh.shaderpack.runtime.PackLod.Frame frame(double[] cam, double[] proj, double[] prev, double realNear, double realFar) {
+                return session == s ? r.packFrame(cam, proj, prev, realNear, realFar) : null;
+            }
+        };
+    }
+
+    /** VL-9: a pack in full mode draws the world: cull (and Iroh's own LOD draws, which build the Hi-Z) before its gbuffers */
+    private static void afterSky(FrameContext ctx) {
+        if (!dev.elemore.iroh.shaderpack.runtime.PackRuntime.packFrameActive()) return;
+        LodSession s = session;
+        if (s == null || failure != null || !ctx.inWorld() || ctx.isShadowPass()) return;
+        if (Minecraft.getInstance().level != s.level) return;
+        s.driver.renderer.compositeMode(dev.elemore.iroh.shaderpack.runtime.PackRuntime.lodByPack() ? LodRenderer.Composite.PACK : LodRenderer.Composite.LATE);
+        try {
+            s.afterOpaque(ctx, System.currentTimeMillis()); // once per frame index: AFTER_OPAQUE_TERRAIN then does nothing
+        } catch (Throwable t) {
+            fail("AFTER_SKY", t);
+        }
+    }
+
+    /** VL-9: a pack without LOD programs presented its picture: Iroh's own LOD shading goes under it now */
+    private static void worldEnd(FrameContext ctx) {
+        LodSession s = session;
+        if (s == null || failure != null || !ctx.inWorld() || ctx.isShadowPass()) return;
+        LodRenderer r = s.driver.renderer;
+        if (r.compositeMode() != LodRenderer.Composite.LATE) return;
+        try {
+            r.compositeLate();
+        } catch (Throwable t) {
+            fail("WORLD_END", t);
+        }
+    }
+
     private static void afterOpaque(FrameContext ctx) {
         LodSession s = session;
         if (s == null || failure != null || !ctx.inWorld() || ctx.isShadowPass()) return;
         if (Minecraft.getInstance().level != s.level) return;
+        if (!dev.elemore.iroh.shaderpack.runtime.PackRuntime.packFrameActive())
+            s.driver.renderer.compositeMode(LodRenderer.Composite.NOW);
         try {
             s.afterOpaque(ctx, System.currentTimeMillis());
         } catch (Throwable t) {

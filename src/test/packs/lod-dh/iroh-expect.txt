@@ -1,0 +1,12 @@
+pass dh_terrain
+pass dh_water
+pass dh_shadow
+pass gbuffers_terrain
+pass composite
+pass final
+json programs/_root/dh_terrain.json reflection.vertexInputs = []
+json programs/_root/dh_terrain.json reflection.buffers[4].name = IrohLodQuads
+glsl _root/dh_terrain.vertex.glsl layout(std430, set = 1, binding = 23) readonly buffer IrohLodQuads { uvec2 iroh_lodQuads[]; };
+glsl _root/dh_terrain.vertex.glsl     iroh_LodPull();
+glsl _root/dh_terrain.vertex.glsl     dhMaterialId = iroh_lodMat;
+glsl _root/dh_terrain.vertex.glsl vec2 lm = (vec2(emissive ? 15.0 : float((light >> 4u) & 15u), float(light & 15u)) + 0.5) / 16.0;

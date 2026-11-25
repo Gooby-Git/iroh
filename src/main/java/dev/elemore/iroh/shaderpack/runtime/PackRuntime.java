@@ -1,6 +1,7 @@
 package dev.elemore.iroh.shaderpack.runtime;
 
 import dev.elemore.iroh.debug.DebugSwitches;
+import dev.elemore.iroh.shaderpack.StandardMacros;
 
 import java.nio.file.Path;
 
@@ -22,6 +23,20 @@ public final class PackRuntime {
     private static volatile PackRuntimeImpl impl;
 
     private PackRuntime() {}
+
+    /**
+     * VL-9: the pack draws Iroh's LODs with its own LOD programs this frame (full mode, a pack with dh_* or vista_*):
+     * the LOD renderer then culls early (before the pack's gbuffers) and skips its own composite. False with a pack
+     * without LOD programs: the LOD renderer composites after the pack instead ({@link #packFrameActive}).
+     */
+    public static boolean lodByPack() {
+        return packFrameActive() && PackRuntimeImpl.lodPath != StandardMacros.LodPath.NONE;
+    }
+
+    /** VL-9: the pack's world frame replaces the raster picture this frame (full mode) */
+    public static boolean packFrameActive() {
+        return active && impl != null && net.vulkanmod.render.chunk.WorldRenderer.packTerrainActive;
+    }
 
     /** true only after the pack path was switched on: the jar is inert otherwise */
     public static boolean active() {

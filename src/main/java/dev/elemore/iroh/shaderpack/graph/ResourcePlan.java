@@ -153,6 +153,27 @@ public final class ResourcePlan {
         depth.extent = "render";
         depth.usage.addAll(List.of("DEPTH_STENCIL_ATTACHMENT", "SAMPLED", "TRANSFER_SRC"));
         rp.images.add(depth);
+        // VL-9: Iroh's LOD depth (dhDepthTex0 / vistaDepthTex0, the LOD passes' depth attachment, cleared to 1 each
+        // frame) and its copy after the opaque LODs (dhDepthTex1 / vistaDepthTex1), when LODs are drawn or sampled
+        boolean lod = false;
+        for (PassGraph.Pass p : f.passes) {
+            if (p.kind.equals("geometry") && p.geometry.stream().anyMatch(PassGraph::isLod) && !p.stage.equals("shadow"))
+                lod = true;
+            for (Map<String, Object> r : p.reads)
+                if ("lod".equals(r.get("kind")) && String.valueOf(r.get("resource")).matches("(dhDepthTex[01]?|vistaDepthTex[01]) .*"))
+                    lod = true;
+        }
+        if (lod) {
+            for (String n : new String[]{"lod:depth0", "lod:depth1"}) {
+                Image ld = new Image(n, "lod-depth");
+                ld.vkFormat = "D32_SFLOAT";
+                ld.bytesPerTexel = 4;
+                ld.extent = "render";
+                ld.usage.addAll(List.of("DEPTH_STENCIL_ATTACHMENT", "SAMPLED", "TRANSFER_SRC", "TRANSFER_DST"));
+                ld.note = n.endsWith("0") ? "VL-9 LOD depth: dhDepthTex(0) / vistaDepthTex0" : "VL-9 LOD depth after opaque LODs: dhDepthTex1 / vistaDepthTex1";
+                rp.images.add(ld);
+            }
+        }
         if (readsD1)
             rp.images.add(depthCopy("depthtex1", "render"));
         if (readsD2)

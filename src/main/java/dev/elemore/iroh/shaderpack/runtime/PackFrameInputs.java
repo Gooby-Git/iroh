@@ -57,7 +57,20 @@ public interface PackFrameInputs {
      * visibility as raster; baseInstance carries each section's offset, decoded by the translated vertex shader).
      * geometryClass "shadow:<class>" = the shadow pass's own visibility list (not used by the main passes).
      */
-    record Indirect(long vertexBuffer, long indexBuffer, int indexType, long indirectBuffer, long indirectOffset, int drawCount, int stride) {}
+    record Indirect(long vertexBuffer, long indexBuffer, int indexType, long indirectBuffer, long indirectOffset, int drawCount, int stride,
+                    long countBuffer, long countOffset) {
+        public Indirect(long vertexBuffer, long indexBuffer, int indexType, long indirectBuffer, long indirectOffset, int drawCount, int stride) {
+            this(vertexBuffer, indexBuffer, indexType, indirectBuffer, indirectOffset, drawCount, stride, 0L, 0L);
+        }
+    }
+
+    /**
+     * VL-9: Iroh's LODs for the pack's LOD programs this frame (dh_* or vista_*), null = none. In game: the LOD renderer
+     * after its cull (its lists, buffers and frame values); offline: a synthetic LOD scene.
+     */
+    default PackLod lod() {
+        return null;
+    }
 
     default java.util.List<Geometry> geometry() {
         return java.util.List.of();

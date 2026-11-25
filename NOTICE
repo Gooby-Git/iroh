@@ -41,3 +41,10 @@ Vista's Vulkan LOD renderer and shaders (owner code, relicensed LGPL-3.0-only in
   LodDriver, LodSession, LodView, Materials, TintProbe) and src/main/resources/assets/iroh/shaders/lod/ (Vista's GLSL files).
   Modified for Iroh: Iroh's gpu layer instead of the api-4 facade, chunked voxel heap addressing, mapped staging uploads,
   tsort shared-memory packing, read-only graphics-stage buffers. Each file carries an SPDX header.
+
+Navidson's LOD vertex decode (owner code, licensed to Iroh under LGPL-3.0-only by its owner, DECISIONS "Navidson licence
+grant"; VL-9):
+  src/main/java/dev/elemore/iroh/shaderpack/LodPull.java generates the dh_* vertex front end from the quad decode and material
+  classes of Navidson's lib/vista/vertex.glsl and Iroh's assets/iroh/shaders/lod/lod.vsh. The Distant Horizons-style program
+  and uniform names it serves (dh_terrain, dh_water, dh_shadow, dhProjection, dhDepthTex0 ...) are implemented for
+  interoperability with shader packs only; no Distant Horizons or Iris code is used.

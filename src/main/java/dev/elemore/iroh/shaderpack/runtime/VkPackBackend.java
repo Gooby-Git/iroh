@@ -582,10 +582,12 @@ public abstract class VkPackBackend implements GpuBackend {
             st.get(1).sType$Default().stage(VK_SHADER_STAGE_FRAGMENT_BIT).module(fm).pName(main);
             Geo geo = d.geo();
             boolean wide = geo != null && "wide-terrain".equals(geo.layout());
+            boolean pull = geo != null && "lod-pull".equals(geo.layout()); // VL-9: no vertex input
             VanillaLayout vl = geo != null && VanillaLayout.is(geo.layout()) ? VanillaLayout.of(geo.layout()) : null;
-            VkVertexInputBindingDescription.Buffer vb = VkVertexInputBindingDescription.calloc(vl != null ? 2 : 1, s);
-            vb.get(0).binding(0).stride(wide ? dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.BYTES : vl != null ? vl.stride : QUAD_STRIDE)
-                    .inputRate(VK_VERTEX_INPUT_RATE_VERTEX);
+            VkVertexInputBindingDescription.Buffer vb = VkVertexInputBindingDescription.calloc(pull ? 0 : vl != null ? 2 : 1, s);
+            if (!pull)
+                vb.get(0).binding(0).stride(wide ? dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.BYTES : vl != null ? vl.stride : QUAD_STRIDE)
+                        .inputRate(VK_VERTEX_INPUT_RATE_VERTEX);
             if (vl != null)
                 vb.get(1).binding(1).stride(0).inputRate(VK_VERTEX_INPUT_RATE_VERTEX); // zeros for missing inputs
             VkVertexInputAttributeDescription.Buffer va = VkVertexInputAttributeDescription.calloc(d.inputs().size(), s);
@@ -938,7 +940,10 @@ public abstract class VkPackBackend implements GpuBackend {
                 for (Map.Entry<Integer, Bind> e : (set == 0 ? set0 : set1).entrySet()) {
                     Bind b = e.getValue();
                     VkWriteDescriptorSet x = w.get(i++).sType$Default().dstSet(set == 0 ? s0 : s1).dstBinding(e.getKey());
-                    if (b.buffer() >= 0) {
+                    if (b.external() != 0) { // VL-9: a buffer of another renderer (Iroh's LODs)
+                        x.descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(VkDescriptorBufferInfo.calloc(1, s)
+                                .buffer(b.external()).offset(0).range(VK_WHOLE_SIZE));
+                    } else if (b.buffer() >= 0) {
                         x.descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(VkDescriptorBufferInfo.calloc(1, s)
                                 .buffer(bufs.get(b.buffer()).buffer()).offset(0).range(VK_WHOLE_SIZE));
                     } else {
@@ -1110,9 +1115,14 @@ public abstract class VkPackBackend implements GpuBackend {
                     if (ind.drawCount() <= 0)
                         continue;
                     vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, s.longs(ds[i][0], ds[i][1]), null);
-                    vkCmdBindVertexBuffers(cmd(), 0, s.longs(ind.vertexBuffer()), s.longs(0));
+                    if (ind.vertexBuffer() != 0) // VL-9: 0 = vertex pulling (LOD lists), no vertex buffer
+                        vkCmdBindVertexBuffers(cmd(), 0, s.longs(ind.vertexBuffer()), s.longs(0));
                     vkCmdBindIndexBuffer(cmd(), ind.indexBuffer(), 0, ind.indexType());
-                    vkCmdDrawIndexedIndirect(cmd(), ind.indirectBuffer(), ind.indirectOffset(), ind.drawCount(), ind.stride());
+                    if (ind.countBuffer() != 0) // VL-9: the LOD cull's count-headed lists (tier T-A)
+                        org.lwjgl.vulkan.VK12.vkCmdDrawIndexedIndirectCount(cmd(), ind.indirectBuffer(), ind.indirectOffset(), ind.countBuffer(),
+                                ind.countOffset(), ind.drawCount(), ind.stride());
+                    else
+                        vkCmdDrawIndexedIndirect(cmd(), ind.indirectBuffer(), ind.indirectOffset(), ind.drawCount(), ind.stride());
                     boundQuadIndex = false;
                     continue;
                 }
@@ -1215,8 +1225,31 @@ public abstract class VkPackBackend implements GpuBackend {
         }
     }
 
+    private final List<HostBuf> rawBufs = new ArrayList<>();
+
+    /**
+     * VL-9 (offline harnesses): a host-visible VkBuffer holding {@code data} (storage, index and indirect use), standing
+     * in for a buffer another renderer owns (Iroh's LOD buffers). Freed by {@link #freeRawBuffers} or with the shared
+     * objects.
+     */
+    public long rawBuffer(ByteBuffer data) {
+        int usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
+                | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        HostBuf b = hostBuffer(Math.max(16, data.remaining()), usage);
+        b.mapped().put(0, data, data.position(), data.remaining());
+        rawBufs.add(b);
+        return b.buffer();
+    }
+
+    public void freeRawBuffers() {
+        for (HostBuf b : rawBufs)
+            freeHostBufferAfterFrame(b);
+        rawBufs.clear();
+    }
+
     /** destroys pipelines, layouts, samplers, render passes, framebuffers (deferred), owned images and buffers */
     protected void destroyShared() {
+        freeRawBuffers();
         for (int i = 0; i < imgs.size(); i++)
             freeImage(i);
         for (long[] fb : framebuffers.values()) {
