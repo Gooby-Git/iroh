@@ -19,12 +19,20 @@ import java.util.function.LongSupplier;
  *   <tr><td>shader pack images ("pack")</td><td>35% [2.1 GiB]</td><td>IrohVkBackend.allocImage</td></tr>
  *   <tr><td>ray tracing ("iroh-rt")</td><td>25%, at most 1536 MiB ({@code iroh.rt.capMiB}) [1.5 GiB]</td><td>RtGuardMemory</td></tr>
  *   <tr><td>upscaler context (FSR, outside VMA)</td><td>10% per context [0.6 GiB]</td><td>FsrAdapter before create</td></tr>
+ *   <tr><td>Distant Terrain ("iroh-lod", ELASTIC)</td><td>35% ({@code iroh.lod.share}), further capped by {@code lod.budgetMiB}
+ *       and the driver's headroom [2.1 GiB]</td><td>lod.client.ResidencyBudget / ResidencyHeap</td></tr>
  * </table>
  * The Look switch makes "pack" and "iroh-rt" mutually exclusive (MainPassArbiter rule 8), so the optional ceilings that
  * can be live together are at most one api-4 owner + max(pack, rt) + FSR = 85% (the guard's WARN line): the base
  * renderer keeps at least 15% before any optional owner can be refused by its own ceiling, and the total check refuses
  * optional memory first whenever the sum would pass the cap. A second api-4 owner is bounded by its own 40% and the
  * total check only (api-4 owners are counted by GpuCore, which runs offline without MemoryGuard: residual, see INT-4).
+ * <p>
+ * VL-5: Distant Terrain is the one ELASTIC owner (docs/VISTA-IN-IROH.md 2.7). Its ceiling is a ceiling like the others,
+ * but it is not part of {@link #worstCaseOptional}: it does not keep what it holds when memory gets short. On a guard
+ * pressure call ({@link MemoryGuard#addPressureListener}, from 85% of the cap or a driver-budget drop) it evicts its
+ * coarsest / farthest sections and frees heap chunks first, so the owners above reach their refusal later or never.
+ * It replaces the generic api-4 owner share for the LOD feature (the Vista mod's api-4 objects keep API4_EACH).
  */
 public final class MemoryShares {
     private MemoryShares() {}
@@ -33,17 +41,26 @@ public final class MemoryShares {
         API4_EACH("api-4 owner (each)", Double.parseDouble(System.getProperty("iroh.gpu.ownerShare", "0.40")), Long.MAX_VALUE),
         PACK("pack", 0.35, Long.MAX_VALUE),
         RT("iroh-rt", 0.25, rtCapMiB() << 20), // R1-HANG safe mode = RtLimits; R1-REV: ceiling() reads it live
-        FSR("upscaler", 0.10, Long.MAX_VALUE);
+        FSR("upscaler", 0.10, Long.MAX_VALUE),
+        /** VL-5: Distant Terrain, the elastic owner (class javadoc). */
+        LOD("iroh-lod", lodFraction(), Long.MAX_VALUE, true);
 
         public final String id;
         public final double fraction;
         /** absolute ceiling on top of the fraction (Long.MAX_VALUE = none) */
         public final long absolute;
+        /** VL-5: gives memory back under guard pressure instead of holding it (not counted in {@link #worstCaseOptional}) */
+        public final boolean elastic;
 
         Owner(String id, double fraction, long absolute) {
+            this(id, fraction, absolute, false);
+        }
+
+        Owner(String id, double fraction, long absolute, boolean elastic) {
             this.id = id;
             this.fraction = fraction;
             this.absolute = absolute;
+            this.elastic = elastic;
         }
 
         /** this owner's ceiling for an Iroh cap of {@code capBytes} (0 when the cap is not known yet) */
@@ -51,6 +68,17 @@ public final class MemoryShares {
             if (capBytes <= 0) return 0;
             return Math.min((long) (capBytes * fraction), this == RT ? rtCapMiB() << 20 : absolute);
         }
+    }
+
+    /** VL-5: the LOD share of Iroh's cap, {@code -Diroh.lod.share} clamped to [0.05, 0.60], default 0.35 (VISTA-IN-IROH 2.7). */
+    public static double lodFraction() {
+        double v;
+        try {
+            v = Double.parseDouble(System.getProperty("iroh.lod.share", "0.35"));
+        } catch (NumberFormatException e) {
+            v = 0.35;
+        }
+        return Double.isNaN(v) ? 0.35 : Math.max(0.05, Math.min(0.60, v));
     }
 
     /** RT's absolute ceiling bounds in MiB (R1-REV, review 5cb221b #8: 0, negative or huge values cannot break the guard) */
@@ -69,7 +97,8 @@ public final class MemoryShares {
     /** the WARN fraction the live optional ceilings must stay under (rule in the class javadoc) */
     public static final double OPTIONAL_LIMIT = MemoryBudget.WARN_FRACTION;
 
-    /** sum of the ceilings that can be live together: one api-4 owner + (pack XOR rt, by the Look) + FSR */
+    /** sum of the NON-ELASTIC ceilings that can be live together: one api-4 owner + (pack XOR rt, by the Look) + FSR (the
+     *  elastic LOD owner is left out on purpose: it yields under pressure, see the class javadoc) */
     public static long worstCaseOptional(long capBytes, boolean lookRt) {
         return Owner.API4_EACH.ceiling(capBytes) + (lookRt ? Owner.RT : Owner.PACK).ceiling(capBytes) + Owner.FSR.ceiling(capBytes);
     }

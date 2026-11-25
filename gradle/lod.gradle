@@ -77,3 +77,25 @@ tasks.register('lodWorldCheck', JavaExec) {
 		args project.property('lodWorld').toString().split(',')
 	}
 }
+
+// VL-5: client residency (zero-copy upload slices, elastic heap, LOD budget, guard pressure). JUnit, pure Java + real store
+// copies (fresh reflink copies of ~/.cache/iroh-lod-world/test-w5-vista, deleted after; tests skip without them).
+// ./gradlew lodResidencyTest [-PlodNativeRequired=true]
+tasks.register('lodResidencyTest', Test) {
+	group = 'verification'
+	description = 'Distant Terrain residency: Vista-identical resident sets (stand/glide/teleport/dimension), slices, elastic budget, pressure'
+	dependsOn 'testClasses'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'dev.elemore.iroh.lod.client.*' }
+	failOnNoDiscoveredTests = true
+	maxHeapSize = '3g'
+	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = true; exceptionFormat = 'full' }
+	doFirst {
+		def lib = file('iroh-native/natives/linux-x64/libiroh_lod.so')
+		if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
+		else if (project.hasProperty('lodNativeRequired')) throw new GradleException('libiroh_lod.so missing: run ./gradlew lodNative')
+		if (project.hasProperty('lodNativeRequired')) systemProperty 'iroh.lod.nativeRequired', 'true'
+	}
+}

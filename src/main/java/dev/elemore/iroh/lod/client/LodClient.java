@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors.
+
+package dev.elemore.iroh.lod.client;
+
+import dev.elemore.iroh.lod.data.SectionKey;
+import dev.elemore.iroh.lod.store.LodStore;
+import dev.elemore.iroh.memory.MemoryBudget;
+import dev.elemore.iroh.memory.MemoryGuard;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.IntSupplier;
+
+/**
+ * VL-5: Distant Terrain's client data plane for one dimension's store: the {@link Residency} thread, the upload slices
+ * it reads into, the elastic voxel heap and the LOD budget. The renderer (card VL-6) is the {@link Sink}: once a frame
+ * (BEFORE_MAIN_PASS) it calls {@link #frame}, which hands it evictions and ready sections (a slice of mapped staging
+ * memory + the heap span to copy it into) up to {@code lod.uploadMiBPerFrame}, and releases each slice
+ * {@code framesInFlight} frames later, when the GPU copy that read it is done.
+ * <p>
+ * Memory (docs/VISTA-IN-IROH.md 2.7): the LOD is MemoryShares' elastic owner. A MemoryGuard pressure call (85% of the cap,
+ * a driver-budget drop, or a refused optional allocation) lowers the elastic limit; the next frame evicts the coarsest,
+ * farthest sections down to it, caps the residency planner so they are not read again, and evicts what still sits in the
+ * chunks past the new limit so the planner reloads it into the low chunks (relocation by reload) and the high chunks
+ * are freed. A section that does not fit is dropped and caps the planner (Vista's rule).
+ * <p>
+ * Dimension change = close this client and open one on the other store. Render thread, apart from the thread it owns.
+ */
+public final class LodClient implements AutoCloseable {
+    /** The renderer side. */
+    public interface Sink {
+        /** Record this frame's GPU copy of {@code slice} ({@code [offset, offset + length)} of the slice memory) into {@code span}. */
+        void upload(ResidencySlices.Slice slice, ResidencyHeap.Span span);
+
+        /** The section is gone (its span is freed after the reuse delay). */
+        void evict(SectionKey key, ResidencyHeap.Span span);
+
+        /** Device bytes of the renderer's fixed objects (slot table, quad heap, lists, targets), counted in the LOD limit. */
+        long fixedBytes();
+
+        Sink NONE = new Sink() {
+            @Override public void upload(ResidencySlices.Slice slice, ResidencyHeap.Span span) {}
+            @Override public void evict(SectionKey key, ResidencyHeap.Span span) {}
+            @Override public long fixedBytes() { return 0; }
+        };
+    }
+
+    public final LodStore store;
+    public final ResidencySlices slices;
+    public final ResidencyHeap heap;
+    public final ResidencyBudget budget;
+    public final Residency residency;
+    private final Sink sink;
+    private final MemoryBudget memory;
+    private final IntSupplier userBudgetMiB;
+    private final int framesInFlight;
+    private final Thread thread;
+    private final ArrayDeque<Object[]> retiring = new ArrayDeque<>(); // {Long frame, Slice}
+    private final MemoryGuard.PressureListener listener;
+    private final boolean registered;
+    private volatile long shedRequest;
+    /** Sections evicted only to move them out of chunks past the shrunk limit: reloaded once those chunks are freed. */
+    private final java.util.Set<SectionKey> relocating = new java.util.HashSet<>();
+    private int relocateTo = -1;
+    /** Debug / tests: the sections the last shed episode evicted by priority (not the relocated ones). */
+    public final List<SectionKey> lastShed = new ArrayList<>();
+    private long frame;
+    private boolean closed;
+    public long uploaded, uploadedBytes, evicted, dropped, skipped, shedEvicted, relocated, sheds;
+
+    /**
+     * @param memory         the guard's budget (game: {@link MemoryGuard#BUDGET})
+     * @param userBudgetMiB  {@code lod.budgetMiB} (0 = auto)
+     * @param startThread    start the residency thread (tests drive {@link Residency#step} themselves)
+     * @param listenToGuard  register for MemoryGuard pressure calls
+     */
+    public LodClient(LodStore store, ResidencySlices slices, ResidencyHeap heap, ResidencyBudget budget, Sink sink,
+                     MemoryBudget memory, IntSupplier userBudgetMiB, int framesInFlight, boolean startThread, boolean listenToGuard) {
+        this.store = store;
+        this.slices = slices;
+        this.heap = heap;
+        this.budget = budget;
+        this.sink = sink == null ? Sink.NONE : sink;
+        this.memory = memory;
+        this.userBudgetMiB = userBudgetMiB;
+        this.framesInFlight = Math.max(1, framesInFlight);
+        this.residency = new Residency(store, slices, java.util.concurrent.ConcurrentHashMap.newKeySet());
+        this.listener = (excess, b) -> requestShed(excess);
+        this.registered = listenToGuard;
+        if (listenToGuard) MemoryGuard.addPressureListener(listener);
+        if (startThread) {
+            thread = new Thread(residency, "iroh-lod-residency");
+            thread.setDaemon(true);
+            thread.start();
+        } else thread = null;
+    }
+
+    /** A pressure call (any thread): shed {@code excess} bytes at the next frame. */
+    public void requestShed(long excess) {
+        if (excess > 0) shedRequest = Math.max(shedRequest, excess);
+    }
+
+    /** Everything the LOD holds on the device (heap chunks + the renderer's fixed objects). */
+    public long held() {
+        return heap.heldBytes() + sink.fixedBytes();
+    }
+
+    /** The LOD's limit now. */
+    public long limit() {
+        return budget.limit(memory, userBudgetMiB.getAsInt(), held());
+    }
+
+    /**
+     * Render thread, once a frame before the LOD passes.
+     * @param uploadBytes most slice bytes handed to the renderer this frame ({@code lod.uploadMiBPerFrame})
+     * @param nowMs       wall clock (elastic relax timing)
+     */
+    public void frame(double camX, double camZ, Levels levels, long uploadBytes, long nowMs) {
+        if (closed) return;
+        frame++;
+        heap.beginFrame();
+        if (relocateTo >= 0 && heap.liveChunks() <= relocateTo) { // the high chunks are gone: reload what was moved out
+            relocateTo = -1;
+            residency.replan = true;
+        }
+        while (!retiring.isEmpty() && (Long) retiring.peekFirst()[0] + framesInFlight <= frame)
+            slices.release((ResidencySlices.Slice) retiring.pollFirst()[1]);
+        residency.camX = camX;
+        residency.camZ = camZ;
+        residency.levels = levels;
+
+        long fixed = sink.fixedBytes();
+        long s = shedRequest;
+        if (s > 0) {
+            shedRequest = 0;
+            shed(s, camX, camZ, nowMs);
+        }
+        long limit = limit();
+        // user budget lowered / driver headroom gone (not while a shrink waits for its chunks to be freed)
+        if (relocateTo < 0 && held() > limit && heap.resident() > 0) shedTo(limit, camX, camZ);
+        budget.relax(nowMs);
+
+        for (SectionKey k; (k = residency.evict.poll()) != null; ) evictOne(k);
+
+        long heapLimit = Math.max(0, limit - fixed);
+        long sent = 0;
+        while (sent < uploadBytes) {
+            ResidencySlices.Slice sl = residency.ready.poll();
+            if (sl == null) break;
+            SectionKey k = sl.key;
+            if (!heap.holds(k) && !residency.known.contains(k)) { // evicted while it waited
+                skipped++;
+                slices.release(sl);
+                continue;
+            }
+            ResidencyHeap.Span old = heap.span(k);
+            ResidencyHeap.Span span = heap.alloc(k, sl.length, heapLimit);
+            if (span == null) {
+                dropped++;
+                slices.release(sl);
+                if (old != null) sink.evict(k, old); // an update lost its old span too
+                residency.known.remove(k);
+                // nextDown: Vista capped AT the distance, so the sections at exactly that distance (the camera's own column at
+                // dmin 0) were read and dropped again at every plan; VL-5 caps just below it
+                if (!relocating.remove(k)) residency.cap(k.level(), Math.nextDown(Residency.range(k, camX, camZ)[0]));
+                continue;
+            }
+            relocating.remove(k);
+            sink.upload(sl, span);
+            retiring.addLast(new Object[]{frame, sl});
+            uploaded++;
+            uploadedBytes += sl.length;
+            sent += sl.length;
+        }
+    }
+
+    private void evictOne(SectionKey k) {
+        ResidencyHeap.Span sp = heap.free(k);
+        if (sp != null) sink.evict(k, sp);
+        evicted++;
+    }
+
+    /** A pressure episode: lower the elastic limit by {@code excess} and shed down to it. */
+    private void shed(long excess, double camX, double camZ, long nowMs) {
+        sheds++;
+        long limit = budget.pressure(excess, held(), nowMs);
+        limit = Math.min(limit, budget.limit(memory, userBudgetMiB.getAsInt(), held()));
+        shedTo(limit, camX, camZ);
+    }
+
+    /**
+     * Evicts coarsest / farthest first until the used heap fits in the chunks the limit allows (90% full, room for
+     * updates), caps the planner per level at the nearest evicted distance, then evicts what still lies in chunks past
+     * that count (the planner reloads them into the low chunks; their chunks are freed once empty).
+     */
+    void shedTo(long limit, double camX, double camZ) {
+        long heapLimit = Math.max(0, limit - sink.fixedBytes());
+        int keepChunks = (int) (heapLimit / heap.chunkBytes);
+        long target = (long) (keepChunks * heap.chunkBytes * 0.9);
+        if (heap.usedBytes() > target) {
+            lastShed.clear();
+            List<Object[]> order = new ArrayList<>(heap.resident()); // {key, dmin}
+            for (SectionKey k : heap.placements().keySet()) order.add(new Object[]{k, Residency.range(k, camX, camZ)[0]});
+            order.sort((a, b) -> {
+                SectionKey ka = (SectionKey) a[0], kb = (SectionKey) b[0];
+                if (ka.level() != kb.level()) return Integer.compare(kb.level(), ka.level());
+                return Double.compare((Double) b[1], (Double) a[1]);
+            });
+            long used = heap.usedBytes();
+            int lastLevel = -1;
+            double lastD = -1;
+            for (Object[] o : order) {
+                SectionKey k = (SectionKey) o[0];
+                // stop at the target, but never inside one (level, distance) group: the planner cap goes just below that
+                // distance, so a kept section of the same group could never be read again after a relocation
+                if (used <= target && (k.level() != lastLevel || (Double) o[1] != lastD)) break;
+                lastLevel = k.level();
+                lastD = (Double) o[1];
+                ResidencyHeap.Span sp = heap.span(k);
+                used -= (long) sp.units() * ResidencyHeap.UNIT;
+                evictOne(k);
+                residency.known.remove(k);
+                residency.cap(k.level(), Math.nextDown((Double) o[1]));
+                lastShed.add(k);
+                shedEvicted++;
+            }
+        }
+        List<SectionKey> move = heap.keysFromChunk(keepChunks);
+        for (SectionKey k : move) {
+            evictOne(k);
+            residency.known.remove(k);
+            relocating.add(k);
+            relocated++;
+        }
+        // reloading now would find the high chunks still held (freed spans wait the reuse delay): plan again once they are freed
+        if (!move.isEmpty()) relocateTo = keepChunks;
+    }
+
+    /** Test / debug: run one residency step on the caller's thread (no thread started). */
+    public void step(long nowMs) {
+        residency.step(nowMs);
+    }
+
+    public String stats() {
+        return String.format("lod: held %d / limit %d MiB%s; %d uploaded (%d MiB), %d evicted, %d dropped, %d skipped, %d shed + %d relocated in %d episodes; %s; %s; residency plan %d ms, %d candidates, %d ready",
+                held() >> 20, limit() >> 20, budget.shrunk() ? " (elastic " + (budget.elastic() >> 20) + ")" : "",
+                uploaded, uploadedBytes >> 20, evicted, dropped, skipped, shedEvicted, relocated, sheds, heap.stats(), slices.stats(),
+                residency.lastPlanMs, residency.candidates, residency.ready.size());
+    }
+
+    /** Frees everything this client holds. The caller makes sure no frame in flight still reads the slices or the heap. */
+    @Override
+    public void close() {
+        if (closed) return;
+        closed = true;
+        if (registered) MemoryGuard.removePressureListener(listener);
+        residency.stop();
+        if (thread != null) {
+            thread.interrupt();
+            try {
+                thread.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        for (SectionKey k : new ArrayList<>(heap.placements().keySet())) {
+            ResidencyHeap.Span sp = heap.span(k);
+            sink.evict(k, sp);
+        }
+        heap.clear();
+        relocating.clear();
+        retiring.clear();
+        residency.ready.clear();
+        residency.known.clear();
+        slices.releaseAll();
+    }
+}

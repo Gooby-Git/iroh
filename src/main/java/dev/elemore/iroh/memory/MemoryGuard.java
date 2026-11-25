@@ -68,6 +68,7 @@ public final class MemoryGuard {
             growthEscalated = false;
             outOfMemory("runaway growth reached 90% of Iroh's cap");
         }
+        dispatchPressure(BUDGET); // VL-5: elastic owners shed first, before the WARN trim and long before any refusal
         if (BUDGET.takeWarn()) {
             LOGGER.warn("Iroh: graphics memory at {} of Iroh's cap; trimming. {} | {}", BUDGET.state() == MemoryBudget.State.CAPPED ? "100%" : "85%",
                     BUDGET.summary(), net.vulkanmod.vulkan.memory.MemoryManager.liveSummary());
@@ -122,7 +123,81 @@ public final class MemoryGuard {
 
     /** Non-essential allocation check (optional caches, dynamic textures nobody samples, extra targets). */
     public static boolean allowOptional(long bytes) {
-        return BUDGET.allow(bytes, false);
+        boolean ok = BUDGET.allow(bytes, false);
+        if (!ok) requestRoom(bytes); // VL-5: the next pressure call asks elastic owners for this much too
+        return ok;
+    }
+
+    // ------------------------------------------------------------------------------------------------ VL-5: pressure
+
+    /**
+     * VL-5: an owner that gives device memory back when Iroh runs short (Distant Terrain, MemoryShares' elastic row).
+     * Called on the render thread from {@link #tick} (about once a second) while there is something to shed; it should
+     * only note the target and free over the next frames (frees are epoch-deferred anyway).
+     */
+    @FunctionalInterface
+    public interface PressureListener {
+        /**
+         * @param excessBytes what Iroh as a whole should shed to get back under {@link #RELIEF_FRACTION} of its cap
+         *                    (plus room for an optional allocation that was just refused)
+         * @param budget      the guard's state (cap, usage, driver budget / usage)
+         */
+        void pressure(long excessBytes, MemoryBudget budget);
+    }
+
+    /** Shedding aims here (80% of the cap): below the WARN line (85%) so one pressure episode does not re-trigger at once. */
+    public static final double RELIEF_FRACTION = 0.80;
+    private static final java.util.concurrent.CopyOnWriteArrayList<PressureListener> PRESSURE = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.concurrent.atomic.AtomicLong ROOM_REQUESTED = new java.util.concurrent.atomic.AtomicLong();
+    private static int pressureCalls;
+
+    public static void addPressureListener(PressureListener l) {
+        if (l != null && !PRESSURE.contains(l)) PRESSURE.add(l);
+    }
+
+    public static void removePressureListener(PressureListener l) {
+        PRESSURE.remove(l);
+    }
+
+    /** An optional allocation of {@code bytes} was refused: the next pressure call includes room for it. */
+    public static void requestRoom(long bytes) {
+        if (bytes > 0) ROOM_REQUESTED.accumulateAndGet(bytes, Math::max);
+    }
+
+    /**
+     * Pure (pressureTest): what Iroh should shed in this budget state. 0 while usage is under the WARN line and nothing was
+     * refused; usage - 80% of the cap at or above it (a driver-budget drop lowers the cap, so it lands here too); with
+     * {@code roomRequested} at least enough that usage + roomRequested fits under 80%. Nothing after an out-of-memory
+     * (the world is closing) or before the first sample.
+     */
+    public static long excess(MemoryBudget b, long roomRequested) {
+        if (b.state() == MemoryBudget.State.OUT_OF_MEMORY) return 0;
+        long cap = b.cap(), use = b.irohUsage();
+        if (cap <= 0) return use; // no room at all: everything optional should go
+        long relief = (long) (cap * RELIEF_FRACTION);
+        long e = use >= (long) (cap * MemoryBudget.WARN_FRACTION) ? use - relief : 0;
+        if (roomRequested > 0) e = Math.max(e, use + roomRequested - relief);
+        return Math.max(0, e);
+    }
+
+    /** Calls every pressure listener when {@link #excess} is above zero; returns the excess (0: nobody called). */
+    public static long dispatchPressure(MemoryBudget b) {
+        long e = excess(b, ROOM_REQUESTED.getAndSet(0));
+        if (e <= 0 || PRESSURE.isEmpty()) return e <= 0 ? 0 : e;
+        pressureCalls++;
+        for (PressureListener l : PRESSURE) {
+            try {
+                l.pressure(e, b);
+            } catch (Throwable t) {
+                PRESSURE.remove(l);
+                LOGGER.error("Iroh: a memory pressure listener failed and was removed", t);
+            }
+        }
+        return e;
+    }
+
+    public static int pressureCalls() {
+        return pressureCalls;
     }
 
     /** Before any device allocation: fail fast after an out-of-memory instead of asking the driver again. */
@@ -186,6 +261,7 @@ public final class MemoryGuard {
         GROWTH.worldEnded();
         growthEscalated = false;
         lastSample = 0;
+        ROOM_REQUESTED.set(0);
     }
 
     public static String statsLine() {
