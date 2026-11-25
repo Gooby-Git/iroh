@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// Copyright (C) 2026 the Iroh authors.
+package dev.elemore.iroh.packtest;
+
+import dev.elemore.iroh.config.IrohOptions;
+import dev.elemore.iroh.config.RenderingLevel;
+import dev.elemore.iroh.shaderpack.FrontEnd;
+import dev.elemore.iroh.shaderpack.OptionModel;
+import dev.elemore.iroh.shaderpack.PackCapability;
+import dev.elemore.iroh.shaderpack.PackCapability.Entry;
+import dev.elemore.iroh.shaderpack.PackCapability.Status;
+import dev.elemore.iroh.shaderpack.PackCapability.Verdict;
+import dev.elemore.iroh.shaderpack.PackSource;
+import dev.elemore.iroh.shaderpack.StandardMacros;
+import dev.elemore.iroh.shaderpack.ui.PackListModel;
+import dev.elemore.iroh.shaderpack.ui.PackOptionsModel;
+import dev.elemore.iroh.shaderpack.ui.PackScanner;
+import dev.elemore.iroh.shaderpack.ui.PackSelection;
+import net.vulkanmod.config.Config;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * UI-PACKS: the Shader Settings screens' logic, headless. Scan rows -> list model (None row, verdict notes, refused rows
+ * not selectable), selection persistence in iroh.json (and the level switch Off <-> GLSL), the plan handed to the pack
+ * runtime, add-pack copies, the pack options model (screens, sliders, profiles, labels) and its saved
+ * {@code <pack>.txt} round trip through the loader's own option reader; test packs in src/test/packs, the zoo read in
+ * place (skipped when absent). {@code ./gradlew packUiTest}; last line {@code # packui PASS|FAIL n/m}.
+ */
+public final class PackUiTest {
+    static int pass, total;
+    static final List<String> fails = new ArrayList<>();
+
+    static void check(String what, boolean ok) {
+        total++;
+        if (ok) pass++; else fails.add(what);
+        System.out.println((ok ? "PASS " : "FAIL ") + what);
+    }
+
+    static Verdict v(Status s, List<String> refusals, List<String> warnings) {
+        return new Verdict(s, refusals, warnings);
+    }
+
+    static void copyTree(Path from, Path to) throws IOException {
+        try (Stream<Path> s = Files.walk(from)) {
+            for (Path p : (Iterable<Path>) s::iterator) {
+                Path t = to.resolve(from.relativize(p).toString());
+                if (Files.isDirectory(p)) Files.createDirectories(t); else Files.copy(p, t);
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        listModel();
+        Path packs = Files.createTempDirectory("iroh-uipacks");
+        copyTree(Paths.get("src/test/packs/t01-basic"), packs.resolve("t01-basic"));
+        copyTree(Paths.get("src/test/packs/t02-options"), packs.resolve("t02-options"));
+        copyTree(Paths.get("src/test/packs/t08-unsupported"), packs.resolve("t08-unsupported"));
+        Files.copy(Paths.get("src/test/packs/t02-options.txt"), packs.resolve("t02-options.txt"));
+        scanRows(packs);
+        selectionPersistence();
+        addPacks();
+        optionsModel(packs);
+        zoo();
+        System.out.println("# packui " + (fails.isEmpty() ? "PASS" : "FAIL") + " " + pass + "/" + total);
+        for (String f : fails) System.out.println("FAILED: " + f);
+        System.exit(fails.isEmpty() ? 0 : 1);
+    }
+
+    // ---- scan rows -> list model ----
+    static void listModel() {
+        List<Entry> es = List.of(
+                new Entry("Zeta.zip", v(Status.SUPPORTED, List.of(), List.of())),
+                new Entry("beta", v(Status.WARNINGS, List.of(), List.of("zip custom textures neutral"))),
+                new Entry("Alpha", v(Status.REFUSED, List.of("sampler dimension clash"), List.of())));
+        PackListModel m = PackListModel.build(es, "beta");
+        List<PackListModel.Row> r = m.rows();
+        check("list: None first, then packs by name ignoring case", r.size() == 4 && r.get(0).isNone()
+                && r.get(1).id().equals("Alpha") && r.get(2).id().equals("beta") && r.get(3).id().equals("Zeta.zip"));
+        check("list: .zip is not shown in the label", r.get(3).label().equals("Zeta"));
+        check("list: refused row is greyed (not selectable) and carries its reason",
+                r.get(1).refused() && !r.get(1).selectable() && r.get(1).notes().equals(List.of("sampler dimension clash")));
+        check("list: warning row selectable with its warnings", r.get(2).warns() && r.get(2).selectable()
+                && r.get(2).notes().equals(List.of("zip custom textures neutral")));
+        check("list: supported row has no notes", r.get(3).status() == Status.SUPPORTED && r.get(3).notes().isEmpty());
+        check("list: the saved pack is selected, None is not", r.get(2).selected() && !r.get(0).selected() && "beta".equals(m.selectedId()));
+        PackListModel none = PackListModel.build(es, "");
+        check("list: empty selection selects None", none.rows().get(0).selected() && none.selectedId() == null);
+        PackListModel gone = PackListModel.build(es, "Deleted");
+        check("list: a saved pack that is gone shows None selected", gone.rows().get(0).selected() && gone.selectedId() == null);
+        PackListModel refusedSaved = PackListModel.build(es, "Alpha");
+        check("list: a saved pack that is now refused shows None selected", refusedSaved.rows().get(0).selected() && !refusedSaved.byId("Alpha").selected());
+        check("list: selecting a refused pack changes nothing", m.select("Alpha") == m && m.select("nope") == m);
+        PackListModel s = m.select("Zeta.zip");
+        check("list: selecting a pack moves the selection", s.byId("Zeta.zip").selected() && !s.byId("beta").selected() && "Zeta.zip".equals(s.selectedId()));
+        check("list: selecting None", s.select(null).rows().get(0).selected() && s.select(null).selectedId() == null);
+        check("list: empty folder = only None", PackListModel.build(List.of(), null).rows().size() == 1);
+    }
+
+    // ---- the scan on real packs ----
+    static void scanRows(Path packs) throws Exception {
+        StandardMacros.Env env = StandardMacros.Env.defaults().withLod(true, "auto");
+        PackScanner.clearCache();
+        List<Entry> es = PackScanner.scan(packs, env, null);
+        PackListModel m = PackListModel.build(es, "t01-basic");
+        System.out.println("#   scan rows: " + es.stream().map(e -> e.name() + "=" + e.verdict().status()).toList());
+        check("scan: the three test packs are listed", es.size() == 3);
+        check("scan: t01-basic and t02-options load", m.byId("t01-basic").selectable() && m.byId("t02-options").selectable());
+        check("scan: t08-unsupported is refused with reasons and not selectable",
+                m.byId("t08-unsupported").refused() && !m.byId("t08-unsupported").selectable() && !m.byId("t08-unsupported").notes().isEmpty());
+        check("scan: row verdicts equal PackCapability.assess on the same pack",
+                es.stream().allMatch(e -> {
+                    try {
+                        PackSource s = PackSource.open(packs.resolve(e.name()));
+                        return PackCapability.assess(s, FrontEnd.run(s, new FrontEnd.Config(env, null, true, null))).status() == e.verdict().status();
+                    } catch (IOException x) {
+                        return false;
+                    }
+                }));
+        Entry again = PackScanner.scanOne(packs.resolve("t01-basic"), env);
+        Entry first = es.stream().filter(e -> e.name().equals("t01-basic")).findFirst().get();
+        check("scan: an unchanged pack is served from the cache", again.verdict() == first.verdict());
+        Files.writeString(packs.resolve("t01-basic/shaders/touch.glsl"), "// changed\n");
+        check("scan: a changed pack is scanned again", PackScanner.scanOne(packs.resolve("t01-basic"), env).verdict() != first.verdict());
+        Files.delete(packs.resolve("t01-basic/shaders/touch.glsl"));
+        Files.writeString(packs.resolve("notapack.txt"), "x");
+        Files.createDirectories(packs.resolve("empty-folder"));
+        List<Entry> es2 = PackScanner.scan(packs, env, null);
+        Entry empty = es2.stream().filter(e -> e.name().equals("empty-folder")).findFirst().orElse(null);
+        check("scan: a folder without shaders/ is a refused row, a loose file is not a row",
+                empty != null && empty.verdict().status() == Status.REFUSED && es2.stream().noneMatch(e -> e.name().equals("notapack.txt")));
+    }
+
+    // ---- selection persistence ----
+    static void selectionPersistence() throws Exception {
+        Path cfgDir = Files.createTempDirectory("iroh-uipacks-cfg");
+        Config c1 = new Config();
+        IrohOptions.load(c1, cfgDir);
+        check("select: level starts Off, no pack", c1.renderingLevel.equals("OFF") && c1.shaderPack.isEmpty());
+        check("select: a pack while Off switches to GLSL", PackSelection.select(c1, "Navidson") && c1.renderingLevel.equals("GLSL")
+                && c1.shaderPack.equals("Navidson") && c1.shadersEnabled);
+        IrohOptions.save();
+        Config c2 = new Config();
+        IrohOptions.load(c2, cfgDir);
+        check("select: pack and level persist in iroh.json", c2.shaderPack.equals("Navidson") && c2.renderingLevel.equals("GLSL")
+                && IrohOptions.RENDERING_LEVEL.get() == RenderingLevel.GLSL);
+        Path dir = Paths.get("/x/shaderpacks");
+        PackSelection.Plan p = PackSelection.plan(c2, dir);
+        check("plan: GLSL + pack = enabled with the pack's path", p.enabled() && p.path().equals(dir.resolve("Navidson")));
+        check("startup: the config starts the pack path", PackSelection.startupWanted(c2));
+        check("select: None while GLSL goes back to Off", PackSelection.select(c2, null) && c2.renderingLevel.equals("OFF") && c2.shaderPack.isEmpty() && !c2.shadersEnabled);
+        check("plan: Off = disabled, no path", !PackSelection.plan(c2, dir).enabled() && PackSelection.plan(c2, dir).path() == null && !PackSelection.startupWanted(c2));
+        c2.renderingLevel = "MEDIUM";
+        c2.shaderPack = "Navidson";
+        check("plan: a ray traced level keeps the pack path off", !PackSelection.plan(c2, dir).enabled() && !PackSelection.startupWanted(c2));
+        check("select: a pack on a ray traced level keeps the level", !PackSelection.select(c2, "Other") && c2.renderingLevel.equals("MEDIUM"));
+        check("startup: no config (offline tool) = no", !PackSelection.startupWanted(null) && !PackSelection.startupWantedFromGame());
+        check("level: only Off / GLSL show the shader pack menu", RenderingLevel.OFF.shaderPackMenu() && RenderingLevel.GLSL.shaderPackMenu()
+                && !RenderingLevel.LOW.shaderPackMenu() && !RenderingLevel.MEDIUM.shaderPackMenu() && !RenderingLevel.HIGH.shaderPackMenu());
+        check("level: parse is forgiving", RenderingLevel.parse("high") == RenderingLevel.HIGH && RenderingLevel.parse("junk") == RenderingLevel.OFF && RenderingLevel.parse(null) == RenderingLevel.OFF);
+        // apply: the runtime switches. Off pushes "off" (the offline answer is ok: no pack runtime exists), the path switch is untouched
+        dev.elemore.iroh.shaderpack.runtime.PackSwitches.registerAll();
+        String before = dev.elemore.iroh.debug.DebugSwitches.getOr(dev.elemore.iroh.shaderpack.runtime.PackSwitches.PATH, "");
+        Config off = new Config();
+        String r = PackSelection.apply(off, dir);
+        check("apply: level Off writes iroh.pack.enabled=off through the switch and leaves the path alone",
+                r.startsWith("ok") && !dev.elemore.iroh.debug.DebugSwitches.on(dev.elemore.iroh.shaderpack.runtime.PackSwitches.ENABLED)
+                        && dev.elemore.iroh.debug.DebugSwitches.getOr(dev.elemore.iroh.shaderpack.runtime.PackSwitches.PATH, "").equals(before));
+        // the legacy Iris migration seeds shaderPack but must not start the pack path by itself
+        Config c3 = new Config();
+        c3.shaderPack = "Navidson";
+        c3.shadersEnabled = true;
+        check("startup: an Iris-migrated shaderPack alone does not start the pack path (level Off)", !PackSelection.startupWanted(c3));
+    }
+
+    // ---- add pack ----
+    static void addPacks() throws Exception {
+        Path src = Files.createTempDirectory("iroh-uipacks-src");
+        Path dst = Files.createTempDirectory("iroh-uipacks-dst").resolve("shaderpacks");
+        Path zip = src.resolve("My Pack.zip");
+        try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip))) {
+            z.putNextEntry(new ZipEntry("shaders/final.fsh"));
+            z.write("void main(){}".getBytes(StandardCharsets.UTF_8));
+            z.closeEntry();
+        }
+        copyTree(Paths.get("src/test/packs/t01-basic"), src.resolve("FolderPack"));
+        Files.createDirectories(src.resolve("NotAPack"));
+        Files.writeString(src.resolve("readme.txt"), "x");
+        List<String> a = PackSelection.add(dst, List.of(zip, src.resolve("FolderPack"), src.resolve("NotAPack"), src.resolve("readme.txt")));
+        check("add: a zip and a pack folder are copied, a folder without shaders/ and a loose file are not",
+                a.equals(List.of("My Pack.zip", "FolderPack")) && Files.isRegularFile(dst.resolve("My Pack.zip"))
+                        && Files.isDirectory(dst.resolve("FolderPack/shaders")) && !Files.exists(dst.resolve("NotAPack")));
+        List<String> b = PackSelection.add(dst, List.of(zip));
+        check("add: a name clash gets a number, nothing is overwritten", b.equals(List.of("My Pack (2).zip")) && Files.isRegularFile(dst.resolve("My Pack.zip")));
+        check("add: the pack files list sees them", PackSelection.packFiles(dst).size() == 3);
+        check("add: a missing shaderpacks folder lists nothing", PackSelection.packFiles(dst.resolve("nope")).isEmpty());
+    }
+
+    // ---- pack options ----
+    static void optionsModel(Path packs) throws Exception {
+        Path pack = packs.resolve("t02-options");
+        PackOptionsModel m = PackOptionsModel.load(pack); // t02-options.txt next to it: BLOOM=true SHADOW_RES=2048 NOT_AN_OPTION=1
+        System.out.println("#   t02 main items: " + m.items("").stream().map(Object::toString).toList());
+        List<PackOptionsModel.Item> main = m.items("");
+        check("options: main screen order = BLOOM SSAO <empty> [MORE] <profile>",
+                main.size() == 5 && main.get(0) instanceof PackOptionsModel.OptionItem o0 && o0.option().name.equals("BLOOM")
+                        && main.get(1) instanceof PackOptionsModel.OptionItem o1 && o1.option().name.equals("SSAO")
+                        && main.get(2) instanceof PackOptionsModel.EmptyItem
+                        && main.get(3) instanceof PackOptionsModel.LinkItem l && l.screen().equals("MORE")
+                        && main.get(4) instanceof PackOptionsModel.ProfileItem);
+        List<PackOptionsModel.Item> more = m.items("MORE");
+        check("options: sub-screen MORE lists SHADOW_RES (slider) and sunPathRotation (cycle)",
+                more.size() == 2 && more.get(0) instanceof PackOptionsModel.OptionItem a && a.option().name.equals("SHADOW_RES") && a.slider()
+                        && more.get(1) instanceof PackOptionsModel.OptionItem b && b.option().name.equals("sunPathRotation") && !b.slider());
+        check("options: screens() = main + MORE, default 2 columns", m.screens().equals(List.of("", "MORE")) && m.columns("") == 2);
+        OptionModel.Option bloom = ((PackOptionsModel.OptionItem) main.get(0)).option();
+        OptionModel.Option res = ((PackOptionsModel.OptionItem) more.get(0)).option();
+        check("options: saved values are applied (BLOOM on, SHADOW_RES 2048)", m.value(bloom).equals("true") && m.value(res).equals("2048"));
+        check("options: values list of a slider is sorted with the default included", m.valuesOf(res).equals(List.of("512", "1024", "2048")));
+        check("options: profiles LOW and HIGH", m.profiles().equals(List.of("LOW", "HIGH")));
+        check("options: LOW sets !BLOOM SSAO SHADOW_RES:512", m.profileSettings("LOW").equals(Map.of("BLOOM", "false", "SSAO", "true", "SHADOW_RES", "512")));
+        check("options: HIGH sets BLOOM, SHADOW_RES=2048, sunPathRotation:-30.0", m.profileSettings("HIGH").equals(
+                Map.of("BLOOM", "true", "SSAO", "true", "SHADOW_RES", "2048", "sunPathRotation", "-30.0")));
+        check("options: the saved values match profile HIGH", "HIGH".equals(m.currentProfile()));
+        m.applyProfile("LOW");
+        check("options: applying LOW changes the values and the profile reads LOW", m.value(bloom).equals("false") && m.value(res).equals("512") && "LOW".equals(m.currentProfile()));
+        m.step(bloom, 1);
+        m.set(res, "1024");
+        check("options: any change leaves both profiles (Custom)", m.currentProfile() == null && m.value(bloom).equals("true") && m.profileLabel(null).equals("Custom"));
+        m.stepProfile(1);
+        check("options: the profile row cycles from Custom to the first profile", "LOW".equals(m.currentProfile()));
+        m.stepProfile(1);
+        check("options: ... then the next, wrapping", "HIGH".equals(m.currentProfile()));
+        m.step(res, -1);
+        m.step(res, -1);
+        m.step(res, -1);
+        check("options: stepping wraps around the value list", m.value(res).equals("512") || m.value(res).equals("1024") || m.value(res).equals("2048"));
+        check("options: a value the kind does not take is refused", !m.set(bloom, "maybe"));
+        // save round trip through the loader's own reader
+        m.set(res, "512");
+        m.set(bloom, "true");
+        String text = m.savedText();
+        System.out.println("#   saved text: " + text.replace("\n", " | "));
+        check("options: only non-default values are saved, unknown entries are kept",
+                text.contains("SHADOW_RES=512") && text.contains("BLOOM=true") && text.contains("NOT_AN_OPTION=1") && !text.contains("SSAO="));
+        m.save(pack);
+        PackSource src = PackSource.open(pack);
+        FrontEnd.PackResult r = FrontEnd.run(src, new FrontEnd.Config(StandardMacros.Env.defaults(),
+                Files.readString(PackOptionsModel.optionsFile(pack)), false, null));
+        check("options: the pack loader reads the written file (BLOOM on, SHADOW_RES 512)",
+                r.options.values().get("BLOOM").equals("true") && r.options.values().get("SHADOW_RES").equals("512"));
+        PackOptionsModel again = PackOptionsModel.load(pack);
+        check("options: reloading the model gives the same values", again.value(bloom).equals("true") && again.value(res).equals("512")
+                && again.changed() == m.changed());
+        m.resetAll();
+        check("options: reset all = defaults, only the unknown entry stays saved", m.changed() == 0 && m.savedText().equals("NOT_AN_OPTION=1\n"));
+        m.save(pack);
+        check("options: a file with only unknown entries is kept (nothing lost)", Files.isRegularFile(PackOptionsModel.optionsFile(pack)));
+        Path bare = packs.resolve("t01-basic");
+        PackOptionsModel nb = PackOptionsModel.load(bare);
+        nb.save(bare);
+        check("options: a pack with no saved file and no changes writes no file", !Files.exists(PackOptionsModel.optionsFile(bare)));
+    }
+
+    // ---- the zoo, read in place ----
+    static void zoo() throws Exception {
+        String home = System.getProperty("user.home");
+        String[] packs = {
+                home + "/.local/share/atlauncher/instances/Vulkan/shaderpacks/Navidson",
+                home + "/Projects/navidson/base/ComplementaryUnbound_r5.9.zip",
+                home + "/.local/share/atlauncher/instances/Picklefart/shaderpacks/BSL_v8.2.09.zip",
+                home + "/Downloads/photon_v1.4.zip",
+                home + "/Downloads/Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip"};
+        int ran = 0;
+        for (String p : packs) {
+            Path pp = Paths.get(p);
+            if (!Files.exists(pp)) {
+                System.out.println("SKIP zoo pack absent: " + p);
+                continue;
+            }
+            ran++;
+            PackOptionsModel m = PackOptionsModel.of(PackSource.open(pp), null); // saved text null: never touches the owner's files
+            int items = 0, links = 0, missing = 0;
+            for (String s : m.screens()) {
+                for (PackOptionsModel.Item it : m.items(s)) {
+                    items++;
+                    if (it instanceof PackOptionsModel.LinkItem l) {
+                        links++;
+                        if (m.items(l.screen()).isEmpty()) missing++;
+                    }
+                }
+            }
+            System.out.println("#   " + pp.getFileName() + ": options " + (m.hasOptions() ? "yes" : "no") + ", screens " + m.screens().size()
+                    + ", items " + items + ", links " + links + ", profiles " + m.profiles().size() + ", profile now " + m.currentProfile());
+            check("zoo " + pp.getFileName() + ": option screens build, every link leads to a non-empty screen, defaults = no change",
+                    items > 0 && missing == 0 && m.changed() == 0 && m.savedText().isEmpty());
+        }
+        if (ran == 0) System.out.println("SKIP zoo: no pack present");
+    }
+}

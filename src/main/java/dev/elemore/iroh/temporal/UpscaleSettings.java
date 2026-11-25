@@ -84,7 +84,8 @@ public final class UpscaleSettings {
         if (dev.elemore.iroh.shaderpack.runtime.PackRuntime.active())
             return true;
         String v = System.getProperty(dev.elemore.iroh.shaderpack.runtime.PackSwitches.ENABLED);
-        return "true".equals(v) || "on".equals(v);
+        return "true".equals(v) || "on".equals(v)
+                || dev.elemore.iroh.shaderpack.ui.PackSelection.startupWantedFromGame(); // UI-PACKS: asked by iroh.json
     }
 
     public static Component qualityReason(Config c) {

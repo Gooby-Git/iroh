@@ -48,6 +48,8 @@ public class Config {
     /** Intent carried over from iris.properties; read-only until the shader pack loader exists. */
     public String shaderPack = "";
     public boolean shadersEnabled = false;
+    /** UI-PACKS: OFF / GLSL / LOW / MEDIUM / HIGH (RenderingLevel); GLSL + shaderPack = the pack path on at launch */
+    public String renderingLevel = "OFF";
     /** P4-1b: OFF / FSR3 / FSR4 / DLSS (Iroh section of the video settings). OFF = the rc14 path. */
     public String upscaler = "OFF";
     /** P4-1b: NATIVE_AA / QUALITY / BALANCED / PERFORMANCE / ULTRA_PERFORMANCE */

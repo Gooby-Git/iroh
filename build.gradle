@@ -732,6 +732,18 @@ tasks.register('packCapabilityTest', JavaExec) {
 	workingDir = projectDir
 }
 
+// UI-PACKS: Shader Settings screens' logic (list model from scan rows, selection persistence, option screens + saved <pack>.txt).
+// ./gradlew packUiTest ; last line "# packui PASS|FAIL n/m"
+tasks.register('packUiTest', JavaExec) {
+	group = 'verification'
+	description = 'Shader pack list + options screens logic (UI-PACKS)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.packtest.PackUiTest'
+	jvmArgs '-Xmx3g', '-Djava.awt.headless=true'
+	workingDir = projectDir
+}
+
 // R-VL9d: pack loader gaps. packLoaderGapTest = preprocessor // backslash, custom texture lines, zip file reads (no GPU);
 // packTextureTest = a zip pack with a 2D PNG + raw 3D .dat and per-program sampler dimensionality on lavapipe + validation.
 // ./gradlew packLoaderGapTest ; last line "# loadergap PASS|FAIL n/m" ; ./gradlew packTextureTest ; "# packtexture PASS|FAIL n/m"

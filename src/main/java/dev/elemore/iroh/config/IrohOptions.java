@@ -260,6 +260,8 @@ public final class IrohOptions {
     public static final Opt<DeferMode> CHUNK_BUILD_DEFER_MODE;
     public static final Opt<String> SHADER_PACK;
     public static final Opt<Boolean> SHADERS_ENABLED;
+    /** UI-PACKS: the five-level rendering quality setting (Off / GLSL / Low / Medium / High); decides the Shaders tab's context button */
+    public static final Opt<RenderingLevel> RENDERING_LEVEL;
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.Upscaler> UPSCALER;
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.Quality> UPSCALE_QUALITY;
     public static final Opt<Integer> UPSCALE_SHARPNESS;
@@ -384,6 +386,15 @@ public final class IrohOptions {
         SHADER_PACK = stringOpt("shaderPack");
         SHADERS_ENABLED = bool("shadersEnabled", Category.SHADERS, false, c -> c.shadersEnabled, (c, v) -> c.shadersEnabled = v);
         SHADERS_ENABLED.storage = Storage.READ_ONLY;
+        RENDERING_LEVEL = enumOpt("renderingLevel", Category.SHADERS, RenderingLevel.class, RenderingLevel.OFF,
+                c -> RenderingLevel.parse(c.renderingLevel), (c, v) -> c.renderingLevel = v.name());
+        RENDERING_LEVEL.name("iroh.options.renderingLevel").tooltip("iroh.options.renderingLevel.tooltip")
+                .label(v -> Component.translatable("iroh.options.renderingLevel." + v.name().toLowerCase()))
+                .choiceUnavailable(v -> v == RenderingLevel.OFF ? null : v == RenderingLevel.GLSL ? Availability.shaderPacks() : Availability.rayTracing());
+        RENDERING_LEVEL.applier = v -> {
+            config.renderingLevel = v.name();
+            dev.elemore.iroh.shaderpack.ui.PackSelection.apply(config, dev.elemore.iroh.shaderpack.ui.PackSelection.packsDir(mc().gameDirectory.toPath()));
+        };
 
         // ---- P4-1b: the Iroh section (upscaler); wired to the runtime switches by UpscaleSettings ----
         UPSCALER = enumOpt("upscaler", Category.SHADERS, dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.class,

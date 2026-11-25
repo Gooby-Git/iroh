@@ -48,9 +48,17 @@ public final class PackRuntime {
             if (startupChecked)
                 return;
             startupChecked = true;
-            if (!"true".equals(System.getProperty(PackSwitches.ENABLED)) && !"on".equals(System.getProperty(PackSwitches.ENABLED)))
+            boolean byProperty = "true".equals(System.getProperty(PackSwitches.ENABLED)) || "on".equals(System.getProperty(PackSwitches.ENABLED));
+            // UI-PACKS: iroh.json at level GLSL with a pack chosen starts the pack path too (the -D property still wins)
+            boolean byConfig = !byProperty && dev.elemore.iroh.shaderpack.ui.PackSelection.startupWantedFromGame();
+            if (!byProperty && !byConfig)
                 return;
             PackSwitches.registerAll();
+            if (byConfig) {
+                Path dir = dev.elemore.iroh.shaderpack.ui.PackSelection.packsDir(net.minecraft.client.Minecraft.getInstance().gameDirectory.toPath());
+                DebugSwitches.publish(PackSwitches.PATH, dev.elemore.iroh.shaderpack.ui.PackSelection.plan(net.vulkanmod.Initializer.CONFIG, dir).path().toString());
+                DebugSwitches.publish(PackSwitches.ENABLED, "on");
+            }
             setEnabled(true);
             if (!active)
                 return;

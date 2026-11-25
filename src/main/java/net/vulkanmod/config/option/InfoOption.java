@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 public class InfoOption extends Option<String> {
     private final Supplier<Component> value;
     private Runnable onClick;
+    private Supplier<Component> nameSupplier;
 
     public InfoOption(Component name, Supplier<Component> value) {
         super(name, v -> { }, () -> "");
@@ -34,6 +35,16 @@ public class InfoOption extends Option<String> {
     public InfoOption setTooltip(Component text) {
         super.setTooltip(text);
         return this;
+    }
+
+    /** a row name that follows state (the Shaders tab's context button: Shader Settings / Advanced Options) */
+    public InfoOption setNameSupplier(Supplier<Component> s) {
+        this.nameSupplier = s;
+        return this;
+    }
+
+    public Component getDisplayName() {
+        return nameSupplier != null ? nameSupplier.get() : this.name;
     }
 
     public Runnable getOnClick() {

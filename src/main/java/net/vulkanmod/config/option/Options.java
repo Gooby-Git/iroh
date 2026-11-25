@@ -7,6 +7,7 @@ import dev.elemore.iroh.ui.CapabilityReport;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.vulkanmod.Initializer;
@@ -191,10 +192,28 @@ public abstract class Options {
                 .setUnavailable(Options::lookReason);
         InfoOption fg = info("shaders.frameGeneration", () -> reasonOr(Availability.frameGeneration(), "iroh.shaders.available"))
                 .setUnavailable(Availability::frameGeneration);
+        InfoOption button = new InfoOption(Component.translatable("iroh.packs.button.shader"),
+                () -> Component.translatable("iroh.packs.button.open"))
+                .setNameSupplier(() -> Component.translatable(contextButtonKey()))
+                .setOnClick(Options::openContextScreen);
+        button.setTooltipSupplier(() -> Component.translatable(contextButtonKey() + ".tooltip"));
         return new OptionBlock[]{
+                new OptionBlock("", new Option<?>[]{toOption(IrohOptions.RENDERING_LEVEL), button}),
                 new OptionBlock("", new Option<?>[]{look}),
                 new OptionBlock("", new Option<?>[]{toOption(IrohOptions.UPSCALER), toOption(IrohOptions.UPSCALE_QUALITY),
                         toOption(IrohOptions.UPSCALE_SHARPNESS), fg})};
+    }
+
+    /** UI-PACKS: one button, two screens (owner FINAL decision): Shader Settings on Off / GLSL, Advanced Options on Low / Medium / High */
+    public static String contextButtonKey() {
+        return IrohOptions.RENDERING_LEVEL.get().shaderPackMenu() ? "iroh.packs.button.shader" : "iroh.packs.button.advanced";
+    }
+
+    static void openContextScreen() {
+        Minecraft m = Minecraft.getInstance();
+        Screen from = m.screen;
+        m.setScreen(IrohOptions.RENDERING_LEVEL.get().shaderPackMenu()
+                ? new dev.elemore.iroh.ui.packs.ShaderPackScreen(from) : new dev.elemore.iroh.ui.packs.RtAdvancedScreen(from));
     }
 
     /** RT <-> Navidson: needs the hardware for RT and both looks built; Navidson alone is not a choice yet either. */
