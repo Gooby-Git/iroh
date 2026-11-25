@@ -18,6 +18,9 @@ layout (binding = 3) uniform sampler2D Sampler2;
 layout (location = 0) out vec4 vertexColor;
 layout (location = 1) out vec2 texCoord0;
 layout (location = 2) out float vertexDistance;
+#ifdef IROH_VOXEL_SPRITES
+layout (location = 3) flat out uint spriteFlag;  // FSR-Q7b: bit 0 of the light short = animated atlas sprite (knowledge/fsr.md G.10)
+#endif
 
 #define COMPRESSED_VERTEX
 
@@ -59,4 +62,7 @@ void main() {
     vertexColor = Color * sample_lightmap2(Sampler2, Position.a);
 
     texCoord0 = UV0 * UV_INV;
+#ifdef IROH_VOXEL_SPRITES
+    spriteFlag = uint(Position.a) & 1u;
+#endif
 }

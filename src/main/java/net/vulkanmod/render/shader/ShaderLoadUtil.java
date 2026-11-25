@@ -23,6 +23,11 @@ public abstract class ShaderLoadUtil {
     private static final String FOG_VIEW = System.getProperty("iroh.debug.terrainFogView");
 
     public static void loadShaders(Pipeline.Builder pipelineBuilder, JsonObject config, String configName, String path) {
+        loadShaders(pipelineBuilder, config, configName, path, null);
+    }
+
+    /** Iroh FSR-Q7b: {@code define} (null = none) is added as {@code #define <define>} right after the #version line of both stages. */
+    public static void loadShaders(Pipeline.Builder pipelineBuilder, JsonObject config, String configName, String path, String define) {
         String vertexShader = config.has("vertex") ? config.get("vertex").getAsString() : configName;
         String fragmentShader = config.has("fragment") ? config.get("fragment").getAsString() : configName;
 
@@ -32,8 +37,17 @@ public abstract class ShaderLoadUtil {
         vertexShader = getFileName(vertexShader);
         fragmentShader = getFileName(fragmentShader);
 
-        loadShader(pipelineBuilder, configName, path, vertexShader, SPIRVUtils.ShaderKind.VERTEX_SHADER);
-        loadShader(pipelineBuilder, configName, path, fragmentShader, SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+        loadShader(pipelineBuilder, configName, path, vertexShader, SPIRVUtils.ShaderKind.VERTEX_SHADER, define);
+        loadShader(pipelineBuilder, configName, path, fragmentShader, SPIRVUtils.ShaderKind.FRAGMENT_SHADER, define);
+    }
+
+    /** Iroh FSR-Q7b: the source with {@code #define <define>} inserted after its #version line (prepended if it has none). */
+    public static String withDefine(String source, String define) {
+        if (define == null || source == null)
+            return source;
+        String line = "#define " + define + "\n";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^[ \t]*#version[^\n]*\n").matcher(source);
+        return m.find() ? source.substring(0, m.end()) + line + source.substring(m.end()) : line + source;
     }
 
     public static void loadShader(Pipeline.Builder pipelineBuilder, String configName, String path, SPIRVUtils.ShaderKind type) {
@@ -45,9 +59,13 @@ public abstract class ShaderLoadUtil {
     }
 
     public static void loadShader(Pipeline.Builder pipelineBuilder, String configName, String path, String shaderName, SPIRVUtils.ShaderKind type) {
+        loadShader(pipelineBuilder, configName, path, shaderName, type, null);
+    }
+
+    public static void loadShader(Pipeline.Builder pipelineBuilder, String configName, String path, String shaderName, SPIRVUtils.ShaderKind type, String define) {
         String basePath = "%s/shaders/%s".formatted(RESOURCES_PATH, path);
 
-        String source = getShaderSource(basePath, configName, shaderName, type);
+        String source = withDefine(getShaderSource(basePath, configName, shaderName, type), define);
         // Iroh (rc7, td-242adb) diagnostics: -Diroh.debug.terrainFogView=distance draws terrain as grey = vertexDistance / 4
         // (white at 4 blocks); =fog draws grey = the fog factor linear_fog applies. Pair with the same output from a
         // core-shader pack on OpenGL (rendertype_solid / cutout_mipped / cutout) to compare the two renderers' values.

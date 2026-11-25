@@ -20,9 +20,10 @@ import static dev.elemore.iroh.upscaletest.FsrReplay.*;
  *           the frame's own ground truth                                                                                 sprite
  * </pre>
  * Modes: none (no reactive, no T&amp;C), iroh (the pre-Q6 own colour-difference pass, CPU twin of velocity.comp), auto (the SDK's
- * GenerateReactiveMask on the GPU, composed like velocity.comp F_SDK), voxel (VoxelMask classes from the depth phases the
- * production path has; lava is class OTHER there = no information), voxel+sprites (lava additionally flagged: needs a per-fragment
- * source that is NOT built). Metric: mean abs RGB error vs the 2x2-supersampled truth of the same frame, in the pixels a
+ * GenerateReactiveMask on the GPU, composed like velocity.comp F_SDK), voxel phase (the FSR-Q7 classes from the depth phases only;
+ * lava is class OTHER there = no information), voxel (FSR-Q7b production: phases + the sprite marker, i.e. the opaque copy's alpha
+ * byte that the voxel terrain variant writes for animated atlas sprites, decoded by VoxelMask.marked like velocity.comp F_SPRITE).
+ * Metric: mean abs RGB error vs the 2x2-supersampled truth of the same frame, in the pixels a
  * moving element left N frames ago (excess over the pixels it never touched); for lava the error over the animated region minus
  * the control.
  */
@@ -131,7 +132,7 @@ final class FsrReactiveMetrics {
     }
 
     // ---------------------------------------------------------------- modes
-    enum Mode { NONE("none"), IROH("iroh (own diff)"), AUTO("auto (SDK pass)"), VOXEL("voxel"), VOXEL_SPRITES("voxel+sprites*");
+    enum Mode { NONE("none"), IROH("iroh (own diff)"), AUTO("auto (SDK pass)"), VOXEL_PHASE("voxel phase only"), VOXEL("voxel (+sprite)");
         final String label; Mode(String l) { label = l; } }
 
     /** every per-frame array of a scene, computed once (jitter sequence is the same for every mode) */
@@ -211,9 +212,12 @@ final class FsrReactiveMetrics {
                             if (front) tc = c.tcFront();
                         }
                         default -> {
-                            VoxelMask.Cls cl = VoxelMask.classify(od, ph, sd);
+                            // FSR-Q7b: the voxel terrain variant writes the marker into the opaque copy's alpha (sprite pixels);
+                            // the decode reads it back as velocity.comp F_SPRITE does. VOXEL_PHASE = the pre-Q7b path (no marker).
+                            boolean marker = c.mode() == Mode.VOXEL;
+                            if (marker) opaque[i * 4 + 3] = VoxelMask.terrainAlpha(opaque[i * 4 + 3], f.sprite()[t][i]);
+                            VoxelMask.Cls cl = VoxelMask.classify(od, ph, sd, marker && VoxelMask.marked(b8(opaque[i * 4 + 3]) / 255f));
                             r = VoxelMask.reactive(c.vox(), cl, dm); tc = VoxelMask.tc(c.vox(), cl);
-                            if (c.mode() == Mode.VOXEL_SPRITES && f.sprite()[t][i]) { r = 0f; tc = Math.max(tc, SPRITE_TC); }
                         }
                     }
                     rb[i] = b8(r); tb[i] = b8(tc);
@@ -271,14 +275,11 @@ final class FsrReactiveMetrics {
         return new Result(ex, ctl, bad);
     }
 
-    static final float SPRITE_TC = 0.8f;
-
     static String f(double v) { return Double.isNaN(v) ? "   -  " : String.format(Locale.ROOT, "%+.4f", v); }
 
     /** the mode table of section 6 plus the gate; returns the aggregate ghost score per mode (sum of age-1 and age-2 excess over water, particles, rain; lava error excess separately) */
     static void section() {
         System.out.println("\n== 6. reactive mask modes: ghost-trail scenes (320x180 -> 640x360 Performance 2x, 40 frames; excess abs error vs the untouched control; lower = less ghost)");
-        System.out.println("   (* voxel+sprites needs a per-fragment source for animated atlas sprites that is NOT built; shown to size the follow-up)");
         JitterSeq js = jitterSeq();
         Scene[] scenes = {new Water(),
                 new Falling("particles (band A)", 40, 6, 6, 9, 0.75f, 0.2f, new float[]{0.95f, 0.95f, 1.0f}, false),
@@ -293,7 +294,6 @@ final class FsrReactiveMetrics {
             System.out.println("   mode               control   age1     age2     age4     px>0.08@4");
             for (int mi = 0; mi < modes.length; mi++) {
                 Mode m = modes[mi];
-                if (m == Mode.VOXEL_SPRITES && !s.animated()) { score[mi][si] = score[Mode.VOXEL.ordinal()][si]; continue; }
                 Result r = run(s, fr, Cfg.of(m));
                 score[mi][si] = s.animated() ? r.excess()[0] : r.excess()[0] + r.excess()[1];
                 System.out.printf(Locale.ROOT, "   %-17s  %s  %s  %s  %s   %5.2f%%%n", m.label, FsrMetrics.f(r.control()), f(r.excess()[0]), f(r.excess()[1]), f(r.excess()[2]), 100 * r.fracBad());
@@ -311,6 +311,12 @@ final class FsrReactiveMetrics {
         ck(iroh < none, "reactive/T&C masks reduce the translucent-over-motion ghost vs none (" + f(iroh) + " < " + f(none) + ")");
         ck(Math.abs(auto - iroh) < 0.25 * Math.max(Math.abs(none - iroh), 1e-3) + 0.01,
                 "SDK auto mask (scale 4, components max) matches the own pass: score " + f(auto) + " vs " + f(iroh));
+        int vp = Mode.VOXEL_PHASE.ordinal(), vx = Mode.VOXEL.ordinal();
+        double ghostPhase = score[vp][0] + score[vp][1] + score[vp][2], ghostVox = score[vx][0] + score[vx][1] + score[vx][2];
+        ck(score[vx][3] < 0.85 * score[vp][3],
+                "FSR-Q7b sprite marker cuts the lava error excess >= 15% vs phase-only voxel (" + f(score[vx][3]) + " vs " + f(score[vp][3]) + ")");
+        ck(ghostVox <= ghostPhase + 1e-4,
+                "FSR-Q7b sprite marker does not worsen water / particles / rain (" + f(ghostVox) + " vs " + f(ghostPhase) + ")");
     }
 
     static double[][] SCORES;
@@ -356,7 +362,11 @@ final class FsrReactiveMetrics {
             names.add("voxel B scale " + sb + " tc " + tb); cfgs.add(Cfg.of(Mode.VOXEL).vox(new VoxelMask.Params(d.scaleA(), d.maxA(), d.tcA(), sb, d.maxB(), tb, d.scaleOther())));
         }
         for (float so : new float[]{0f, 1f, 4f}) { names.add("voxel other scale " + so); cfgs.add(Cfg.of(Mode.VOXEL).vox(new VoxelMask.Params(d.scaleA(), d.maxA(), d.tcA(), d.scaleB(), d.maxB(), d.tcB(), so))); }
-        names.add("voxel+sprites default"); cfgs.add(Cfg.of(Mode.VOXEL_SPRITES));
+        names.add("voxel phase only (pre-Q7b)"); cfgs.add(Cfg.of(Mode.VOXEL_PHASE));
+        for (float sr : new float[]{0f, 0.2f, 0.5f}) for (float st : new float[]{0.4f, 0.6f, 0.8f, 1f}) {
+            names.add("voxel sprite reactive " + sr + " tc " + st);
+            cfgs.add(Cfg.of(Mode.VOXEL).vox(new VoxelMask.Params(d.scaleA(), d.maxA(), d.tcA(), d.scaleB(), d.maxB(), d.tcB(), d.scaleOther(), sr, st)));
+        }
         for (int k = 0; k < cfgs.size(); k++) {
             double[] sc = new double[scenes.length];
             for (int si = 0; si < scenes.length; si++) {

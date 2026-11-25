@@ -678,6 +678,18 @@ tasks.register('upscaleDefaultOffTest', JavaExec) {
 	workingDir = projectDir
 }
 
+// FSR-Q7b: animated-sprite source, CPU side (atlas grid, light packing, marker round trip, define insertion). No game, no Vulkan.
+// ./gradlew spriteMarkTest ; last line "# spritemark PASS n/n"
+tasks.register('spriteMarkTest', JavaExec) {
+	group = 'verification'
+	description = 'FSR-Q7b animated-sprite grid, compressed-vertex sprite bit, alpha marker round trip (no game, no Vulkan)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.upscale.SpriteMarkTest'
+	jvmArgs '-Djava.awt.headless=true'
+	workingDir = projectDir
+}
+
 // P4-1a velocity pass golden test on lavapipe (the test also refuses any non-CPU device).
 // ./gradlew velocityGoldenTest ; last line "# velocitygolden PASS n/n"; debug PNGs in build/p4-1a/
 tasks.register('velocityGoldenTest', JavaExec) {
