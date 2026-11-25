@@ -13,6 +13,9 @@ crate-type = ["cdylib", "rlib"]
 default = []
 # Seed worldgen (src/seed/**): Minecraft-derived Rust ports, PRIVATE, pending a clean-room rewrite. Never in public builds.
 seed = []
+# VL-5 JNI vs FFM A/B only: plain C entry points (src/ffi.rs) for java.lang.foreign downcalls. Off in every shipped build
+# (JNI stays: FFM did not measurably win, knowledge/vista.md VL-5). Build: cargo build --release --features ffi-bench
+ffi-bench = []
 
 [dependencies]
 jni = { version = "0.21.1", default-features = false }

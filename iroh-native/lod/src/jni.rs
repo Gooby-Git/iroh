@@ -72,7 +72,7 @@ pub(crate) fn as_i32(v: &[u32]) -> &[i32] {
 
 /// The store behind a handle. Stores are never freed (a closed one only flushes and stops background work), so a
 /// worker that still holds the handle after a world closes can't touch freed memory.
-fn store<'a>(h: jlong) -> &'a Store {
+pub(crate) fn store<'a>(h: jlong) -> &'a Store {
     assert!(h != 0, "Iroh LOD native: null store handle");
     unsafe { &*(h as *const Store) }
 }

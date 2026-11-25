@@ -14,6 +14,8 @@ pub mod packed;
 pub mod packfile;
 pub mod store;
 mod bench_split;
+#[cfg(feature = "ffi-bench")]
+pub mod ffi;
 
 /// Bumped whenever a JNI signature changes; the Java loader refuses a library with another value.
 pub const ABI: i32 = 5;

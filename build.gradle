@@ -1147,4 +1147,5 @@ tasks.register('packFullVkRepro', JavaExec) {
 	}
 }
 
+ext.useLavapipe = useLavapipe // VL-5: lod.gradle lavapipe tasks
 apply from: "gradle/lod.gradle" // VL-0: Distant Terrain tasks
