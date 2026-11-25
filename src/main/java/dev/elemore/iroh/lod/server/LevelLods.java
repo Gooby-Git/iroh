@@ -30,17 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class LevelLods {
     private static final Logger LOG = LogManager.getLogger("Iroh");
-    /**
-     * The store's ingest flushes its own write-back past 384 held sections ({@code ingest.rs MAX_HELD}) and that internal flush
-     * does not report which sections it wrote, so their parents would never be rebuilt (measured by LevelLodsTest: 1936
-     * chunks in a burst lose most of the cascade). Only a call to {@code flushHeld} returns the keys, and it writes just the
-     * sections older than 4 s or beyond 384, so below that limit it writes nothing: past this many held sections everything is
-     * written out (a section still waiting for its other chunks is simply written again later), which keeps the store under
-     * its own limit even with every worker adding a chunk (at most 16 sections each for a 512-high dimension). Costs write
-     * amplification only in sustained bursts (pregen); the proper fix is for the store to return the keys of its internal
-     * flush (VL-2 follow-up), after which this guard can go.
-     */
-    static final int FLUSH_AT = 180;
 
     /** Null in client-only mode (a server without Iroh Distant Terrain: VL-5). */
     public final ServerLevel level;
@@ -132,7 +121,6 @@ public final class LevelLods {
 
     /** Worker thread: a chunk already in hand-over form (see {@link ChunkBuffer}). */
     public void ingestBuffer(int cx, int cz, boolean hasSky, ChunkBuffer buf) {
-        if (store.heldCount() > FLUSH_AT) markChanged(store.flushHeld(true));
         store.ingestChunk(cx, cz, hasSky, buf);
         ingested++;
     }

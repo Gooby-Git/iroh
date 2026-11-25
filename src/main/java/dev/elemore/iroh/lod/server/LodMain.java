@@ -28,6 +28,7 @@ public final class LodMain implements ModInitializer {
                     return;
                 }
             }
+            SeedParts.install();
             LodServer.register();
             net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> LodCommand.register(dispatcher));
         } catch (Throwable t) {

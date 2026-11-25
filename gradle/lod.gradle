@@ -164,3 +164,36 @@ tasks.register('lodResidencyGpuTest', JavaExec) {
 		if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
 	}
 }
+
+// VL-4: seed LODs. Larion (Apache-2.0) is a DEV/TEST-only classpath entry for the native parity of its density types; it is
+// never shipped, never a declared dependency, and main code reaches it only by reflection (seed/GraphExport). The jar is not
+// tracked (/libs is git-ignored); without it the Larion test directory is simply not compiled.
+def larionJar = file('libs/larion-fabric-1.21.1-4.3.0.jar')
+if (larionJar.exists()) {
+	dependencies { modImplementation files(larionJar) }
+	sourceSets.test.java.srcDir 'src/test-larion/java'
+}
+// ./gradlew lodSeedTest: TerrainParityTest (Java search == native search), PackGraphTest (the pack's own graph), LarionParityTest,
+// SeedBatchParityTest (the v3 batch regenerated equals Vista's recorded one) and the always-on seed tests. The native-search
+// tests need the PRIVATE seed library (iroh-native/natives-private/linux-x64, `lodNative -PlodArgs=--seed`) and skip without it,
+// so the public build runs only the Java seed tests. -PlodSeedRequired=true turns a skipped native seed test into a failure.
+tasks.register('lodSeedTest', Test) {
+	group = 'verification'
+	description = 'Distant Terrain seed LODs: Java seed path, native seed parity (private library), pack graph, seed batch'
+	dependsOn 'testClasses'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'dev.elemore.iroh.lod.seed.*' }
+	failOnNoDiscoveredTests = true
+	maxHeapSize = '3g'
+	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = true }
+	doFirst {
+		def priv = file('iroh-native/natives-private/linux-x64/libiroh_lod.so')
+		def pub = file('iroh-native/natives/linux-x64/libiroh_lod.so')
+		if (priv.exists() && !project.hasProperty('lodPublicOnly')) systemProperty 'iroh.lod.native', priv.absolutePath
+		else if (pub.exists()) systemProperty 'iroh.lod.native', pub.absolutePath
+		if (project.hasProperty('lodSeedRequired')) systemProperty 'iroh.lod.seedRequired', 'true'
+		if (project.hasProperty('packLayers')) systemProperty 'iroh.lod.packLayers', project.property('packLayers')
+	}
+}
