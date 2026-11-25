@@ -228,8 +228,10 @@ tasks.register('lodCoverageTest', Test) {
 // VL-6: the renderer core on lavapipe (HeadlessGpuDevice, never the GPU), validation layer on. Vista's recorded seed batch
 // (~/Projects/vista/build/vista-batch, read only; -Plodbatch=<file>) drives the goldens of Vista's own gpuLodTest /
 // gpuLodFrameTest; lodWorldTest renders a real store copy (~/.cache/iroh-lod-world) with D32F and D24S8 main depths.
-// ./gradlew lodGpuTest | lodFrameTest | lodMeshTest | lodWorldTest ; last lines "# lodgpu|lodframe|lodmesh|lodworld PASS n/n"
-['lodGpuTest': 'LodGpuCheck', 'lodFrameTest': 'LodFrameCheck', 'lodMeshTest': 'LodMeshCheck', 'lodWorldTest': 'LodWorldCheck'].each { tn, cls ->
+// VL-8: lodFeatureTest = far figures, night lights, Tempest weather + curtains, pins, zoom windows (goldens per feature).
+// ./gradlew lodGpuTest | lodFrameTest | lodMeshTest | lodWorldTest | lodFeatureTest ; last lines "# lodgpu|lodframe|lodmesh|lodworld|lodfeature PASS n/n"
+['lodGpuTest': 'LodGpuCheck', 'lodFrameTest': 'LodFrameCheck', 'lodMeshTest': 'LodMeshCheck', 'lodWorldTest': 'LodWorldCheck',
+ 'lodFeatureTest': 'LodFeatureCheck'].each { tn, cls ->
 	tasks.register(tn, JavaExec) {
 		group = 'verification'
 		description = "Distant Terrain renderer on lavapipe: ${cls}"

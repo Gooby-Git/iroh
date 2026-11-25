@@ -28,7 +28,7 @@ public final class LodHost {
     private static LodSession session;
     private static String failure;
     private static long nextTry;
-    private static boolean reloadListener, stopListener, chunkListener;
+    private static boolean reloadListener, stopListener, chunkListener, netListener;
     private static String lastStartError;
 
     private LodHost() {}
@@ -64,6 +64,14 @@ public final class LodHost {
                 ChunkHook.register();
             } catch (Throwable t) { // no Fabric client chunk events: unloaded columns keep their mask until the section resets clear it
                 LOG.debug("Distant Terrain: no client chunk events ({})", t.toString());
+            }
+        }
+        if (!netListener) {
+            netListener = true;
+            try {
+                LodClientNet.register(); // VL-8: far-player and landmark packets, name tags
+            } catch (Throwable t) { // no Fabric client networking / HUD events: no far figures or tags, everything else unchanged
+                LOG.debug("Distant Terrain: no far-player receiver ({})", t.toString());
             }
         }
         if (!reloadListener) {

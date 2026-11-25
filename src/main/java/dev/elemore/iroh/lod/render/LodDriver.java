@@ -96,9 +96,17 @@ public final class LodDriver implements AutoCloseable {
 
     /** @return false when this frame index was rendered already */
     public boolean afterOpaque(LodView v, long frameIndex, long nowMs) {
+        return afterOpaque(v, frameIndex, nowMs, v.levels());
+    }
+
+    /**
+     * @param base the ordinary (unzoomed) level windows: what the residency feed loads for. {@code v.levels()} is what is
+     *             drawn, which a spyglass magnifies (VL-8: {@link dev.elemore.iroh.lod.client.Zoom})
+     */
+    public boolean afterOpaque(LodView v, long frameIndex, long nowMs, Levels base) {
         if (frameIndex == lastFrame) return false;
         lastFrame = frameIndex;
-        aim(v.camX(), v.camZ(), v.levels());
+        aim(v.camX(), v.camZ(), base);
         renderer.coverageClock((int) (nowMs & 0xFFFF), coverage.transitionMs());
         if (!renderer.holding())
             renderer.coverageWrites(coverage.takeMaskPairs(LodRenderer.COVERAGE_PAIRS), coverage.takeFadePairs(LodRenderer.COVERAGE_PAIRS));

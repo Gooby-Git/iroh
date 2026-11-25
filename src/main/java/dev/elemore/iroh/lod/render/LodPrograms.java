@@ -17,7 +17,7 @@ public final class LodPrograms {
 
     // GL bindings (common.glsl and the passes)
     public static final int VOXELS = 0, SECTIONS = 1, PAGES = 2, QUADS = 3, RING = 4, JOBS = 5, SCRATCH = 6, COUNTS = 7, MATERIALS = 8,
-            BIOMES = 9, FACES_OR_RELEASES = 10, OPAQUE = 11, TRANS = 12, KEYS = 14, SORTED = 15, DISCARD = 16, LOADED = 30, FADE = 31, HIZ = 32;
+            BIOMES = 9, FACES_OR_RELEASES = 10, OPAQUE = 11, TRANS = 12, KEYS = 14, SORTED = 15, DISCARD = 16, FIGURES = 20, LOADED = 30, FADE = 31, HIZ = 32;
     /** VL-6: voxel heap chunks the mesh pass reads (common.glsl {@code vox()}): chunk 0 at VOXELS, chunk i at 32 + i. */
     public static final int VOXEL_CHUNKS = 8;
 
@@ -31,6 +31,7 @@ public final class LodPrograms {
     public static final int[] HIZ_ONLY = {HIZ};
     public static final int[] CLEAR = {VOXELS /* binding 0 = the target */};
     public static final int[] LOD = {SECTIONS, PAGES, QUADS, MATERIALS, BIOMES, FACES_OR_RELEASES, LOADED, FADE};
+    public static final int[] FIGURE = {FIGURES};
     public static final int[] NONE = {};
 
     /** Region size of the opaque lists (GL: 24576); a memory rung may shrink it. */
@@ -50,6 +51,7 @@ public final class LodPrograms {
         m.put("lod", LodShaderSource.graphics("lod", "lod.vsh", "lod.fsh", LOD, none));
         m.put("lodEarly", LodShaderSource.graphics("lodEarly", "lod.vsh", "lod.fsh", LOD, Map.of("EARLY_Z", "")));
         m.put("depthFill", LodShaderSource.graphics("depthFill", "composite.vsh", "depthfill.fsh", NONE, none));
+        m.put("figure", LodShaderSource.graphics("figure", "figure.vsh", "figure.fsh", FIGURE, none));
         m.put("composite", LodShaderSource.graphics("composite", "composite.vsh", "composite.fsh", NONE, none));
         return m;
     }
