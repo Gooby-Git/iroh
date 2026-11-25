@@ -46,12 +46,18 @@ public final class LodDriver implements AutoCloseable {
     public interface Feed extends AutoCloseable {
         void frame(double camX, double camZ, Levels effective, long uploadBytes, long nowMs);
 
+        /** RQ-VL5-a: the memory-pressure window step the feed is in (1 = none). */
+        default int detailDiv() {
+            return 1;
+        }
+
         @Override
         void close();
 
         static Feed of(LodClient c) {
             return new Feed() {
                 @Override public void frame(double x, double z, Levels lv, long bytes, long now) { c.frame(x, z, lv, bytes, now); }
+                @Override public int detailDiv() { return c.detailDiv(); }
                 @Override public void close() { c.close(); }
             };
         }
@@ -87,6 +93,7 @@ public final class LodDriver implements AutoCloseable {
         renderer.beginFrame();
         LodProfile.begin(LodProfile.UPLOAD);
         try {
+            renderer.pressureDiv = feed.detailDiv();
             if (levels != null && !Double.isNaN(camX)) feed.frame(camX, camZ, renderer.effective(levels), uploadBytes, nowMs);
             renderer.prepare();
         } finally {

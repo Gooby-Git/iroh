@@ -649,11 +649,18 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
 
     private record Frame(int bx, int by, int bz, float fx, float fy, float fz, Levels lv, Matrix4f viewProj, Matrix4f viewProjN, LodView v) {}
 
-    /** The levels this rung draws: at most {@code rung.levels}, the full-detail window divided by {@code rung.detailDiv}. */
+    /** RQ-VL5-a: the memory-pressure window step in force (1 = none, 2 = full-detail window halved); set by {@link LodDriver} from the client each frame. */
+    public volatile int pressureDiv = 1;
+
+    /**
+     * The levels this rung draws: at most {@code rung.levels}, the full-detail window divided by {@code rung.detailDiv} and by
+     * the pressure step ({@link #pressureDiv}). The residency planner gets the same windows, so draw and residency agree.
+     */
     public Levels effective(Levels lv) {
         Levels l = lv;
         if (rung.detailDiv() > 1)
             l = Levels.of(l.distance(), l.rd(), Math.max(l.rd() + 64, l.detail() / rung.detailDiv()), l.blend());
+        if (pressureDiv > 1) l = l.withDetailDiv(pressureDiv);
         if (l.count() > rung.levels())
             l = Levels.of((int) l.end()[rung.levels() - 1], l.rd(), l.detail(), l.blend());
         return l;

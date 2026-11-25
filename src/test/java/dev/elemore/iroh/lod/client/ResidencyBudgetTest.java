@@ -180,11 +180,11 @@ class ResidencyBudgetTest {
             for (int f = 0; f < 4000; f++) {
                 now += 16;
                 if (f == 0 || c.residency.candidates > 0 || c.residency.replan) c.residency.plan(c.effective(LV));
-                c.frame(x, z, LV, Long.MAX_VALUE, now);
+                c.frame(x, z, c.effective(LV), Long.MAX_VALUE, now);
                 sample(); // stricter than the game's once a second: the account's total check sees every chunk
                 if (f > 3 && c.residency.candidates == 0 && !c.residency.replan && c.residency.ready.isEmpty()) break;
             }
-            for (int f = 0; f < 4; f++) c.frame(x, z, LV, Long.MAX_VALUE, now += 16); // spans past the reuse delay, empty chunks freed
+            for (int f = 0; f < 4; f++) c.frame(x, z, c.effective(LV), Long.MAX_VALUE, now += 16); // spans past the reuse delay, empty chunks freed
             sample();
         }
     }
@@ -252,7 +252,7 @@ class ResidencyBudgetTest {
             long t = rig.now;
             for (int i = 0; i < 4000 && rig.c.detailDiv() != 1; i++) {
                 rig.mb.sample(16 * GiB, 0, 0, 1 * GiB + rig.c.held()); // plenty of room: no pressure
-                rig.c.frame(0, 0, LV, Long.MAX_VALUE, t += 1000);
+                rig.c.frame(0, 0, rig.c.effective(LV), Long.MAX_VALUE, t += 1000);
                 if (i < 5) assertEquals(2, rig.c.detailDiv(), "not restored straight after the pressure");
                 
             }
@@ -313,7 +313,7 @@ class ResidencyBudgetTest {
             // a pressure call inside the cool-down after a shed is ignored (the guard has not seen the frees yet)
             long sheds = rig.c.sheds;
             rig.c.requestShed(256 * MiB);
-            rig.c.frame(0, 0, LV, 0, rig.c.lastShedAt() + LodClient.SHED_COOLDOWN_MS - 100);
+            rig.c.frame(0, 0, rig.c.effective(LV), 0, rig.c.lastShedAt() + LodClient.SHED_COOLDOWN_MS - 100);
             assertEquals(sheds, rig.c.sheds, "no second shed within " + LodClient.SHED_COOLDOWN_MS + " ms");
             rig.now = Math.max(rig.now, rig.c.lastShedAt()) + LodClient.SHED_COOLDOWN_MS;
             long excess2 = MemoryGuard.dispatchPressure(rig.mb);
@@ -331,7 +331,7 @@ class ResidencyBudgetTest {
             // the pack frees again, the guard stays calm: the elastic limit relaxes and the LOD fills back up
             rig.base -= pack.held();
             pack.release(pack.held());
-            for (int i = 0; i < 200 && rig.c.budget.shrunk(); i++) rig.c.frame(0, 0, LV, 0, rig.now += 5_001);
+            for (int i = 0; i < 200 && rig.c.budget.shrunk(); i++) rig.c.frame(0, 0, rig.c.effective(LV), 0, rig.now += 5_001);
             assertFalse(rig.c.budget.shrunk(), "elastic limit gone after a quiet period");
             rig.settle(400, 0); // a camera move past KEEP resets the planner caps (Vista's rule)
             rig.settle(0, 0);

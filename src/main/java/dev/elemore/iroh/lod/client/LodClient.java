@@ -154,7 +154,7 @@ public final class LodClient implements AutoCloseable {
             detailDiv = 1; // pressure is over: the full-detail window comes back (the planner loads the rings out again)
             residency.replan = true;
         }
-        residency.levels = effective(levels);
+        residency.levels = levels; // the caller (LodDriver) already applied the pressure step: renderer.effective(), the same windows the draw uses
 
         long fixed = sink.fixedBytes();
         long s = shedRequest;

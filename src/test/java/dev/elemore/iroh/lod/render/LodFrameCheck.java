@@ -120,6 +120,9 @@ public final class LodFrameCheck {
         return new Cam(x, y, z, c0.proj(), new Matrix4f().lookAlong(fwd, new Vector3f(0, 1, 0)), fwd);
     }
 
+    /** RQ-VL5-a: the memory-pressure window step the feed reports (1 = none: the Vista goldens). */
+    static int PRESSURE = 1;
+
     static Result run(LodBatch b, boolean savePngs) throws Exception {
         install(GpuCore.OWNER_SHARE);
         long baseline = dev.allocatedBytes();
@@ -133,7 +136,14 @@ public final class LodFrameCheck {
         src.feed = feed;
         Coverage cov = new Coverage(MIN_SECTION, TRANSITION_MS);
         VistaCoverageRef ref = new VistaCoverageRef(MIN_SECTION, TRANSITION_MS);
-        LodDriver d = new LodDriver(lods, feed, cov, src);
+        LodDriver.Feed base = feed;
+        LodDriver.Feed pf = new LodDriver.Feed() {
+            @Override public void frame(double x, double z, Levels lv, long bytes, long nowMs) { base.frame(x, z, lv, bytes, nowMs); }
+            @Override public int detailDiv() { return PRESSURE; }
+            @Override public void close() { base.close(); }
+        };
+        lods.pressureDiv = PRESSURE;
+        LodDriver d = new LodDriver(lods, pf, cov, src);
         Set<Long> built = new HashSet<>();
         long now = 100_000;
         try {
@@ -271,6 +281,19 @@ public final class LodFrameCheck {
                     s[2] > 0 && s[0] <= s[2] / 1000 && s[1] <= s[2] / 500);
             check("frame " + f + ": golden identical in a second run (" + a.hashes().get(i).substring(0, 12) + ")", a.hashes().get(i).equals(r2.hashes().get(i)));
         }
+        // RQ-VL5-a: under a forced window step (full-detail window halved) the draw still covers the horizon and has no hole where L0 was
+        PRESSURE = 2;
+        Result pr = run(batch, true);
+        PRESSURE = 1;
+        check("pressure step: no device error (" + pr.errors() + ")", pr.errors() == 0);
+        for (int i = 0; i < GOLDEN_FRAMES.length; i++) {
+            int[] s = pr.seams()[i];
+            check("pressure step, frame " + GOLDEN_FRAMES[i] + ": LOD coverage kept (" + pr.lodPixels()[i] + " vs " + a.lodPixels()[i] + " pixels)",
+                    pr.lodPixels()[i] >= a.lodPixels()[i] * 0.9);
+            check("pressure step, frame " + GOLDEN_FRAMES[i] + ": no sky where the L0 band was (" + s[0] + " hard, " + s[1] + " at a section edge of " + s[2] + ")",
+                    s[2] > 0 && s[0] <= s[2] / 1000 && s[1] <= s[2] / 500);
+        }
+        check("pressure step draws coarser near-mid detail than the full window (frame hashes differ)", !pr.hashes().equals(a.hashes()));
         // Vista iroh-port's recorded frame goldens (IROH-PORT.md 11.5): frames 0, 10, 19
         String golden = System.getProperty("golden", "").isEmpty() ? "aa4fd625fa00437028474dabfebb017c6fa748bd0aaad034a98316e1da66891b,"
                 + "dff7cc0d515d9ded3d4492bce43d0ef872884a461abbda0075a1fb71f11a9607,bbd596acfe190810ad61bc34416e8e347f9df1bfb4e3052f1b09f7515fdafa38"
