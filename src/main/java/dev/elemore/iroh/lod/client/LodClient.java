@@ -192,7 +192,11 @@ public final class LodClient implements AutoCloseable {
                 residency.known.remove(k);
                 // nextDown: Vista capped AT the distance, so the sections at exactly that distance (the camera's own column at
                 // dmin 0) were read and dropped again at every plan; VL-5 caps just below it
-                if (!relocating.remove(k)) residency.cap(k.level(), Math.nextDown(Residency.range(k, camX, camZ)[0]));
+                if (!relocating.remove(k)) {
+                    // a section only a zoom wants must never cap the ordinary windows: the zoom stops loading instead (VL-8)
+                    if (inBaseWindows(k)) residency.cap(k.level(), Math.nextDown(Residency.range(k, camX, camZ)[0]));
+                    else residency.zoomBudgetFull = true;
+                }
                 continue;
             }
             relocating.remove(k);
@@ -202,6 +206,14 @@ public final class LodClient implements AutoCloseable {
             uploadedBytes += sl.length;
             sent += sl.length;
         }
+    }
+
+    /** Whether the ordinary (unzoomed) windows load this section, keep margin included. */
+    private boolean inBaseWindows(SectionKey k) {
+        Levels lv = residency.levels;
+        if (lv == null || k.level() >= lv.count()) return false;
+        double[] r = Residency.range(k, residency.camX, residency.camZ);
+        return r[1] >= lv.loadFrom(k.level()) - Levels.KEEP && r[0] <= lv.loadTo(k.level()) + Levels.KEEP;
     }
 
     private void evictOne(SectionKey k) {

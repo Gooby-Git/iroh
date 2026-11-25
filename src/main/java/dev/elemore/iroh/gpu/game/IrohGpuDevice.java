@@ -127,6 +127,8 @@ public final class IrohGpuDevice extends VkGpuDevice {
         net.minecraft.resources.ResourceLocation id = switch (key) {
             case "iroh:block_atlas" -> net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS;
             case "iroh:lightmap" -> dev.elemore.iroh.compat.LightmapFilter.lightmapLocation();
+            case dev.elemore.iroh.lod.render.LodWeather.KEY_GROUND -> dev.elemore.iroh.lod.render.LodWeather.GROUND; // VL-8
+            case dev.elemore.iroh.lod.render.LodWeather.KEY_DATA -> dev.elemore.iroh.lod.render.LodWeather.DATA;
             default -> null;
         };
         if (id == null) return null;
@@ -136,7 +138,7 @@ public final class IrohGpuDevice extends VkGpuDevice {
         if (vi == null) return null;
         int layout = vi.getCurrentLayout() == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : vi.getCurrentLayout();
         return new VkImg(vi.getId(), vi.getImageView(), vi.format, vi.width, vi.height, VK_IMAGE_ASPECT_COLOR_BIT, vi.mipLevels,
-                key.equals("iroh:lightmap"), layout, vi);
+                key.equals("iroh:lightmap") || key.equals(dev.elemore.iroh.lod.render.LodWeather.KEY_GROUND), layout, vi);
     }
 
     @Override

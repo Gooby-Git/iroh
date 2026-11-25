@@ -8,6 +8,8 @@ import dev.elemore.iroh.api.FrameContext;
 import dev.elemore.iroh.api.IrohApi;
 import dev.elemore.iroh.gpu.GpuCore;
 import dev.elemore.iroh.lod.client.*;
+import dev.elemore.iroh.api.GpuTexture;
+import dev.elemore.iroh.lod.LodFeature;
 import dev.elemore.iroh.lod.config.LodConfig;
 import dev.elemore.iroh.lod.debug.LodDebug;
 import dev.elemore.iroh.lod.seed.SeedLods;
@@ -17,6 +19,9 @@ import dev.elemore.iroh.memory.MemoryShares;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
+import java.util.List;
 
 /**
  * Distant Terrain for one client level (docs/VISTA-IN-IROH.md 2.5): the store (singleplayer: the integrated server's
@@ -46,6 +51,11 @@ public final class LodSession implements AutoCloseable {
     public final Coverage coverage;
     private long lastLevelsKey = Long.MIN_VALUE;
     private Levels levels;
+    /** VL-8: spyglass stages, Tempest's maps, landmark squares (Overworld, singleplayer: the server's list). */
+    private final Zoom zoom = new Zoom();
+    private final LodWeather weather = new LodWeather();
+    private final List<int[]> pins;
+    private final boolean overworld;
 
     /** Null when this level has no store this card can open (not singleplayer, or the LOD server half is not running). */
     public static LodSession open(ClientLevel level) {
@@ -61,6 +71,8 @@ public final class LodSession implements AutoCloseable {
     private LodSession(ClientLevel level, LodStore real, SeedLods seed) {
         this.level = level;
         this.seed = seed;
+        this.overworld = level.dimension() == net.minecraft.world.level.Level.OVERWORLD;
+        this.pins = overworld ? landmarkSquares() : List.of();
         LodStore store = seed != null ? seed.view : real;
         MemoryShares.Account account = MemoryShares.Account.game(MemoryShares.Owner.LOD);
         ResidencyHeap.Gate gate = new ResidencyHeap.Gate() {
@@ -93,6 +105,18 @@ public final class LodSession implements AutoCloseable {
         LodHost.LOG.info("Distant Terrain: renderer up for {} (rung {}, {} MiB fixed + voxel heap up to {} x {} MiB; LOD limit {} MiB; {}{})",
                 level.dimension().location(), r.rung.name(), r.fixedBytes() >> 20, r.maxChunks(), r.chunkBytes >> 20, limit >> 20,
                 seed != null ? "singleplayer store + seed LODs" : "singleplayer store", r.refusals.isEmpty() ? "" : "; refused: " + r.refusals);
+    }
+
+    /** The Overworld's landmark squares: singleplayer reads the server's provider list, a remote server's packet fills {@link LodPins}. */
+    private static List<int[]> landmarkSquares() {
+        var server = Minecraft.getInstance().getSingleplayerServer();
+        if (server == null) return LodPins.remote();
+        try {
+            return LodPins.squares(dev.elemore.iroh.lod.server.Landmarks.overworld(server.getWorldData().worldGenOptions().seed()));
+        } catch (RuntimeException e) {
+            LodHost.LOG.warn("Distant Terrain: landmark list unavailable ({}); no landmark pins", e.toString());
+            return List.of();
+        }
     }
 
     /**
@@ -146,15 +170,36 @@ public final class LodSession implements AutoCloseable {
             lastLevelsKey = key;
         }
         var cam = ctx.cameraPos();
-        if (seed != null) seed.aim(cam.x(), cam.z(), cfg.distance, cfg.detailDistance, rd);
         FogState fog = IrohApi.fogState();
         // the frame's GPU projection: jittered like near terrain while the temporal upscaler jitters (FSR sees far terrain move with it)
         Matrix4f proj = new Matrix4f(dev.elemore.iroh.temporal.TemporalFrame.gpuProjection(ctx.projectionMatrix()));
-        LodView v = new LodView(cam.x(), cam.y(), cam.z(), proj, new Matrix4f(ctx.viewMatrix()), levels,
+        // VL-8 spyglass: the magnified windows once every section they need is resident (otherwise the ordinary windows)
+        Matrix4f raw = new Matrix4f(ctx.projectionMatrix());
+        double zoomNow = Zoom.zoomOf(raw.m11(), Math.toRadians(mc.options.fov().get()));
+        Vector3f look = new Matrix4f(ctx.viewMatrix()).invert().transformDirection(new Vector3f(0, 0, -1)).normalize();
+        float diag = Zoom.diagonal(raw.m00(), raw.m11());
+        Levels drawn = zoom.levels(levels, client.residency, zoomNow, diag, look.x, look.y, look.z, cam.y(), level.getMinBuildHeight(),
+                k -> {
+                    Integer slot = driver.renderer.slots().slot(k);
+                    return slot != null && driver.renderer.slots().everMeshed(slot);
+                });
+        client.residency.pinsApply = overworld && cfg.landmarks;
+        client.residency.pinRects = pins;
+        if (seed != null) {
+            seed.aim(cam.x(), cam.z(), cfg.distance, cfg.detailDistance, rd);
+            seed.setPins(() -> client.residency.pinsApply ? pins : List.of());
+            seed.aimZoom(zoomNow, look.x, look.z, diag * 2 + 0.01f);
+        }
+        // far figures, Tempest's maps and the landmark squares for this frame
+        GpuTexture[] wx = weather.frame(GpuCore.get(), cfg.weatherOnLods || cfg.weatherCurtains, LodFeature.tempestInstalled());
+        driver.renderer.scene = new LodScene(client.residency.pinsApply ? pins : List.of(), wx == null ? null : wx[0], wx == null ? null : wx[1],
+                cfg.weatherOnLods, cfg.weatherCurtains, cfg.farPlayers ? LodClientNet.FIGURES : null);
+        LodClientNet.aim(new Matrix4f(raw).mul(ctx.viewMatrix()), cam.x(), cam.y(), cam.z());
+        LodView v = new LodView(cam.x(), cam.y(), cam.z(), proj, new Matrix4f(ctx.viewMatrix()), drawn,
                 fog.start(), fog.end(), fog.shape(), new float[]{fog.red(), fog.green(), fog.blue(), fog.alpha()}, rd,
                 (System.nanoTime() / 1_000_000L % 3_600_000L) / 1000f, cfg.occlusionCulling, PREFILL,
                 cfg.brightness / 100f, cfg.saturation / 100f, cfg.nightLights, cfg.motion);
-        driver.afterOpaque(v, ctx.frameIndex(), nowMs);
+        driver.afterOpaque(v, ctx.frameIndex(), nowMs, levels);
     }
 
     public String stats() {
@@ -163,6 +208,7 @@ public final class LodSession implements AutoCloseable {
 
     @Override
     public void close() {
+        weather.close();
         if (dev.elemore.iroh.apiimpl.Sections.lodCoverage == coverage) dev.elemore.iroh.apiimpl.Sections.lodCoverage = null;
         LodDebug.detach(client);
         client.stopReading();

@@ -41,8 +41,8 @@ import java.util.*;
  * Memory: the rung's fixed objects (slot table, quad heap, lists, targets, staging) are chosen by
  * {@link ResidencyBudget#pick} against the LOD's limit and reserved through the {@link ResidencyHeap.Gate} (game:
  * MemoryShares' LOD account); the voxel heap is the elastic residency heap. A failed constructor frees what it took.
- * Not here (other cards): coverage / hand-off (VL-7: {@link #coverageWrites}), far figures and weather (VL-8), the
- * shader-pack path (VL-9), FSR inputs (VL-13).
+ * Far figures, landmark pins and Tempest's weather arrive as a {@link LodScene} (VL-8). Not here (other cards): the
+ * shader-pack path draws figures and weather itself (VL-9), FSR inputs (VL-13).
  */
 public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing, AutoCloseable {
     public static final String OWNER = "iroh-lod";
@@ -77,13 +77,17 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     // buffers
     GpuBuffer sections, pageTable, quads, freeRing, scratch, counts, materials, biomes, faces, index, emptyChunk;
     GpuBuffer opaqueA, discardA, opaqueB, discardB, refOpaque, refDiscard, trans, transSorted, transKeys, loaded, fade, hiz;
-    GpuBuffer[] jobs, releases, pairs, coveragePairs;
+    GpuBuffer[] jobs, releases, pairs, coveragePairs, figureBufs;
     GpuCore.HostBuffer staging;
     final Map<String, GpuBuffer[]> uniformBufs = new HashMap<>();
     final Map<String, int[]> uses = new HashMap<>(); // program -> {next use index}
     // pipelines
     final Map<String, ComputePipelineHandle> compute = new HashMap<>();
-    IndirectPipelineHandle lod, lodEarly, water, depthFill, composite;
+    IndirectPipelineHandle lod, lodEarly, water, depthFill, composite, figure;
+    /** VL-8: figures, pins and weather of the next frames (the session sets it once a frame; render thread). */
+    public volatile LodScene scene = LodScene.NONE;
+    /** Figures drawn in the last frame (checks, F3). */
+    public int figuresDrawn;
     private IrohTargets.Format compositeColor, compositeDepth;
     // targets
     RenderTargetHandle lodColor, lodDepth, depthCopy, dummy;
@@ -194,7 +198,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
                 + (long) r.jobs() * 6 * SCRATCH_QUADS * 8 + (long) r.jobs() * 6 * 16 + (long) materialSlots * 16 + (long) materialSlots * 6 * 8 * 4
                 + 256L * 16 + 6 * lb + 2 * (16 + (long) r.slots() * 20) + (long) r.slots() * 4 + 256L * 256 * 8 + 256L * 256 * 64 * 2
                 + (long) PAGES_PER_SECTION * PAGE_QUADS * 6 * 4 + 16
-                + frames * (4L + r.jobs() * 4L + 4L + MAX_RELEASES * 4L + PAIR_BYTES + COVERAGE_PAIRS * 2L * 4 * 2);
+                + frames * (4L + r.jobs() * 4L + 4L + MAX_RELEASES * 4L + PAIR_BYTES + COVERAGE_PAIRS * 2L * 4 * 2 + (long) LodScene.FigureSource.MAX * LodScene.FigureSource.STRIDE);
         return b + staging + px * 12 + px * 4 * 4 / 3 + (64L << 10); // three targets, the Hi-Z pyramid, uniform blocks
     }
 
@@ -252,7 +256,9 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         releases = new GpuBuffer[frames];
         pairs = new GpuBuffer[frames];
         coveragePairs = new GpuBuffer[frames];
+        figureBufs = new GpuBuffer[frames];
         for (int f = 0; f < frames; f++) {
+            figureBufs[f] = buf("figures " + f, (long) LodScene.FigureSource.MAX * LodScene.FigureSource.STRIDE, S);
             jobs[f] = buf("jobs " + f, 4L + r.jobs() * 4L, S);
             releases[f] = buf("releases " + f, 4L + MAX_RELEASES * 4L, S);
             pairs[f] = buf("pairs " + f, PAIR_BYTES, S);
@@ -311,6 +317,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         lod = drawPipe("lod", IrohTargets.Format.RGBA8, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
         lodEarly = drawPipe("lodEarly", IrohTargets.Format.RGBA8, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
         water = drawPipe("lod", IrohTargets.Format.RGBA8, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, false, IrohTargets.Blend.ALPHA);
+        figure = drawPipe("figure", IrohTargets.Format.RGBA8, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
         depthFill = drawPipe("depthFill", null, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_ALWAYS, true, IrohTargets.Blend.NONE);
         ensureComposite();
         dummy = own(core.createTarget(OWNER, "dummy", IrohTargets.Format.RGBA8, 1, 1, 0));
@@ -783,12 +790,17 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         core.profileBegin(OWNER, "composite");
         ByteBuffer push = use("composite", w -> {
             w.f("lodNear", LOD_NEAR).f("vNear", V_NEAR).f("vFar", V_FAR).f("fogColorLit", v.fogColor()[0], v.fogColor()[1], v.fogColor()[2])
-                    .i("showDiff", 0).mat4("invViewProj", new Matrix4f(f.viewProjN).invert().get(new float[16])).i("tempestOn", 0);
+                    .i("showDiff", 0).mat4("invViewProj", new Matrix4f(f.viewProjN).invert().get(new float[16]))
+                    .i("tempestOn", scene.curtains() && scene.weatherLive() ? 1 : 0)
+                    .i("tempestCamBlock", f.bx, f.by, f.bz).f("tempestCamFrac", f.fx, f.fy, f.fz);
             Vector3f fwd = new Matrix4f(v.view()).invert().transformDirection(new Vector3f(0, 0, -1)).normalize();
             w.f("viewForward", fwd.x, fwd.y, fwd.z);
         });
         core.beginRendering(core.mainColor(), core.mainDepth(), false, null, 1f, uniforms("composite"));
-        core.draw(composite, with("composite"), new GpuTexture[]{lodColor, lodDepth, depthCopy, dummy, dummy, dummy}, push, 3, 1);
+        LodScene sc = scene;
+        boolean cx = sc.curtains() && sc.weatherLive();
+        core.draw(composite, with("composite"), new GpuTexture[]{lodColor, lodDepth, depthCopy, cx ? sc.tempestGround() : dummy,
+                cx ? sc.tempestData() : dummy, dummy}, push, 3, 1);
         core.endRendering();
         core.profileEnd(OWNER);
         LodProfile.end();
@@ -851,7 +863,16 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     private void frameUniforms(LodShaderSource.Writer w, Frame f) {
         w.i("camBlock", f.bx, f.by, f.bz).f("camFrac", f.fx, f.fy, f.fz).i("minY", minY);
         for (int i = 0; i < f.lv.start().length; i++) w.fAt("levelStart", i, f.lv.start()[i]).fAt("levelEnd", i, f.lv.end()[i]);
-        w.i("levelCount", f.lv.count()).f("band", f.lv.band()).i("pinCount", 0);
+        w.i("levelCount", f.lv.count()).f("band", f.lv.band());
+        // landmark squares, camera-relative (docs section 14); only meaningful when level 3 exists
+        List<int[]> pins = f.lv.count() > 3 ? scene.pins() : List.of();
+        int n = Math.min(pins.size(), LodScene.MAX_PINS);
+        double ox = f.bx + (double) f.fx, oz = f.bz + (double) f.fz;
+        for (int i = 0; i < n; i++) {
+            int[] r = pins.get(i);
+            w.fAt("pinRects", i, (float) (r[0] - ox), (float) (r[1] - oz), (float) (r[2] - ox), (float) (r[3] - oz));
+        }
+        w.i("pinCount", n);
     }
 
     private void coverageUniforms(LodShaderSource.Writer w, Frame f) {
@@ -893,12 +914,16 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
             w.mat4("viewProj", f.viewProj.get(new float[16])).f("vtime", v.timeSeconds() % 3600f).f("motion", v.motion() ? 1f : 0f)
                     .f("brightness", v.brightness()).f("saturation", v.saturation()).i("nightLights", v.nightLights() ? 1 : 0)
                     .f("fogStart", v.fogStart()).f("fogEnd", v.fogEnd()).f("fogColor", v.fogColor()).i("fogShape", v.fogShape())
-                    .f("alpha", alpha).i("tempestOn", 0).i("tempestCamBlock", f.bx, f.by, f.bz).f("tempestCamFrac", f.fx, f.fy, f.fz);
+                    .f("alpha", alpha).i("tempestOn", scene.weather() && scene.weatherLive() ? 1 : 0)
+                    .i("tempestCamBlock", f.bx, f.by, f.bz).f("tempestCamFrac", f.fx, f.fy, f.fz);
         });
     }
 
     private GpuTexture[] lodTextures() {
-        return new GpuTexture[]{dummy, dummy, core.externalTexture(GpuCore.BLOCK_ATLAS), core.externalTexture(GpuCore.LIGHTMAP)};
+        LodScene sc = scene;
+        boolean wx = sc.weather() && sc.weatherLive();
+        return new GpuTexture[]{wx ? sc.tempestGround() : dummy, wx ? sc.tempestData() : dummy, core.externalTexture(GpuCore.BLOCK_ATLAS),
+                core.externalTexture(GpuCore.LIGHTMAP)};
     }
 
     private IrohCompute.Binding[] lodBindings(String prog) {
@@ -914,17 +939,55 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         }
         if (withWater) core.prepareIndirectCount(transSorted, 16, transSorted, 0, rung.slots(), 20);
         ByteBuffer pe = lodUse("lodEarly", f, 1f), pd = lodUse("lod", f, 1f), pw = withWater ? lodUse("lod", f, 0.78f) : null;
-        core.beginRendering(lodColor, lodDepth, false, null, 0f, sections, pageTable, quads, materials, biomes, faces, loaded, fade,
-                uniforms("lodEarly"), uniforms("lod"), cmds, discardCmds, transSorted, index);
+        int figs = withWater ? uploadFigures(f) : 0; // VL-8: drawn in draw B's pass, before the water blends over them
+        ByteBuffer pf = figs > 0 ? figureUse(f) : null;
+        List<GpuBuffer> reads = new ArrayList<>(List.of(sections, pageTable, quads, materials, biomes, faces, loaded, fade,
+                uniforms("lodEarly"), uniforms("lod"), cmds, discardCmds, transSorted, index));
+        if (figs > 0) {
+            reads.add(figureBufs[slotNow()]);
+            reads.add(uniforms("figure"));
+        }
+        core.beginRendering(lodColor, lodDepth, false, null, 0f, reads.toArray(new GpuBuffer[0]));
         GpuTexture[] tex = lodTextures();
         for (int r = 0; r < regions; r++) {
             long off = REGIONS * 4L + (long) r * rung.region() * 20;
             core.multiDrawIndirectCount(lodEarly, lodBindings("lodEarly"), tex, pe, index, true, cmds, off, cmds, r * 4L, rung.region(), 20);
             core.multiDrawIndirectCount(lod, lodBindings("lod"), tex, pd, index, true, discardCmds, off, discardCmds, r * 4L, rung.region(), 20);
         }
+        if (figs > 0) {
+            LodScene sc = scene;
+            boolean wx = sc.weather() && sc.weatherLive();
+            core.draw(figure, with("figure", r(figureBufs[slotNow()])),
+                    new GpuTexture[]{wx ? sc.tempestGround() : dummy, wx ? sc.tempestData() : dummy, core.externalTexture(GpuCore.LIGHTMAP)},
+                    pf, 6 * 36, figs);
+        }
         if (withWater)
             core.multiDrawIndirectCount(water, lodBindings("lod"), tex, pw, index, true, transSorted, 16, transSorted, 0, rung.slots(), 20);
         core.endRendering();
+    }
+
+    /** Writes this frame's far figures into the frame slot's instance buffer; returns how many (0: none, no draw). */
+    private int uploadFigures(Frame f) {
+        figuresDrawn = 0;
+        LodScene.FigureSource src = scene.figures();
+        if (src == null) return 0;
+        ByteBuffer d = ByteBuffer.allocateDirect(LodScene.FigureSource.MAX * LodScene.FigureSource.STRIDE).order(ByteOrder.LITTLE_ENDIAN);
+        // one pixel covers 2 / (m11 * height) blocks per block of distance (the jittered projection is the one drawn with)
+        int n = src.build(d, f.bx + (double) f.fx, f.by + (double) f.fy, f.bz + (double) f.fz,
+                2f / (f.v.projection().m11() * Math.max(1, fbH)));
+        if (n <= 0) return 0;
+        d.limit(n * LodScene.FigureSource.STRIDE).position(0);
+        core.upload(figureBufs[slotNow()], 0, d);
+        return figuresDrawn = n;
+    }
+
+    private ByteBuffer figureUse(Frame f) {
+        LodView v = f.v;
+        LodScene sc = scene;
+        return use("figure", w -> w.mat4("viewProj", f.viewProj.get(new float[16]))
+                .f("fogStart", v.fogStart()).f("fogEnd", v.fogEnd()).f("fogColor", v.fogColor()).i("fogShape", v.fogShape())
+                .i("tempestOn", sc.weather() && sc.weatherLive() ? 1 : 0)
+                .i("tempestCamBlock", f.bx, f.by, f.bz).f("tempestCamFrac", f.fx, f.fy, f.fz));
     }
 
     private void buildPyramid() {
