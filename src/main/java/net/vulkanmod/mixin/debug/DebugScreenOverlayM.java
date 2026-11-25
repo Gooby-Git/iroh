@@ -70,6 +70,7 @@ public abstract class DebugScreenOverlayM {
         strings.add("");
 
         Collections.addAll(strings, WorldRenderer.getInstance().getChunkAreaManager().getStats());
+        Collections.addAll(strings, dev.elemore.iroh.lod.debug.LodDebug.f3Lines()); // VL-10: nothing while Distant Terrain is off
 
         return strings;
     }

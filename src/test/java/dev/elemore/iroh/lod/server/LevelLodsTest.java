@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /**
  * Per-dimension ingest + cascade (VL-3) without a Minecraft server: far more chunks than the store's write-back limit go
  * in, and every level-0 section that was written must have its whole parent chain up to level 4 afterwards (the store's own
- * limit flush does not report its keys; LevelLods flushes first so none is lost).
+ * limit flush remembers its keys and the next flushHeld returns them: RQ-VL3-a, no workaround in LevelLods any more).
  */
 class LevelLodsTest {
     @TempDir

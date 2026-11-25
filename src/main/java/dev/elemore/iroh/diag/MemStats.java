@@ -66,6 +66,7 @@ public final class MemStats {
         var wr = net.vulkanmod.render.chunk.WorldRenderer.getInstance();
         if (wr != null && wr.getChunkAreaManager() != null)
             sb.append("\n  chunk areas: ").append(String.join(", ", wr.getChunkAreaManager().getStats()));
+        sb.append("\n  ").append(dev.elemore.iroh.lod.debug.LodDebug.memLine()); // VL-10
         var cs = net.vulkanmod.render.chunk.ChunkStatusMap.INSTANCE;
         var waiting = net.vulkanmod.render.chunk.WorldRenderer.rebuildWaiting();
         sb.append("\n  maps: ChunkStatusMap ").append(cs == null ? 0 : cs.size())

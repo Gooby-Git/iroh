@@ -28,6 +28,8 @@ final class LodIngest {
     private final LodStore store;
     private final Map<SectionKey, Entry> open = new HashMap<>();
     private final Set<Long> chunks = new HashSet<>();
+    /** Keys the limit flush inside {@link #ingest} wrote; the next {@link #flush} returns them (RQ-VL3-a), each once. */
+    private final Set<SectionKey> carry = new java.util.LinkedHashSet<>();
 
     private static final class Entry {
         final int[] cells;
@@ -134,7 +136,10 @@ final class LodIngest {
             }
         }
         synchronized (this) { chunks.add((long) cx << 32 | (cz & 0xFFFFFFFFL)); }
-        if (heldCount() > MAX_HELD) flush(false);
+        if (heldCount() > MAX_HELD) {
+            List<SectionKey> written = flushNow(false);
+            if (!written.isEmpty()) synchronized (this) { carry.addAll(written); }
+        }
     }
 
     synchronized int heldCount() {
@@ -147,6 +152,17 @@ final class LodIngest {
 
     /** @return the level-0 keys whose stored content changed (the store's listeners are told by the caller) */
     List<SectionKey> flush(boolean all) {
+        List<SectionKey> changed = flushNow(all);
+        synchronized (this) {
+            if (carry.isEmpty()) return changed;
+            Set<SectionKey> merged = new java.util.LinkedHashSet<>(changed);
+            merged.addAll(carry);
+            carry.clear();
+            return new ArrayList<>(merged);
+        }
+    }
+
+    private List<SectionKey> flushNow(boolean all) {
         long now = System.currentTimeMillis();
         List<SectionKey> keys = new ArrayList<>();
         synchronized (this) {
