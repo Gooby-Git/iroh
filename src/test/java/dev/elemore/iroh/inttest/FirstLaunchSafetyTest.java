@@ -187,6 +187,9 @@ public final class FirstLaunchSafetyTest {
         check("deviceCaps failure: upscale features reported off (velocity/FSR unavailable), one reason", !DeviceCaps.requested
                 && !DeviceCaps.velocityCapable() && !DeviceCaps.fsrCapable() && FeatureFailures.reason("deviceCaps") != null);
 
+        // ---- INT-4: ray tracing (card/P5-3 adapter). Requested at launch, seam rt -> one line, RT off, Look -> raster
+        rtCases();
+
         // ---- startup self-check
         FeatureFailures.resetForTest("startupReport");
         String broken = StartupReport.line();
@@ -211,5 +214,90 @@ public final class FirstLaunchSafetyTest {
 
         System.out.println("# firstlaunch " + (pass == total ? "PASS" : "FAIL") + " " + pass + "/" + total);
         System.exit(pass == total ? 0 : 1);
+    }
+
+    /** INT-4: RT requested at launch: forced failure, a device without RT, the Look rule against the pack. */
+    static void rtCases() throws Exception {
+        String[] keys = {"iroh.rt", "iroh.rt.look"};
+        System.setProperty("iroh.rt", "true");
+        System.setProperty("iroh.rt.look", "RAY_TRACED");
+        dev.elemore.iroh.rt.game.RtFailures.resetForTest();
+        FeatureFailures.resetForTest("rt");
+        dev.elemore.iroh.rt.game.RtSwitch.resetForTest();
+        dev.elemore.iroh.rt.game.RtDeviceFeatures.resetForTest();
+        long[] r = new long[1];
+        check("rt forced failure at device creation: chain never throws", noThrow(() -> r[0] = dev.elemore.iroh.rt.game.RtDeviceFeatures.chain(null, null, null, 42L)));
+        check("rt failure: chain unchanged, no extensions added, RT off, ONE recorded failure (" + FeatureFailures.snapshot() + ")",
+                r[0] == 42L && !dev.elemore.iroh.rt.game.RtDeviceFeatures.enabled && !dev.elemore.iroh.rt.game.RtSwitch.ON
+                        && dev.elemore.iroh.rt.game.RtDeviceFeatures.extensions(java.util.Set.of("a")).equals(java.util.Set.of("a"))
+                        && FeatureFailures.snapshot().keySet().equals(java.util.Set.of("rt")));
+        dev.elemore.iroh.rt.game.RtDeviceFeatures.deviceCreated(); // no-op: nothing was chained
+        String line = StartupReport.line();
+        check("rt failure: self-check says rt=failed and inert=NO through failures{rt} (" + line + ")",
+                line.contains(" rt=failed") && line.contains("inert=NO") && line.contains("rt") && !dev.elemore.iroh.rt.game.RtSwitch.ON);
+        check("rt failure: the Look falls back to RASTER (never the pack)", dev.elemore.iroh.render.MainPassArbiter.resolveLook(
+                dev.elemore.iroh.rt.game.RtSwitch.lookRayTraced(), dev.elemore.iroh.rt.game.RtSwitch.ON, false) == dev.elemore.iroh.render.MainPassArbiter.Look.RASTER);
+        // the configured Look wins over a pack request: refused with one line, not recorded as a failure
+        String[] p = new String[1];
+        check("Look RAY_TRACED + pack requested: pack setEnabled never throws", noThrow(() -> p[0] = PackRuntime.setEnabled(true)));
+        check("Look RAY_TRACED wins: pack path stays off, refusal names the Look, not a failure (" + p[0] + ")",
+                p[0] != null && p[0].startsWith("refused: the Look is ray tracing") && !PackRuntime.active() && FeatureFailures.reason("pack") == null);
+        // a device WITHOUT RT: features dropped, one line, Look falls back (pure decision; chain() logs it and returns tail)
+        dev.elemore.iroh.rt.RtCapabilities none = dev.elemore.iroh.rt.RtCapabilities.NONE,
+                full = new dev.elemore.iroh.rt.RtCapabilities(true, true, true, false, false, 16L << 30),
+                noBda = new dev.elemore.iroh.rt.RtCapabilities(true, true, false, false, false, 16L << 30);
+        String a = dev.elemore.iroh.rt.game.RtDeviceFeatures.unavailableReason(false, none, false),
+                b = dev.elemore.iroh.rt.game.RtDeviceFeatures.unavailableReason(true, noBda, true),
+                c = dev.elemore.iroh.rt.game.RtDeviceFeatures.unavailableReason(true, full, false),
+                d = dev.elemore.iroh.rt.game.RtDeviceFeatures.unavailableReason(true, full, true);
+        check("device without RT: every missing piece named (" + a + " | " + b + " | " + c + "), full device -> available",
+                a != null && a.contains("VK_KHR_ray_query") && b != null && b.equals("bufferDeviceAddress") && c != null && c.contains("SNORM") && d == null);
+        String src = Files.readString(Path.of("src/main/java/dev/elemore/iroh/rt/game/RtDeviceFeatures.java"));
+        String ch = HotPathAudit.bodies(src, "chain").get(0);
+        int iWhy = ch.indexOf("unavailableReason("), iRet = ch.indexOf("return tail", iWhy), iBda = ch.indexOf("enable12.bufferDeviceAddress(true)"),
+                iOn = ch.indexOf("enabled = true"), iLog = ch.indexOf("falls back to raster");
+        check("device without RT: chain decides BEFORE touching the 1.2 struct or the flag, logs ONE line and returns the chain unchanged",
+                iWhy > 0 && iLog > iWhy && iRet > iLog && iRet < iBda && iBda < iOn);
+        check("device without RT: the Look falls back to RASTER", dev.elemore.iroh.render.MainPassArbiter.resolveLook(true, false, true)
+                == dev.elemore.iroh.render.MainPassArbiter.Look.RASTER);
+        // a driver that OFFERS RT but refuses vkCreateDevice with it: one line, RT off, retry with the int-3 chain
+        dev.elemore.iroh.rt.game.RtFailures.resetForTest();
+        FeatureFailures.resetForTest("");
+        dev.elemore.iroh.rt.game.RtDeviceFeatures.enabled = true;
+        org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features v12 = org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features.calloc().bufferDeviceAddress(true);
+        long[] back = new long[1];
+        check("vkCreateDevice refused with RT: unchain never throws", noThrow(() -> back[0] = dev.elemore.iroh.rt.game.RtDeviceFeatures.unchain(v12, -3)));
+        check("vkCreateDevice refused with RT: RT off, bufferDeviceAddress cleared, ONE rt failure, VMA/arena flags back to 0, no rt=on (" + FeatureFailures.snapshot() + ")",
+                !dev.elemore.iroh.rt.game.RtDeviceFeatures.enabled && !v12.bufferDeviceAddress() && FeatureFailures.snapshot().keySet().equals(java.util.Set.of("rt"))
+                        && dev.elemore.iroh.rt.game.RtVma.allocatorFlags() == 0 && dev.elemore.iroh.rt.game.RtVma.arenaUsage() == 0
+                        && dev.elemore.iroh.rt.game.RtStartup.apiPart().equals(" rt=failed"));
+        v12.free();
+        String dm = Files.readString(Path.of("src/main/java/net/vulkanmod/vulkan/device/DeviceManager.java"));
+        int c1 = dm.indexOf("int res = vkCreateDevice("), u = dm.indexOf("RtDeviceFeatures.unchain(", c1), c2 = dm.indexOf("res = vkCreateDevice(", u),
+                chk = dm.indexOf("Vulkan.checkResult(res, \"Failed to create logical device\")", c1);
+        check("DeviceManager: a failed create with RT retries ONCE with the original extensions (deviceExts: REQUIRED + present-pacer + sync/memory, merge 3b->4c) before the fatal check",
+                c1 > 0 && u > c1 && c2 > u && chk > c2 && dm.indexOf("heapNames(deviceExts", u) < c2);
+        // the Look row at runtime: rule 8 follows the row (launch Look RAY_TRACED here)
+        String back1 = dev.elemore.iroh.rt.game.RtFrameHooks.applyLook(false);
+        boolean packAllowed = dev.elemore.iroh.render.MainPassArbiter.packRefusal(dev.elemore.iroh.rt.game.RtSwitch.lookRayTraced()) == null;
+        String back2 = dev.elemore.iroh.rt.game.RtFrameHooks.applyLook(true);
+        boolean packRefused = dev.elemore.iroh.render.MainPassArbiter.packRefusal(dev.elemore.iroh.rt.game.RtSwitch.lookRayTraced()) != null;
+        check("Look row at runtime: Navidson lets the pack turn on again; back to ray tracing refuses it and, without the launch features, says restart ("
+                + back1 + ", " + back2 + ")", back1 == null && packAllowed && "restart".equals(back2) && packRefused && !dev.elemore.iroh.rt.game.RtSwitch.ON);
+        String fh = Files.readString(Path.of("src/main/java/dev/elemore/iroh/rt/game/RtFrameHooks.java"));
+        String al = fh.substring(fh.indexOf("public static String applyLook("));
+        check("Look row -> ray tracing turns a running pack path off BEFORE RT may start (rule 8 at runtime)",
+                al.indexOf("PackRuntime.setEnabled(false)") > 0 && al.indexOf("PackRuntime.setEnabled(false)") < al.indexOf("RtSwitch.ON = true"));
+        // RT on in this build = acceleration structures only: the raster picture must keep vanilla face shade + AO
+        String st = fh.substring(fh.indexOf("static void start("), fh.indexOf("public static void worldUnloaded("));
+        check("RT session start keeps shaded mesher colour while no RT pass shades the picture (RT_SHADES_PICTURE false, tintOnly only under it)",
+                !dev.elemore.iroh.rt.game.RtMeshMode.RT_SHADES_PICTURE && st.indexOf("if (RtMeshMode.RT_SHADES_PICTURE)") >= 0
+                        && st.indexOf("if (RtMeshMode.RT_SHADES_PICTURE)") < st.indexOf("RtMeshMode.tintOnly = true"));
+        for (String k : keys) System.clearProperty(k);
+        dev.elemore.iroh.rt.game.RtSwitch.resetForTest();
+        dev.elemore.iroh.rt.game.RtDeviceFeatures.resetForTest();
+        dev.elemore.iroh.rt.game.RtFailures.resetForTest();
+        FeatureFailures.resetForTest("");
+        check("RT not requested: self-check carries no rt= at all", !StartupReport.line().contains(" rt="));
     }
 }

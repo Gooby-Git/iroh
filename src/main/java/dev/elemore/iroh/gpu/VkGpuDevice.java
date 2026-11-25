@@ -1,5 +1,7 @@
 package dev.elemore.iroh.gpu;
 
+import dev.elemore.iroh.perf.PipelineStats;
+
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
@@ -117,6 +119,43 @@ public abstract class VkGpuDevice implements GpuDevice {
         if (r != VK_SUCCESS) throw new IllegalStateException(what + " failed: VkResult " + r);
     }
 
+    // ------------------------------------------------------------------------------------------------ raw access (P5-0)
+    // For Iroh-internal recorders that need more than the api-4 surface (the RT core: acceleration structures, ray-query
+    // pipelines). Not public api; callers live in dev.elemore.iroh.rt.vk and must follow the device's recording rules.
+
+    /** The Vulkan device. */
+    public final VkDevice vkDevice() {
+        return device();
+    }
+
+    /** The command buffer recording now (begins one on the headless device). */
+    public final VkCommandBuffer recordingCommandBuffer() {
+        return cmd();
+    }
+
+    /** A raw buffer with exactly these Vulkan usage flags, under the device's memory rules (cap, deferred free). */
+    public final VkBuf rawBuffer(long bytes, int vkUsage) {
+        return allocBuffer(bytes, vkUsage);
+    }
+
+    /**
+     * R1-REV: true while commands would land inside a render pass (dynamic rendering here; the game device also counts the
+     * main pass), where transfer commands and non-subpass barriers are invalid (VUID-vkCmdUpdateBuffer-renderpass). Pure.
+     */
+    public boolean insideRenderPass() {
+        return inRendering;
+    }
+
+    /** Run {@code r} once the GPU no longer uses what it frees (the device's deferred-free rule). */
+    public final void deferRelease(Runnable r) {
+        deferFree(r);
+    }
+
+    /** True when buffers may carry SHADER_DEVICE_ADDRESS (needed by acceleration structures). */
+    public boolean supportsDeviceAddress() {
+        return false;
+    }
+
     // ------------------------------------------------------------------------------------------------ buffers
 
     @Override
@@ -172,7 +211,9 @@ public abstract class VkGpuDevice implements GpuDevice {
             VkComputePipelineCreateInfo.Buffer ci = VkComputePipelineCreateInfo.calloc(1, s).sType$Default().layout(pl);
             ci.stage().sType$Default().stage(VK_SHADER_STAGE_COMPUTE_BIT).module(mod).pName(s.UTF8("main"));
             LongBuffer lb = s.mallocLong(1);
+            long pipeT0 = System.nanoTime(); // P2-11
             check(vkCreateComputePipelines(device(), pipelineCache(), ci, null, lb), "compute pipeline " + name);
+            PipelineStats.created(PipelineStats.Kind.COMPUTE, System.nanoTime() - pipeT0);
             vkDestroyShaderModule(device(), mod, null);
             return new Pipe(lb.get(0), pl, sl, storageBuffers, sampledTextures, pushBytes, true, 0, 0);
         }
@@ -250,7 +291,9 @@ public abstract class VkGpuDevice implements GpuDevice {
                     .pDynamicState(VkPipelineDynamicStateCreateInfo.calloc(s).sType$Default().pDynamicStates(s.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR)))
                     .layout(pl).renderPass(renderPass(colorFormat, depthFormat, false)).subpass(0);
             LongBuffer lb = s.mallocLong(1);
+            long pipeT0 = System.nanoTime(); // P2-11
             check(vkCreateGraphicsPipelines(device(), pipelineCache(), ci, null, lb), "draw pipeline " + name);
+            PipelineStats.created(PipelineStats.Kind.GRAPHICS, System.nanoTime() - pipeT0);
             vkDestroyShaderModule(device(), vm, null);
             vkDestroyShaderModule(device(), fm, null);
             return new Pipe(lb.get(0), pl, sl, storageBuffers, sampledTextures, pushBytes, false, colorFormat, depthFormat);
@@ -284,7 +327,7 @@ public abstract class VkGpuDevice implements GpuDevice {
                     .newLayout(VK_IMAGE_LAYOUT_GENERAL).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                     .image(img.image);
             b.subresourceRange().aspectMask(img.aspect).baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            vkCmdPipelineBarrier(cmd(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, null, b);
+            vkCmdPipelineBarrier(cmd(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, GpuCore.TARGET_STAGES, 0, null, null, b); // P2-12: targets are only used in these stages
         } catch (RuntimeException | Error e) { // V-M31: a failed constructor frees what it made (image, view, memory)
             destroyImage(img);
             throw e;

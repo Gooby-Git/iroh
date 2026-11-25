@@ -31,13 +31,37 @@ public abstract class ChunkTask {
             l.countDown();
     }
 
+    /** RQ-HOLES-b: the section origin when the task was created (render thread); a relocation afterwards makes the result stale. */
+    protected final int originX, originY, originZ;
+
     ChunkTask(RenderSection renderSection) {
         this.section = renderSection;
+        this.originX = renderSection == null ? 0 : renderSection.xOffset();
+        this.originY = renderSection == null ? 0 : renderSection.yOffset();
+        this.originZ = renderSection == null ? 0 : renderSection.zOffset();
     }
 
     public abstract String name();
 
     public abstract Result runTask(BuilderResources builderResources);
+
+    /** R-P213BC: packed section position, the failure tracker's key (0 without a section). */
+    long sectionKey() {
+        var s = this.section;
+        return s == null ? 0L : ((long) (s.xOffset() >> 4) & 0x3FFFFF) << 42 | ((long) (s.zOffset() >> 4) & 0x3FFFFF) << 20 | ((long) (s.yOffset() >> 4) & 0xFFFFF);
+    }
+
+    String describeSection() {
+        var s = this.section;
+        return s == null ? "?" : (s.xOffset() >> 4) + "," + (s.yOffset() >> 4) + "," + (s.zOffset() >> 4);
+    }
+
+    /** R-P213BC: the task threw on a builder thread; ask for the section to be meshed again (the dispatcher bounds how often). */
+    void markForRebuild() {
+        var s = this.section;
+        if (s != null && !this.cancelled.get())
+            s.setDirty(false);
+    }
 
     public void cancel() {
         this.cancelled.set(true);

@@ -1,8 +1,10 @@
 package dev.elemore.iroh.vktest;
 
+import dev.elemore.iroh.rt.game.RtDeviceFeatures;
 import dev.elemore.iroh.temporal.DeviceCaps;
 import dev.elemore.iroh.upscale.fsr.FsrUpscaler;
 import net.vulkanmod.vulkan.device.IndirectDrawCaps;
+import net.vulkanmod.vulkan.device.SyncMemCaps;
 import net.vulkanmod.vulkan.util.VkEnum;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -15,7 +17,7 @@ import java.util.Set;
 import static org.lwjgl.vulkan.VK12.*;
 
 /**
- * H1B (RQ-H1-c): the PRODUCTION capability decision (DeviceCaps.apply -> linkFeatureChain -> vkCreateDevice -> the tier getters) run once per
+ * H1B (RQ-H1-c): the PRODUCTION capability decision (DeviceCaps.apply -> linkFeatureChain -> RtDeviceFeatures.chain -> vkCreateDevice -> the tier getters) run once per
  * device, so the hardware matrix (tools/hw-matrix.sh, Khronos profiles on lavapipe) exercises it per GPU tier. For each device it:
  * (1) creates the rc14 device (upscale features off) and checks nothing is enabled; (2) creates the upscale device with the real chain and checks
  * every enabled bit is offered, and that DeviceCaps' fsr / velocity / fp16 answers equal an independent derivation from raw Vulkan queries;
@@ -75,7 +77,7 @@ public final class HwCapsRepro {
             tier = upTier;
             extra = " fsr3=" + (natives && DeviceCaps.fsrCapable() ? "available" : natives ? "needs-device-features" : "needs-native-library")
                 + " fsrCtx=" + (fsrMade ? "created" : "n/a") + " dlss=" + (nvidia ? "notYet(nvidia)" : "needsNvidia")
-                + rtTier(s, phys, exts) + terrainTier(s, phys);
+                + rtTier(s, phys, exts) + terrainTier(s, phys) + syncMemPath(s, phys, exts);
             for (String e : Float16Repro.ERRORS.subList(before, Float16Repro.ERRORS.size())) {
                 System.out.println("    ! " + e.substring(0, Math.min(170, e.length())).replace("\n", " "));
             }
@@ -93,8 +95,47 @@ public final class HwCapsRepro {
         System.exit(ok ? 0 : 1);
     }
 
-    /** RT tier hook: the 2b branch has no RT core. */
-    static String rtTier(MemoryStack s, VkPhysicalDevice phys, Set<String> exts) { return " rt=n/a(branch has no RT)"; }
+    /**
+     * RT tier: the production RtDeviceFeatures decision (made inside the last create()) against an independent raw derivation:
+     * all three extensions + accelerationStructure + rayQuery + bufferDeviceAddress + R16G16B16A16_SNORM as an AS vertex format.
+     */
+    static String rtTier(MemoryStack outer, VkPhysicalDevice phys, Set<String> exts) {
+        try (MemoryStack s = outer.push()) {
+            boolean ext = true;
+            for (String e : RtDeviceFeatures.EXTENSIONS) ext &= exts.contains(e);
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR as = VkPhysicalDeviceAccelerationStructureFeaturesKHR.calloc(s).sType$Default();
+            VkPhysicalDeviceRayQueryFeaturesKHR rq = VkPhysicalDeviceRayQueryFeaturesKHR.calloc(s).sType$Default().pNext(as.address());
+            VkPhysicalDeviceVulkan12Features a12 = VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default().pNext(rq.address());
+            vkGetPhysicalDeviceFeatures2(phys, VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(a12.address()));
+            VkFormatProperties fp = VkFormatProperties.calloc(s);
+            vkGetPhysicalDeviceFormatProperties(phys, VK_FORMAT_R16G16B16A16_SNORM, fp);
+            boolean snorm = (fp.bufferFeatures() & KHRAccelerationStructure.VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) != 0;
+            boolean expect = ext && as.accelerationStructure() && rq.rayQuery() && a12.bufferDeviceAddress() && snorm;
+            check(RtDeviceFeatures.enabled == expect, "RT enabled=" + RtDeviceFeatures.enabled + " but raw capabilities say " + expect + " (ext=" + ext + " as=" + as.accelerationStructure()
+                + " rq=" + rq.rayQuery() + " bda=" + a12.bufferDeviceAddress() + " snorm=" + snorm + ")");
+            check(RtDeviceFeatures.enabled == (RtDeviceFeatures.unavailable == null), "RT enabled=" + RtDeviceFeatures.enabled + " vs unavailable reason " + RtDeviceFeatures.unavailable);
+            check(!RtDeviceFeatures.enabled || RtDeviceFeatures.caps.supported(), "RT enabled but RtCapabilities.supported() is false");
+            if (RtDeviceFeatures.enabled) return " rt=on(AS+rayQuery+BDA, snormAsVertex)";
+            return " rt=unavailable(" + (RtDeviceFeatures.unavailable == null ? "?" : RtDeviceFeatures.unavailable.replace(' ', '_')) + ")";
+        }
+    }
+
+    /** H1B (RQ-H1-b): why the RT harnesses cannot run on this device (they SKIP with it), or null. Raw queries only. */
+    static String rtAbsent(MemoryStack outer, VkPhysicalDevice phys) {
+        try (MemoryStack s = outer.push()) {
+            Set<String> exts = VkEnum.deviceExtensions(phys);
+            boolean ext = true;
+            for (String e : RtDeviceFeatures.EXTENSIONS) ext &= exts.contains(e);
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR as = VkPhysicalDeviceAccelerationStructureFeaturesKHR.calloc(s).sType$Default();
+            VkPhysicalDeviceRayQueryFeaturesKHR rq = VkPhysicalDeviceRayQueryFeaturesKHR.calloc(s).sType$Default().pNext(as.address());
+            VkPhysicalDeviceVulkan12Features a12 = VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default().pNext(rq.address());
+            vkGetPhysicalDeviceFeatures2(phys, VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(a12.address()));
+            VkFormatProperties fp = VkFormatProperties.calloc(s);
+            vkGetPhysicalDeviceFormatProperties(phys, VK_FORMAT_R16G16B16A16_SNORM, fp);
+            boolean snorm = (fp.bufferFeatures() & KHRAccelerationStructure.VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) != 0;
+            return RtDeviceFeatures.unavailableReason(ext, new dev.elemore.iroh.rt.RtCapabilities(as.accelerationStructure(), rq.rayQuery(), a12.bufferDeviceAddress(), false, false, 0), snorm);
+        }
+    }
 
     static void check(boolean ok, String msg) { if (!ok) PROBLEMS.add(msg); }
 
@@ -139,6 +180,11 @@ public final class HwCapsRepro {
             a11.pNext(a12.address());
             vkGetPhysicalDeviceFeatures2(phys, a2);
             if (maskFirstInstance) a2.features().drawIndirectFirstInstance(false);
+            IndirectDrawCaps.applyDrawCount(a12, e12); // P2-7b: DeviceManager order (drawIndirectCount, then the terrain tier)
+            lastEnabledDrawCount = e12.drawIndirectCount();
+            IndirectDrawCaps.applyMinmax(a12, e12); // P2-7c: DeviceManager order (samplerFilterMinmax where offered, then the R32F format bit)
+            IndirectDrawCaps.noteMinmaxFormat(net.vulkanmod.render.chunk.cull.HiZPyramid.r32fMinmax(phys));
+            lastEnabledMinmax = e12.samplerFilterMinmax();
             IndirectDrawCaps.apply(a2.features(), a11, e2.features(), e11); // P2-3: DeviceManager order (before DeviceCaps)
             lastEnabledMdi = e2.features().multiDrawIndirect();
             lastEnabledFirstInstance = e2.features().drawIndirectFirstInstance();
@@ -174,13 +220,18 @@ public final class HwCapsRepro {
      * fallback (T-C). Checked on the real device, on the same device with firstInstance masked (no profile lacks it), and on the
      * pure decision table. Returns the tier-line fragment.
      */
+    static boolean lastEnabledDrawCount, lastEnabledMinmax;
+
     static String terrainTier(MemoryStack s, VkPhysicalDevice phys) {
-        boolean rawMdi, rawSdp, rawFi;
+        boolean rawMdi, rawSdp, rawFi, rawDc, rawMinmax;
         try (MemoryStack f = s.push()) {
-            VkPhysicalDeviceVulkan11Features a11 = VkPhysicalDeviceVulkan11Features.calloc(f).sType$Default();
+            VkPhysicalDeviceVulkan12Features a12 = VkPhysicalDeviceVulkan12Features.calloc(f).sType$Default();
+            VkPhysicalDeviceVulkan11Features a11 = VkPhysicalDeviceVulkan11Features.calloc(f).sType$Default().pNext(a12.address());
             VkPhysicalDeviceFeatures2 a2 = VkPhysicalDeviceFeatures2.calloc(f).sType$Default().pNext(a11.address());
             vkGetPhysicalDeviceFeatures2(phys, a2);
             rawMdi = a2.features().multiDrawIndirect(); rawSdp = a11.shaderDrawParameters(); rawFi = a2.features().drawIndirectFirstInstance();
+            rawDc = a12.drawIndirectCount();
+            rawMinmax = a12.samplerFilterMinmax();
         }
         // the device as created by the last production create(..) call (the upscale device)
         IndirectDrawCaps.TerrainTier t = IndirectDrawCaps.tier();
@@ -191,6 +242,22 @@ public final class HwCapsRepro {
         check(!lastEnabledFirstInstance || rawFi, "drawIndirectFirstInstance enabled but not offered");
         check(!lastEnabledMdi || (rawMdi && rawSdp), "multiDrawIndirect enabled but not offered");
         String real = t == IndirectDrawCaps.TerrainTier.INDIRECT ? "indirect" : "direct";
+        // P2-7b: GPU terrain-cull tier from the same device: COUNT (T-A) / FIXED (T-B) / CPU (T-C)
+        IndirectDrawCaps.CullTier ct = IndirectDrawCaps.cullTier();
+        IndirectDrawCaps.CullTier ctExpect = IndirectDrawCaps.decideCull(expect, rawDc);
+        check(ct == ctExpect, "cull tier " + ct + " != raw " + ctExpect + " (drawIndirectCount=" + rawDc + ")");
+        check(lastEnabledDrawCount == rawDc, "drawIndirectCount enabled=" + lastEnabledDrawCount + " offered=" + rawDc);
+        String cull = switch (ct) { case COUNT -> "count(T-A)"; case FIXED -> "fixed(T-B)"; case CPU -> "cpu(T-C)"; };
+        // P2-7c: Hi-Z pyramid reduction path from the same device: MINMAX (samplerFilterMinmax + R32F minmax format bit) / SHADER / NONE
+        boolean fmtMinmax = net.vulkanmod.render.chunk.cull.HiZPyramid.r32fMinmax(phys);
+        IndirectDrawCaps.HiZPath hz = IndirectDrawCaps.hiZPath(), hzExpect = IndirectDrawCaps.decideHiZ(ctExpect, rawMinmax, fmtMinmax);
+        check(hz == hzExpect, "hiz path " + hz + " != raw " + hzExpect + " (samplerFilterMinmax=" + rawMinmax + " r32fMinmax=" + fmtMinmax + ")");
+        check(lastEnabledMinmax == rawMinmax, "samplerFilterMinmax enabled=" + lastEnabledMinmax + " offered=" + rawMinmax);
+        check(IndirectDrawCaps.decideHiZ(IndirectDrawCaps.CullTier.CPU, true, true) == IndirectDrawCaps.HiZPath.NONE
+                && IndirectDrawCaps.decideHiZ(IndirectDrawCaps.CullTier.FIXED, true, false) == IndirectDrawCaps.HiZPath.SHADER
+                && IndirectDrawCaps.decideHiZ(IndirectDrawCaps.CullTier.COUNT, false, true) == IndirectDrawCaps.HiZPath.SHADER
+                && IndirectDrawCaps.decideHiZ(IndirectDrawCaps.CullTier.COUNT, true, true) == IndirectDrawCaps.HiZPath.MINMAX, "decideHiZ table");
+        cull += " hiz=" + hz.name().toLowerCase();
         // fallback: the same device without drawIndirectFirstInstance must choose direct draws and create cleanly
         create(s, false, true);
         check(IndirectDrawCaps.tier() == IndirectDrawCaps.TerrainTier.DIRECT, "masked firstInstance: tier " + IndirectDrawCaps.tier() + " (expected DIRECT)");
@@ -203,12 +270,69 @@ public final class HwCapsRepro {
         }
         create(s, false); // leave the real decision behind
         check(IndirectDrawCaps.tier() == t, "terrain tier not restored");
-        return " terrainDraw=" + real + (t == IndirectDrawCaps.TerrainTier.INDIRECT ? "(firstInstance)" : "(T-C fallback)") + " terrainFallback=direct";
+        for (IndirectDrawCaps.TerrainTier tt : IndirectDrawCaps.TerrainTier.values())
+            for (boolean dc : new boolean[]{false, true})
+                check(IndirectDrawCaps.decideCull(tt, dc) == (tt != IndirectDrawCaps.TerrainTier.INDIRECT ? IndirectDrawCaps.CullTier.CPU
+                        : dc ? IndirectDrawCaps.CullTier.COUNT : IndirectDrawCaps.CullTier.FIXED), "decideCull(" + tt + ", " + dc + ")");
+        return " terrainDraw=" + real + (t == IndirectDrawCaps.TerrainTier.INDIRECT ? "(firstInstance)" : "(T-C fallback)") + " terrainFallback=direct terrainCull=" + cull;
     }
 
-    /** Branch hook: extra feature structs the branch's own device code chains behind the 1.2 struct (none on 2b). */
-    static void extendChain(MemoryStack s, VkPhysicalDevice phys, VkPhysicalDeviceVulkan12Features e12) {}
+    static SyncMemCaps.Decision lastSyncMem;
 
-    /** Branch hook: device extensions the branch's own device code enables (none on 2b). */
-    static void deviceExtensions(MemoryStack s, VkDeviceCreateInfo dci) {}
+    /** Branch hook: extra feature structs the device code chains behind the 1.2 struct (P2-12 timeline semaphore + memory priority, then the RT structs on 4c). */
+    static void extendChain(MemoryStack s, VkPhysicalDevice phys, VkPhysicalDeviceVulkan12Features e12) {
+        Set<String> exts = VkEnum.deviceExtensions(phys);
+        VkPhysicalDeviceVulkan12Features a12 = VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default();
+        vkGetPhysicalDeviceFeatures2(phys, VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(a12.address()));
+        lastSyncMem = SyncMemCaps.apply(exts, a12.timelineSemaphore(), SyncMemCaps.priorityFeatureOffered(s, phys, exts), e12);
+        if (lastSyncMem.priority()) SyncMemCaps.chainPriority(e12, VkPhysicalDeviceMemoryPriorityFeaturesEXT.calloc(s));
+        RtDeviceFeatures.enabled = false;
+        RtDeviceFeatures.unavailable = null;
+        e12.pNext(RtDeviceFeatures.chain(s, phys, e12, e12.pNext())); // DeviceManager order: RT structs after the P2-10/P2-12 structs
+    }
+
+    /** Branch hook: device extensions the device code enables (P2-12 memory budget / priority when offered, RT extensions on 4c). */
+    static void deviceExtensions(MemoryStack s, VkDeviceCreateInfo dci) {
+        List<String> names = new java.util.ArrayList<>(SyncMemCaps.extensionNames());
+        if (RtDeviceFeatures.enabled) java.util.Collections.addAll(names, RtDeviceFeatures.EXTENSIONS);
+        if (names.isEmpty()) return;
+        PointerBuffer pb = s.mallocPointer(names.size());
+        for (String n : names) pb.put(s.UTF8(n));
+        dci.ppEnabledExtensionNames(pb.flip());
+    }
+
+    /**
+     * P2-12: the sync / memory path this device takes (timeline vs binary semaphores, VK_EXT_memory_budget, VK_EXT_memory_priority), checked
+     * against a raw query (used only when offered) and with each switch off (the fallback creates a clean device). Returns the tier-line fragment.
+     */
+    static String syncMemPath(MemoryStack s, VkPhysicalDevice phys, Set<String> exts) {
+        SyncMemCaps.Decision real = lastSyncMem;
+        boolean rawTl;
+        try (MemoryStack f = s.push()) {
+            VkPhysicalDeviceVulkan12Features a12 = VkPhysicalDeviceVulkan12Features.calloc(f).sType$Default();
+            vkGetPhysicalDeviceFeatures2(phys, VkPhysicalDeviceFeatures2.calloc(f).sType$Default().pNext(a12.address()));
+            rawTl = a12.timelineSemaphore();
+        }
+        boolean rawBudget = exts.contains(SyncMemCaps.EXT_BUDGET), rawPrio = exts.contains(SyncMemCaps.EXT_PRIORITY) && SyncMemCaps.priorityFeatureOffered(s, phys, exts);
+        check(real != null && real.timeline() == rawTl && real.budget() == rawBudget && real.priority() == rawPrio,
+            "sync/memory decision " + real + " != raw (timeline=" + rawTl + " budget=" + rawBudget + " priority=" + rawPrio + ")");
+        String path = real == null ? "?" : real.path();
+        String oldT = System.getProperty("iroh.sync.timeline"), oldM = System.getProperty("iroh.memory.ext");
+        try {
+            System.setProperty("iroh.sync.timeline", "off");
+            System.setProperty("iroh.memory.ext", "off");
+            create(s, false);
+            check(lastSyncMem != null && !lastSyncMem.timeline() && !lastSyncMem.budget() && !lastSyncMem.priority(), "switches off: decision still " + lastSyncMem);
+        } finally {
+            restore("iroh.sync.timeline", oldT);
+            restore("iroh.memory.ext", oldM);
+        }
+        create(s, false); // leave the real decision behind
+        check(lastSyncMem != null && lastSyncMem.equals(real), "sync/memory decision not restored: " + lastSyncMem);
+        return " syncPath=" + path.replace(' ', ',');
+    }
+
+    private static void restore(String k, String v) {
+        if (v == null) System.clearProperty(k); else System.setProperty(k, v);
+    }
 }

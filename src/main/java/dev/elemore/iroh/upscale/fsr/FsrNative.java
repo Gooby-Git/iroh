@@ -13,6 +13,10 @@ public final class FsrNative {
 
     public static native String version();
     public static native int structSize();
+    /** FSR-Q6: size of the generateReactive parameter block (self-check against {@link FsrDispatchStruct#REACTIVE_SIZE}) */
+    public static native int reactiveStructSize();
+    /** FSR-Q6: ffxFsr3UpscalerContextGenerateReactiveMask, recorded into the command buffer named by the block */
+    public static native void generateReactive(long ctx, ByteBuffer params);
     public static native int phaseCount(int renderW, int displayW);
     public static native float[] jitter(int index, int phaseCount);
     public static native float upscaleRatio(int mode);
@@ -25,6 +29,10 @@ public final class FsrNative {
     public static native long[] memoryBytes(long ctx);
     public static native void destroy(long ctx);
     public static native void dispatch(long ctx, ByteBuffer params);
+/** FfxFsr3UpscalerConfigureUpscaleKey (0..4, see {@link FsrTuning}); returns the value the SDK stored after its own clamp. */
+public static native float setConstant(long ctx, int key, float value);
+/** The five tuning constants as currently stored, in key order. */
+public static native float[] getConstants(long ctx);
 
     // ---- frame generation components (optical flow + frame interpolation, no swapchain proxy)
     public static native int fgStructSize();

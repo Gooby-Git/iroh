@@ -117,6 +117,9 @@ public final class PackRuntime {
             i.unload();
     }
 
+    /** INT-4: the "Look is ray tracing" refusal is logged once per session */
+    private static boolean lookRefusalLogged;
+
     /** V-5: a switch from another thread (Proctor's proctor-conn, IrohDebug) waits this long for the render thread */
     static final long SWITCH_WAIT_MS = 10_000;
 
@@ -131,6 +134,20 @@ public final class PackRuntime {
 
     private static synchronized String setEnabledNow(boolean on) {
         if (on) {
+            // INT-4 MainPassArbiter rule 8: the configured Look wins; RAY_TRACED keeps the pack path off (one line)
+            String look = dev.elemore.iroh.render.MainPassArbiter.packRefusal(dev.elemore.iroh.rt.game.RtSwitch.lookRayTraced());
+            if (look != null) {
+                active = false;
+                if (!lookRefusalLogged) {
+                    lookRefusalLogged = true;
+                    try {
+                        net.vulkanmod.Initializer.LOGGER.warn("Iroh pack: {}", look);
+                    } catch (Throwable ignored) {
+                        System.out.println("Iroh pack: " + look); // offline
+                    }
+                }
+                return "refused: " + look;
+            }
             try {
                 dev.elemore.iroh.diag.FeatureFailures.inject("pack");
                 if (impl == null)

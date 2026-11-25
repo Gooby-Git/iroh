@@ -105,8 +105,8 @@ public class LodConfigTest {
         Path e = dir("e", true, false);
         Files.writeString(e.resolve("iroh.json"), "{\"version\": 1, \"showFps\": true}");
         load(e);
-        check(LodConfig.INSTANCE.distance == 12288 && json(e).has("lod.distance") && json(e).get("showFps").getAsBoolean(),
-                "existing iroh.json without lod keys: Vista values imported, other keys kept");
+        check(LodConfig.INSTANCE.distance == 12288 && json(e).has("lod.distance") && json(e).get("telemetryOverlay").getAsBoolean() && !json(e).has("showFps"),
+                "existing iroh.json without lod keys: Vista values imported, other keys kept (showFps migrated to telemetryOverlay by TEL-1)");
 
         // --- E: clamps, -Dvista.cpuThreads ---
         Path f = Files.createTempDirectory("iroh-lod-f");

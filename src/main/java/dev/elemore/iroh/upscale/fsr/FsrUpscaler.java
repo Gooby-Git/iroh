@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 import java.util.EnumSet;
 
 /**
- * FSR 3.1 temporal upscaler on AMD's open Vulkan backend (FidelityFX SDK 1.1.4, MIT, patched: 3.1.4 host + 3.1.6 shaders).
+ * FSR 3.1 temporal upscaler on AMD's open Vulkan backend (FidelityFX SDK 1.1.4 base, MIT, patched to 3.1.6 parity: SDK v2.4.0 shaders + debug-check host deltas, see check-shader-delta.sh).
  * Create it with {@link #create}, which returns null-safe capabilities via {@link #probe()} when the native library is absent.
  * Thread rule: render thread only (see {@link FsrNative}).
  */
@@ -79,7 +79,36 @@ public final class FsrUpscaler implements Upscaler {
         FsrNative.dispatch(ctx, params);
     }
 
-    /** FFX runtime warnings/errors since the last call (empty string when none). */
+    private final ByteBuffer reactiveParams = FsrDispatchStruct.allocateReactive();
+
+    /**
+     * FSR-Q6: the SDK's auto-generated reactive mask: out = clamp-ish(scale * |colour - opaque|) (see {@link ReactiveGen}), recorded into
+     * {@code cmd} before the dispatch that reads {@code out}. opaque + colour SHADER_READ_ONLY, out R32_SFLOAT with STORAGE usage in GENERAL.
+     */
+    public void generateReactive(long cmd, ImageRef opaque, ImageRef colour, ImageRef out, int renderW, int renderH, ReactiveGen g) {
+        if (ctx == 0) throw new FsrException("generateReactive on a closed FsrUpscaler");
+        FsrDispatchStruct.writeReactive(reactiveParams, cmd, opaque, colour, out, renderW, renderH, g.scale(), g.cutoff(), g.binaryValue(), g.flags());
+        FsrNative.generateReactive(ctx, reactiveParams);
+    }
+
+    /** Sets one tuning constant (clamped by the SDK); returns the stored value. */
+    public float setConstant(FsrTuning.Key key, float value) {
+        if (ctx == 0) throw new FsrException("setConstant on a closed FsrUpscaler");
+        return FsrNative.setConstant(ctx, key.id, value);
+    }
+
+    /** The five tuning constants as stored, in {@link FsrTuning.Key} order. */
+    public float[] constants() {
+        if (ctx == 0) throw new FsrException("constants on a closed FsrUpscaler");
+        return FsrNative.getConstants(ctx);
+    }
+
+    /** Applies all five values of a tuning set. */
+    public void apply(FsrTuning t) {
+        for (FsrTuning.Key k : FsrTuning.Key.values()) setConstant(k, t.get(k));
+    }
+
+    /** FFX runtime warnings/errors since the last call (empty string when none; only filled when DEBUG_CHECKING is set). */
     public String drainMessages() {
         return FsrNative.drainMessages();
     }

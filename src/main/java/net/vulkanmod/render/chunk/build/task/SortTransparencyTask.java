@@ -34,6 +34,11 @@ public class SortTransparencyTask extends ChunkTask {
 
         CompiledSection compiledSection = this.section.getCompiledSection();
         QuadSorter.SortState transparencyState = compiledSection.transparencyState;
+        // Upstream VulkanMod e5dad79: a rebuild can swap in a compiled section without translucent quads between
+        // scheduling and running this task; restoreSortState(null) then threw on the builder thread.
+        if (transparencyState == null) {
+            return Result.CANCELLED;
+        }
 
         TerrainBuilder bufferBuilder = builderPack.builder(TerrainRenderType.TRANSLUCENT);
         bufferBuilder.begin();
@@ -42,13 +47,14 @@ public class SortTransparencyTask extends ChunkTask {
         bufferBuilder.setupQuadSorting(x - (float) this.section.xOffset(), y - (float) this.section.yOffset(), z - (float) this.section.zOffset());
         TerrainBuilder.DrawState drawState = bufferBuilder.endDrawing();
 
-        CompileResult compileResult = new CompileResult(this.section, false);
+        CompileResult compileResult = new CompileResult(this.section, false, this.originX, this.originY, this.originZ);
         UploadBuffer uploadBuffer = new UploadBuffer(bufferBuilder, drawState);
         compileResult.renderedLayers.put(TerrainRenderType.TRANSLUCENT, uploadBuffer);
 
         bufferBuilder.reset();
 
         if (this.cancelled.get()) {
+            uploadBuffer.release(); // upstream VulkanMod babff0c: the base leaked the staged / cloned index data here
             return Result.CANCELLED;
         }
 

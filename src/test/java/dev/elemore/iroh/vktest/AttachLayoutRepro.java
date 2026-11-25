@@ -290,9 +290,9 @@ public final class AttachLayoutRepro {
             LongBuffer lb = s.mallocLong(1);
             String tag = (fixed ? "v3-new " : "v0-negative-control ") + kase;
             Img color = new Img(FreshTextureLayoutRepro.image(s, env.dev, env.mem, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-                    VK_IMAGE_ASPECT_COLOR_BIT, W, H, 1, 0), VK_IMAGE_ASPECT_COLOR_BIT, false);
+                    VK_IMAGE_ASPECT_COLOR_BIT, W, H, 1, 0, true), VK_IMAGE_ASPECT_COLOR_BIT, false);
             Img depth = new Img(FreshTextureLayoutRepro.image(s, env.dev, env.mem, VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                    VK_IMAGE_ASPECT_DEPTH_BIT, W, H, 1, 0), VK_IMAGE_ASPECT_DEPTH_BIT, true);
+                    VK_IMAGE_ASPECT_DEPTH_BIT, W, H, 1, 0, true), VK_IMAGE_ASPECT_DEPTH_BIT, true);
             name(s, env.dev, color.img, fixed ? tag + " colour" : "v0-negative-control");
             name(s, env.dev, depth.img, fixed ? tag + " depth" : "v0-negative-control");
             // Iroh's RenderPass for a GL framebuffer: initial = attachment layouts (barriers come from the tracker), LOAD

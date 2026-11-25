@@ -110,13 +110,15 @@ public final class UpscaleDefaultOffTest {
         // Wiring: the temporal package is referenced from exactly these files outside itself.
         Set<String> expected = new TreeSet<>(Set.of(
                 "net/vulkanmod/vulkan/VRenderSystem.java", "dev/elemore/iroh/shader/UniformSlots.java",
-                "net/vulkanmod/vulkan/shader/Pipeline.java", "dev/elemore/iroh/glshim/GlState.java",
+                "net/vulkanmod/vulkan/shader/Pipeline.java", "net/vulkanmod/vulkan/shader/Uniforms.java", "dev/elemore/iroh/glshim/GlState.java",
                 "net/vulkanmod/vulkan/pass/DefaultMainPass.java", "dev/elemore/iroh/apiimpl/WorldStages.java",
                 "net/vulkanmod/vulkan/device/DeviceManager.java", "net/vulkanmod/vulkan/Vulkan.java",
                 "net/vulkanmod/mixin/render/upscale/IrohRenderScaleGameM.java", "net/vulkanmod/mixin/render/upscale/IrohRenderScaleLevelM.java",
                 "dev/elemore/iroh/api/IrohDebug.java", "net/vulkanmod/vulkan/framebuffer/SceneTarget.java",
                 "dev/elemore/iroh/config/IrohOptions.java",
-                "dev/elemore/iroh/diag/StartupReport.java")); // INT-2: read-only (startup self-check line)
+                "dev/elemore/iroh/diag/StartupReport.java", // INT-2: read-only (startup self-check line)
+                "dev/elemore/iroh/telemetry/McSources.java", // TEL-1 (merge int-2b): read-only (overlay shows scale mode / temporal state)
+                "dev/elemore/iroh/lod/render/LodSession.java")); // VL-6 (merge lod): the LOD frame jitters with the temporal upscaler
         Set<String> found = new TreeSet<>();
         Path root = Path.of("src/main/java");
         for (Path p : Files.walk(root).filter(p -> p.toString().endsWith(".java") && !p.toString().contains("dev/elemore/iroh/temporal/") && !p.toString().contains("dev/elemore/iroh/upscale/")).toList())

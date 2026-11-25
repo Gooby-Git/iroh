@@ -32,7 +32,11 @@ public final class TemporalFrame {
     public static int phaseCount = 1;
     public static float jitterPxX, jitterPxY, jitterNdcX, jitterNdcY;
     public static float mipBias;
+    /** FSR-Q5: the bias of alpha-tested (cutout) pipelines: clamped toward 0 so foliage and fences keep their edges */
+    public static float cutoutBias;
     public static boolean velocityOn;
+    /** FSR-Q6/Q7: where the reactive mask comes from this frame */
+    public static dev.elemore.iroh.upscale.ReactiveMode reactiveMode = dev.elemore.iroh.upscale.ReactiveMode.DEFAULT;
     public static boolean viewportFix;
     /** 0 none, 1 velocity, 2 reactive, 3 depth, 4 jitter (velocity.comp modes) */
     public static int debugMode;
@@ -123,18 +127,22 @@ public final class TemporalFrame {
         jitterNdcY = TemporalMath.jitterNdcY(jitterPxY, renderH);
         JITTER_ON = jitter;
 
+        // FSR-Q5: the bias follows the CURRENT render size every frame (mode switch, render scale, later dynamic resolution),
+        // quantized so a sliding size creates a bounded set of samplers; cutout pipelines clamp it (samplerBias).
         String mb = DebugSwitches.getOr(UpscaleSwitches.MIP_BIAS, "auto");
         if (mb.equals("off")) {
             mipBias = 0f;
         } else if (mb.equals("auto")) {
-            mipBias = jitter ? TemporalMath.mipBias(renderW, displayW) : 0f;
+            mipBias = jitter ? dev.elemore.iroh.upscale.MipBias.resolve(
+                    dev.elemore.iroh.upscale.MipBias.Mode.parse(DebugSwitches.getOr(UpscaleSwitches.MIP_MODE, "pixelart")), renderW, displayW) : 0f;
         } else {
             try {
-                mipBias = Float.parseFloat(mb);
+                mipBias = dev.elemore.iroh.upscale.MipBias.quantize(Float.parseFloat(mb));
             } catch (NumberFormatException e) {
                 mipBias = 0f;
             }
         }
+        cutoutBias = dev.elemore.iroh.upscale.MipBias.cutout(mipBias);
         MIP_ON = mipBias != 0f;
 
         debugMode = switch (DebugSwitches.getOr(UpscaleSwitches.DEBUG_VIEW, "off")) {
@@ -144,6 +152,7 @@ public final class TemporalFrame {
             case "jitter" -> 4;
             default -> 0;
         };
+        reactiveMode = dev.elemore.iroh.upscale.ReactiveMode.parse(DebugSwitches.getOr(UpscaleSwitches.REACTIVE_MODE, dev.elemore.iroh.upscale.ReactiveMode.DEFAULT.key));
         String v = DebugSwitches.getOr(UpscaleSwitches.VELOCITY, "auto");
         velocityOn = v.equals("on") || (v.equals("auto") && (upscalerWantsVelocity || debugMode != 0));
         String vf = DebugSwitches.getOr(UpscaleSwitches.VIEWPORT_FIX, "on");
@@ -193,6 +202,34 @@ public final class TemporalFrame {
             return;
         handCur.set(projection).mul(HAND_SCRATCH.set(modelView)); // INT-2: no per-frame Matrix4d
         haveHandCur = true;
+    }
+
+    /** H1C (RQ-APP1-d): frameTimeDelta bounds in ms. SDK docs: values below 1.0 trigger FSR_API_DEBUG_WARNING (VERIFIED, super-resolution-upscaler.md); the 100 ms cap is ours (UNVERIFIED), so a hitch cannot make FSR believe the motion is huge. */
+    public static final float FRAME_TIME_MIN_MS = 1f, FRAME_TIME_MAX_MS = 100f;
+
+    public static float clampFrameTime(float ms) {
+        return Float.isNaN(ms) ? 16.7f : Math.max(FRAME_TIME_MIN_MS, Math.min(FRAME_TIME_MAX_MS, ms));
+    }
+
+    private static Object lastCameraType, lastDimension;
+    private static boolean lastScreen, haveContext;
+
+    /**
+     * H1C (RQ-APP1-d): the upscaler must forget its history when the picture changes under it without the camera matrices saying so:
+     * the camera type (F5 first/third person), a screen opening or closing, or another dimension. Level identity and teleports are
+     * handled by the callers ({@code TemporalRuntime.onWorldStart}, {@link #endWorld}). Compared with equals, so tests can pass plain objects.
+     * @return true when the history was dropped
+     */
+    public static boolean noteContext(Object cameraType, boolean screenOpen, Object dimension) {
+        boolean changed = haveContext && (!java.util.Objects.equals(cameraType, lastCameraType) || screenOpen != lastScreen
+                || !java.util.Objects.equals(dimension, lastDimension));
+        lastCameraType = cameraType;
+        lastScreen = screenOpen;
+        lastDimension = dimension;
+        haveContext = true;
+        if (changed)
+            invalidateHistory();
+        return changed;
     }
 
     /** Drops the history (dimension change, respawn, world change). */
@@ -274,6 +311,22 @@ public final class TemporalFrame {
         haveHandCur = haveHandPrev = handValid = false;
         reset = true;
         lastRenderW = lastRenderH = 0;
+        lastCameraType = lastDimension = null;
+        lastScreen = haveContext = false;
         reproject.identity();
+    }
+
+    /**
+     * FSR-Q67: terrain.fsh's per-fragment foliage clamp. In the pass with alpha cutoff 0.5 (cutout_mipped merged into the solid
+     * pass by uniqueOpaqueLayer) fragments with alpha &lt; 1 (leaf, grass, fence edges) are sampled again with this extra bias,
+     * which cancels the sampler's negative bias; 0 everywhere else (the 0.1 cutout and translucent passes are handled per pipeline / left alone).
+     */
+    public static float foliageMipClamp(float alphaCutout) {
+        return MIP_ON && IN_WORLD && alphaCutout >= 0.3f ? -mipBias : 0f;
+    }
+
+    /** FSR-Q5: the world-phase LOD bias for a pipeline's samplers (cutout pipelines get the clamped bias). */
+    public static float samplerBias(net.vulkanmod.vulkan.shader.Pipeline p) {
+        return dev.elemore.iroh.upscale.MipBias.isCutoutPipeline(p.name, net.vulkanmod.vulkan.VRenderSystem.alphaCutout) ? cutoutBias : mipBias;
     }
 }

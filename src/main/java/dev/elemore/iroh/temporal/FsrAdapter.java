@@ -45,7 +45,9 @@ public final class FsrAdapter implements UpscalerAdapter {
             return FsrUpscaler.create(d.getPhysicalDevice().getInstance().address(), d.getPhysicalDevice().address(), d.address(), 0L,
                     flags, shim, rw, rh, dw, dh);
         }
-        @Override public boolean allow(long bytes) { return MemoryGuard.allowOptional(bytes); }
+        @Override public boolean allow(long bytes) { // INT-4: per-context ceiling of the share table + the guard's total
+            return bytes <= dev.elemore.iroh.memory.MemoryShares.Owner.FSR.ceiling(MemoryGuard.BUDGET.cap()) && MemoryGuard.allowOptional(bytes);
+        }
         @Override public void account(long bytes) { MemoryGuard.addExternal(bytes); }
         @Override public void destroyLater(Runnable r) { MemoryManager.getInstance().addFrameOp(r); }
         @Override public void log(String msg) { Initializer.LOGGER.warn("Iroh upscale: {}", msg); }
@@ -56,6 +58,22 @@ public final class FsrAdapter implements UpscalerAdapter {
     @Override public String name() { return "fsr3.1"; }
     @Override public boolean temporal() { return true; }
     @Override public boolean wantsVelocity() { return true; }
+
+    /** -Diroh.fsr.debugChecking=true: FFX debug checker (create flag); its messages go to Iroh's log, each distinct one once. */
+    public static final String DEBUG_CHECKING_PROPERTY = "iroh.fsr.debugChecking";
+    /** -Diroh.fsr.debugView=true: SDK debug view drawn into the output (dispatch flag). */
+    public static final String DEBUG_VIEW_PROPERTY = "iroh.fsr.debugView";
+
+    /** FSR create flags: DEPTH_INFINITE | AUTO_EXPOSURE, plus DEBUG_CHECKING when the property is on. */
+    public static int fsrFlags() {
+        return FsrUpscaler.DEPTH_INFINITE | FsrUpscaler.AUTO_EXPOSURE
+                | (Boolean.getBoolean(DEBUG_CHECKING_PROPERTY) ? FsrUpscaler.DEBUG_CHECKING : 0);
+    }
+
+    /** The five SetConstant tuning values for the live context (Q3 wires the settings to this). */
+    public void setTuning(dev.elemore.iroh.upscale.fsr.FsrTuning t) {
+        session.setTuning(t);
+    }
 
     /** FSR can be used now (a failed create blocks it until the mode/size changes). */
     public boolean usable() {
@@ -76,14 +94,36 @@ public final class FsrAdapter implements UpscalerAdapter {
         session.clearFailure();
     }
 
+    private float tunedRatio = -1f;
+
+    /**
+     * FSR-Q6: records the SDK's auto-generated reactive mask (|colour - opaque| scaled by {@code g}) into {@code out}
+     * (R32_SFLOAT, STORAGE, GENERAL) ahead of the velocity pass, which folds it into the R8 reactive mask. {@code colour}
+     * must be in GENERAL or SHADER_READ_ONLY (the layout it is in NOW), {@code opaque} SHADER_READ_ONLY.
+     * Returns false (caller falls back to the own colour-difference pass) when FSR has no context.
+     */
+    public boolean generateReactive(VkCommandBuffer cmd, VulkanImage colour, VulkanImage opaque, VulkanImage out, int displayW, int displayH,
+                                    dev.elemore.iroh.upscale.fsr.ReactiveGen g) {
+        int flags = fsrFlags();
+        int shim = DeviceCaps.fp16ShadersAllowed() ? 0 : FsrUpscaler.NO_FP16;
+        if (session.ensure(flags, shim, colour.width, colour.height, displayW, displayH) == null)
+            return false;
+        return session.generateReactive(cmd.address(), ref(opaque), ref(colour), ref(out), colour.width, colour.height, g);
+    }
+
     @Override
     public void dispatch(VkCommandBuffer cmd, MemoryStack stack, Inputs in) {
-        int flags = FsrUpscaler.DEPTH_INFINITE | FsrUpscaler.AUTO_EXPOSURE;
+        int flags = fsrFlags();
         int shim = DeviceCaps.fp16ShadersAllowed() ? 0 : FsrUpscaler.NO_FP16;
         FsrUpscaler up = session.ensure(flags, shim, in.renderW(), in.renderH(), in.displayW(), in.displayH());
         if (up == null) {
             Bilinear.INSTANCE.dispatch(cmd, stack, in);
             return;
+        }
+        float ratio = in.renderW() > 0 ? (float) in.displayW() / in.renderW() : 1f;
+        if (ratio != tunedRatio) {   // Q3: per-mode constant defaults (+ -D overrides), re-applied when the mode / scale changes
+            tunedRatio = ratio;
+            session.setTuning(dev.elemore.iroh.upscale.fsr.FsrTuning.forRatio(ratio));
         }
         // inputs -> SHADER_READ_ONLY for compute; output -> GENERAL (explicit: the helper knows no GENERAL)
         toRead(stack, cmd, in.colour());
@@ -92,14 +132,16 @@ public final class FsrAdapter implements UpscalerAdapter {
         toRead(stack, cmd, in.reactive());
         toRead(stack, cmd, in.transparency());
         VulkanImage out = in.output();
+        // P2-12 (RQ-APP1-a): source = the stages/writes of the layout the output rests in, not ALL_COMMANDS
         VulkanImage.transitionLayout(stack, cmd, out, out.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
-                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT,
+                VulkanImage.stagesOfLayout(out.getCurrentLayout()), VulkanImage.writeAccessOfLayout(out.getCurrentLayout()),
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
 
         UpscaleInputs u = FsrSession.inputs(cmd.address(), ref(in.colour()), ref(in.depth()), ref(in.velocity()),
                 ref(in.reactive()), ref(in.transparency()), ref(out),
                 new FsrSession.Numbers(in.jitterX(), in.jitterY(), in.mvScaleX(), in.mvScaleY(), in.renderW(), in.renderH(),
                         in.displayW(), in.displayH(), in.sharpness(), in.frameTimeMs(), in.cameraNear(), in.cameraFar(), in.fovY(), in.reset()));
+        u.debugView = Boolean.getBoolean(DEBUG_VIEW_PROPERTY);
         session.dispatch(u);
 
         // back to what the GUI pass expects (render pass begin moves it on from COLOR_ATTACHMENT)
@@ -112,7 +154,7 @@ public final class FsrAdapter implements UpscalerAdapter {
         if (img == null || img.getCurrentLayout() == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
             return;
         VulkanImage.transitionLayout(stack, cmd, img, img.getCurrentLayout(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+                VulkanImage.stagesOfLayout(img.getCurrentLayout()), VulkanImage.writeAccessOfLayout(img.getCurrentLayout()),
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     }
 
