@@ -226,6 +226,14 @@ tasks.register('lodDebugTest', Test) {
 		workingDir = projectDir
 		doFirst {
 			project.useLavapipe(it)
+			// GPU-AV (-Pvalidate=gpuav): descriptor-check instrumentation crashes llvmpipe (Mesa 26.2.5, layers 1.4.363) on any loop
+			// whose trip count comes from a buffer load with a buffer access inside (2-line repro in knowledge/vista.md VL-6); Vista's
+			// mesh / cull / alloc loops hit it. Those checks are off for the LOD harnesses only; the other GPU-AV checks stay on.
+			def vs = file("${buildDir}/vkval/${tn}/vk_layer_settings.txt")
+			if (project.findProperty('validate')?.toString() == 'gpuav' && vs.exists() && !project.hasProperty('vkvalSet.gpuav_descriptor_checks')) {
+				vs.text = vs.text.replace('khronos_validation.gpuav_descriptor_checks = true', 'khronos_validation.gpuav_descriptor_checks = false')
+				logger.lifecycle("${tn}: GPU-AV descriptor checks off (llvmpipe crash on load-bounded loops, see lod.gradle)")
+			}
 			def lib = file('iroh-native/natives/linux-x64/libiroh_lod.so')
 			if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
 			if (project.hasProperty('lodbatch')) systemProperty 'iroh.lod.batch', project.property('lodbatch')

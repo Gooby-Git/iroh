@@ -64,7 +64,11 @@ public final class LodWorldCheck {
         }
         Path copy = reflinkCopy("minecraft/overworld");
         try (LodStore store = new LodStore(copy)) {
-            run(store);
+            int[] tierA = run(store, false);
+            // T-B: a device without drawIndirectCount (Iroh's zero-tail compute + fixed-count MDI): the same picture
+            int[] tierB = run(store, true);
+            check("tier T-B (no drawIndirectCount) draws the LOD-only scene identically to T-A (" + (tierA == null || tierB == null ? -1 : diff(tierA, tierB))
+                    + " pixels differ)", tierA != null && tierB != null && Arrays.equals(tierA, tierB));
         } finally {
             delete(copy);
         }
@@ -224,8 +228,11 @@ public final class LodWorldCheck {
 
     // ------------------------------------------------------------------------------------------------ run
 
-    static void run(LodStore store) throws Exception {
-        dev = new HeadlessGpuDevice(1L << 30, false);
+    /** One whole run on a fresh device; returns the LOD-only composite. {@code tierB}: the device lacks drawIndirectCount. */
+    static int[] run(LodStore store, boolean tierB) throws Exception {
+        int[] lodOnly = null;
+        String tag = tierB ? "[T-B] " : "";
+        dev = new HeadlessGpuDevice(1L << 30, tierB);
         long baseline = dev.allocatedBytes();
         try {
             core = GpuCore.install(dev);
@@ -250,6 +257,7 @@ public final class LodWorldCheck {
             ResidencyHeap heap = new ResidencyHeap(r.chunkBytes, r.maxChunks(), core.framesInFlight(), r, gate);
             LodClient client = new LodClient(store, new ResidencySlices(r.slicesMemory()), heap, budget, r, mb, () -> 0, core.framesInFlight(), false, false);
             LodDriver driver = new LodDriver(r, LodDriver.Feed.of(client), LodDriver.CoverageFeed.NONE, LodDriver.MaterialFeed.NONE);
+            if (tierB) System.out.println("     [T-B] device without drawIndirectCount");
             System.out.println("     tier: " + (dev.supportsDrawIndirectCount() ? "T-A (vkCmdDrawIndexedIndirectCount)" : "T-B (zero-tail compute + fixed-count MDI)")
                     + ", device " + dev.deviceName);
             System.out.println("     rung " + r.rung.name() + " (limit " + (limit >> 20) + " MiB, chunks " + r.maxChunks() + " x " + (r.chunkBytes >> 20) + " MiB)");
@@ -291,6 +299,17 @@ public final class LodWorldCheck {
                 // scene 1: LOD only
                 ByteBuffer[] sky = mainStandIn(c, false, 0);
                 int[] a = frame(driver, d32, c, lv, sky, now += 16), b = frame(driver, d32, c, lv, sky, now += 16);
+                lodOnly = a;
+                if (tierB) {
+                    driver.close();
+                    driver = null;
+                    d32.close();
+                    core.freeOwner("test");
+                    dev.flush();
+                    check(tag + "LODs drawn (" + lodPixels0(a) + " composite pixels not sky), device memory back to the baseline ("
+                            + (dev.allocatedBytes() - baseline) + " bytes left)", dev.allocatedBytes() - baseline <= 0);
+                    return lodOnly;
+                }
                 int lodPx = lodPixels(r);
                 png("world-lod-only", a);
                 check("LOD-only scene: LODs drawn (" + lodPx + " of " + W * H + " pixels), sha " + sha(a).substring(0, 12), lodPx > W * H / 20);
@@ -329,7 +348,7 @@ public final class LodWorldCheck {
                 check("memory: " + (held >> 20) + " MiB under owner iroh-lod, inside the LOD share " + (MemoryShares.Owner.LOD.ceiling(mb.cap()) >> 20)
                         + " MiB; account " + (acc.held() >> 20) + " MiB", held > 0 && held <= MemoryShares.Owner.LOD.ceiling(mb.cap()));
             } finally {
-                driver.close();
+                if (driver != null) driver.close();
             }
             dev.flush();
             check("close: owner iroh-lod holds " + core.ownerBytes(LodRenderer.OWNER) + " bytes, the LOD account " + acc.held() + " bytes",
@@ -338,6 +357,7 @@ public final class LodWorldCheck {
             core.freeOwner("test");
             dev.flush();
             check("device memory back to the baseline (" + (dev.allocatedBytes() - baseline) + " bytes left)", dev.allocatedBytes() - baseline <= 0);
+            return lodOnly;
         } finally {
             GpuCore.uninstall();
             vkErrors += dev.validationErrors.size();
@@ -396,6 +416,12 @@ public final class LodWorldCheck {
         float[] f = floats(t);
         t.close();
         return f;
+    }
+
+    static int lodPixels0(int[] composite) {
+        int sky = rgba(SKY[0], SKY[1], SKY[2]), n = 0;
+        for (int v : composite) if (v != sky) n++;
+        return n;
     }
 
     static int lodPixels(LodRenderer r) {
