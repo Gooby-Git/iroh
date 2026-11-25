@@ -566,6 +566,15 @@ public class SectionGraph {
         return dev.elemore.iroh.perf.PerfSwitches.rebuildBudgetOn; // INT-2: one volatile read
     }
 
+    /** HITCH-1: render-thread time one update may spend scheduling async rebuilds (block copies), {@code -Diroh.graph.rebuildBudgetUs}. */
+    static final long REBUILD_SCHEDULE_NS = Long.getLong("iroh.graph.rebuildBudgetUs", 1500L) * 1000L;
+    static final int REBUILD_MIN_PER_UPDATE = 4;
+
+    /** Pure rule (tested): with the rebuild budget on, scheduling continues while this is true. */
+    public static boolean rebuildTimeLeft(long elapsedNs, int scheduled) {
+        return scheduled < REBUILD_MIN_PER_UPDATE || elapsedNs <= REBUILD_SCHEDULE_NS;
+    }
+
     /** Pure rule (tested): how many more async rebuilds to schedule this update. */
     public static int rebuildAllowance(int pending, int activeBuilders) {
         int target = Math.max(32, activeBuilders * 24); // ~ a few frames of builder work queued ahead
@@ -589,7 +598,9 @@ public class SectionGraph {
         boolean nearbyRule = mode != DeferMode.ALWAYS
                 && this.minecraft.options.prioritizeChunkUpdates().get() == PrioritizeChunkUpdates.NEARBY;
         this.renderRegionCache.beginBatch(); // perf/hitches: block copies shared within this batch
-        int asyncLeft = rebuildBudget()
+        boolean budgetOn = rebuildBudget();
+        long t0 = budgetOn ? System.nanoTime() : 0;
+        int asyncLeft = budgetOn
                 ? rebuildAllowance(this.taskDispatcher.pendingTaskCount(), this.taskDispatcher.activeBuilderLimit())
                 : Integer.MAX_VALUE;
         int asyncScheduled = 0;
@@ -618,7 +629,8 @@ public class SectionGraph {
                     scheduled = section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache);
                 }
             } else {
-                if (asyncScheduled >= asyncLeft && !retry) {
+                if (!retry && (asyncScheduled >= asyncLeft
+                        || (budgetOn && !rebuildTimeLeft(System.nanoTime() - t0, asyncScheduled)))) {
                     skippedForBudget = true;
                     continue; // perf/hitches: stays dirty; the next update (requested below) schedules it
                 }

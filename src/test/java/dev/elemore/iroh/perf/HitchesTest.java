@@ -164,6 +164,11 @@ public final class HitchesTest {
                 l1 == 2 && l2 == 2 && l3 == 4 && l4 == 4 && l5 == 4 && l6 == 4 && l7 == 2);
         check("rebuild allowance: empty backlog -> 48 with 2 builders, big backlog -> 8",
                 SectionGraph.rebuildAllowance(0, 2) == 48 && SectionGraph.rebuildAllowance(500, 2) == 8);
+        // HITCH-1: the allowance by count did not bound the render-thread time (block copies of 152 rebuilds = one 9 ms
+        // schedule phase in the ID run); with the budget on, scheduling also stops after ~1.5 ms, never before 4 rebuilds.
+        check("rebuild time budget: 4 always scheduled, then stop once 1.5 ms is spent",
+                SectionGraph.rebuildTimeLeft(5 * ms, 3) && !SectionGraph.rebuildTimeLeft(2 * ms, 4)
+                        && SectionGraph.rebuildTimeLeft(1 * ms, 100) && !SectionGraph.rebuildTimeLeft(1_500_001L, 50));
 
         // ---- 3. graph cache model
         int missThrottle = 0, missRule = 0, extraRule = 0, framesChecked = 0;
