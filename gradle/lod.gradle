@@ -210,3 +210,27 @@ tasks.register('lodDebugTest', Test) {
 	failOnNoDiscoveredTests = true
 	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = false; exceptionFormat = 'full' }
 }
+
+// VL-6: the renderer core on lavapipe (HeadlessGpuDevice, never the GPU), validation layer on. Vista's recorded seed batch
+// (~/Projects/vista/build/vista-batch, read only; -Plodbatch=<file>) drives the goldens of Vista's own gpuLodTest /
+// gpuLodFrameTest; lodWorldTest renders a real store copy (~/.cache/iroh-lod-world) with D32F and D24S8 main depths.
+// ./gradlew lodGpuTest | lodFrameTest | lodMeshTest | lodWorldTest ; last lines "# lodgpu|lodframe|lodmesh|lodworld PASS n/n"
+['lodGpuTest': 'LodGpuCheck', 'lodFrameTest': 'LodFrameCheck', 'lodMeshTest': 'LodMeshCheck', 'lodWorldTest': 'LodWorldCheck'].each { tn, cls ->
+	tasks.register(tn, JavaExec) {
+		group = 'verification'
+		description = "Distant Terrain renderer on lavapipe: ${cls}"
+		dependsOn 'testClasses'
+		classpath = sourceSets.test.runtimeClasspath
+		mainClass = "dev.elemore.iroh.lod.render.${cls}"
+		jvmArgs '-Xmx3g', '-Djava.awt.headless=true', '-Diroh.headless.validation=true', '--enable-native-access=ALL-UNNAMED'
+		workingDir = projectDir
+		doFirst {
+			project.useLavapipe(it)
+			def lib = file('iroh-native/natives/linux-x64/libiroh_lod.so')
+			if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
+			if (project.hasProperty('lodbatch')) systemProperty 'iroh.lod.batch', project.property('lodbatch')
+			if (project.hasProperty('golden')) systemProperty 'golden', project.property('golden')
+			systemProperty 'iroh.lod.gpuOut', file("${buildDir}/lodgpu").absolutePath
+		}
+	}
+}

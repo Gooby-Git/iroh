@@ -156,6 +156,9 @@ public final class LodShaderSource {
                 v.appendTail(out);
                 s = out.toString();
             }
+            // VL-6: graphics stages only read storage buffers (vertex pulling); without NonWritable a vertex stage needs
+            // vertexPipelineStoresAndAtomics (validation, every device Iroh does not enable it on)
+            if (vertex || fragment) s = s.replaceAll("(layout\\(std430, set = 0, binding = \\d+\\)) buffer", "$1 readonly buffer");
             if (layout != null) s = insertAfterVersion(s, layout.glsl(glBindings.length));
             src[i] = s;
         }

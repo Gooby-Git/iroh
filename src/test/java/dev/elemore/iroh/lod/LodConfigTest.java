@@ -61,9 +61,9 @@ public class LodConfigTest {
         List<String> log = load(a);
         log.stream().filter(l -> l.startsWith("lod:")).forEach(l -> System.out.println("  log: " + l));
         JsonObject j = json(a);
-        check(j.get("lod.enabled").getAsBoolean() && j.get("lod.distance").getAsInt() == 12288 && j.get("lod.budgetMiB").getAsInt() == 0
+        check(!j.get("lod.enabled").getAsBoolean() && j.get("lod.distance").getAsInt() == 12288 && j.get("lod.budgetMiB").getAsInt() == 0
                 && j.get("lod.detailDistance").getAsInt() == 800 && j.get("lod.blendWidth").getAsInt() == 10
-                && j.get("lod.transitionMs").getAsInt() == 800, "pack column: general + detail");
+                && j.get("lod.transitionMs").getAsInt() == 800, "pack column: general + detail (VL-6: lod.enabled stays off until the in-game ladder passes)");
         check(j.get("lod.brightness").getAsInt() == 85 && j.get("lod.saturation").getAsInt() == 80 && j.get("lod.fogDistance").getAsInt() == 100
                 && j.get("lod.nightLights").getAsBoolean() && j.get("lod.motion").getAsBoolean(), "pack column: look");
         check(j.get("lod.weatherOnLods").getAsBoolean() && j.get("lod.weatherCurtains").getAsBoolean() && j.get("lod.farPlayers").getAsBoolean()
@@ -98,7 +98,7 @@ public class LodConfigTest {
         JsonObject jc = json(c);
         LodConfig d = new LodConfig();
         check(jc.get("lod.distance").getAsInt() == 4096 && jc.get("lod.blendWidth").getAsInt() == 0 && jc.get("lod.transitionMs").getAsInt() == 400
-                && jc.get("lod.brightness").getAsInt() == 100 && jc.get("lod.saturation").getAsInt() == 100 && jc.get("lod.enabled").getAsBoolean()
+                && jc.get("lod.brightness").getAsInt() == 100 && jc.get("lod.saturation").getAsInt() == 100 && !jc.get("lod.enabled").getAsBoolean()
                 && d.distance == 4096 && !Files.exists(c.resolve("iroh-lod-server.json")), "no Vista files: defaults written, no server file");
 
         // --- D: existing iroh.json without lod keys + vista.json -> migrated once ---
@@ -128,15 +128,15 @@ public class LodConfigTest {
 
         // --- F: the feature is inert ---
         LodFeature.refresh();
-        check(!LodFeature.active() && LodFeature.offReason() != null && !LodFeature.BACKEND_BUILT, "feature inert: not active, reason given");
+        check(!LodFeature.active() && LodFeature.offReason() != null && LodFeature.BACKEND_BUILT, "feature inert by default (lod.enabled false): not active, reason given");
         LodFeature.vistaProbe = () -> true;
         LodFeature.refresh();
         check(!LodFeature.active() && LodFeature.offReason().contains("Vista") && "iroh.lod.reason.vista".equals(LodFeature.rowsReasonKey()),
                 "Vista mod present: off with that reason");
         LodFeature.vistaProbe = () -> false;
         LodFeature.refresh();
-        check("iroh.lod.reason.notBuilt".equals(LodFeature.rowsReasonKey()) && LodOptions.DISTANCE.unavailableReason() != null,
-                "rows greyed with 'not built yet' while the backend is missing");
+        check(LodFeature.rowsReasonKey() == null && LodOptions.DISTANCE.unavailableReason() == null,
+                "VL-6: the backend is built, so the rows are editable (no 'not built yet' reason) when Vista is absent");
 
         System.out.println("# lodconfig " + (pass == total ? "PASS" : "FAIL") + " " + pass + "/" + total);
         System.exit(pass == total ? 0 : 1);

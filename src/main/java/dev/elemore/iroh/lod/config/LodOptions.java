@@ -38,7 +38,7 @@ public final class LodOptions {
 
     /** Called once at the end of {@code IrohOptions}'s static initialiser. */
     public static void register() {
-        ENABLED = bool("general", "lod.enabled", true, v -> C.enabled = v, () -> C.enabled);
+        ENABLED = bool("general", "lod.enabled", false, v -> C.enabled = v, () -> C.enabled);
         ENABLED.applier = v -> { C.enabled = v; LodFeature.refresh(); };
         DISTANCE = intRow("general", "lod.distance", 4096, LodConfig.DISTANCE_MIN, LodConfig.DISTANCE_MAX, LodConfig.DISTANCE_STEP,
                 v -> C.distance = v, () -> C.distance, v -> Component.translatable("iroh.lod.blocks", v));

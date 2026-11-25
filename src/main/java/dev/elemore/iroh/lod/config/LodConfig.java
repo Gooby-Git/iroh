@@ -20,7 +20,8 @@ public final class LodConfig {
     public static final int THREADS_MAX = 8, UPLOAD_MIN = 1, UPLOAD_MAX = 32;
     public static final int STRUCTURE_RANGE_MAX = 8192;
 
-    public boolean enabled = true;
+    /** VL-6: off by default until the in-game ladder (VL-12) passes; Proctor clones and the switch-over (VL-15) set it. */
+    public boolean enabled = false;
     public int distance = 4096;
     public int detailDistance = 800;
     public int blendWidth = 0;

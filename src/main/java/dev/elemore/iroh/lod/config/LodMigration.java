@@ -55,7 +55,9 @@ public final class LodMigration {
     public static void migrate(Path dir, LodConfig c, String cpuThreadsProperty, List<String> log) {
         JsonObject v = read(dir.resolve(VISTA_FILE), log);
         if (v != null) {
-            c.enabled = bool(v, "enabled", c.enabled, "lod.enabled", log);
+            // VL-6: Vista's "enabled" is NOT carried over while Distant Terrain waits for its in-game ladder (VL-12): the
+            // feature stays off until a clone config or the switch-over (VL-15) turns it on
+            bool(v, "enabled", c.enabled, "lod.enabled (kept off until the in-game ladder passes)", log);
             c.distance = num(v, "distance", c.distance, LodConfig.DISTANCE_MIN, LodConfig.DISTANCE_MAX, "lod.distance", log);
             c.budgetMiB = budget(v, c.budgetMiB, log);
             c.detailDistance = num(v, "detailDistance", c.detailDistance, LodConfig.DETAIL_MIN, LodConfig.DETAIL_MAX, "lod.detailDistance", log);

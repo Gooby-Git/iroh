@@ -12,6 +12,7 @@ import dev.elemore.iroh.lod.client.ResidencyBudget;
 import dev.elemore.iroh.lod.client.ResidencyHeap;
 import dev.elemore.iroh.lod.client.ResidencySlices;
 import dev.elemore.iroh.lod.data.SectionKey;
+import dev.elemore.iroh.lod.debug.LodProfile;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
@@ -122,14 +123,17 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         StringBuilder why = new StringBuilder();
         long[] lb = new long[1];
         Map<String, LodShaderSource.Program>[] pr = new Map[1];
+        long px = Math.max(1L, (long) core.mainColor().width() * core.mainColor().height());
         long staged = (Math.max(stagingBytes, ResidencySlices.MAX_PACKED + ResidencySlices.ALIGN) + 15) & ~15L;
         ResidencyBudget.Rung chosen;
         try {
-            // the chunk size differs per rung: it is part of fixed() and pick's own chunk term is 0
+            // A rung is picked only when its WHOLE voxel ceiling fits next to its fixed objects (Vista's ladder: a rung whose
+            // heap could not grow past a few chunks drew nothing near the camera, lodGpuTest's 12 % share). The heap still
+            // grows chunk by chunk and sheds under pressure; pick's own chunk term is 0 because the chunk size is per rung.
             chosen = ResidencyBudget.pick(ladder, limitBytes, 0,
-                    r -> estimateFixed(r, materialSlots, frames, staged) + Math.min(chunkSize(r), r.voxelBytes()),
+                    r -> estimateFixed(r, materialSlots, frames, staged, px) + r.voxelBytes(),
                     r -> {
-                        long fixed = estimateFixed(r, materialSlots, frames, staged);
+                        long fixed = estimateFixed(r, materialSlots, frames, staged, px);
                         if (!gate.reserve(fixed)) {
                             why.append(r.name()).append(": the LOD account refused ").append(fixed >> 20).append(" MiB; ");
                             return false;
@@ -171,6 +175,11 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         }
     }
 
+    /** Most voxel chunks this rung's heap may hold: its voxel ceiling in chunks (at most {@link LodPrograms#VOXEL_CHUNKS}). */
+    public int maxChunks() {
+        return (int) Math.max(1, Math.min(LodPrograms.VOXEL_CHUNKS, (rung.voxelBytes() + chunkBytes - 1) / chunkBytes));
+    }
+
     /** The voxel heap's chunk size for a rung: an eighth of its voxel ceiling, 4..256 MiB, whole KiB units. */
     public static long chunkSize(ResidencyBudget.Rung r) {
         long c = r.voxelBytes() / LodPrograms.VOXEL_CHUNKS;
@@ -178,15 +187,14 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         return c / ResidencyHeap.UNIT * ResidencyHeap.UNIT;
     }
 
-    /** Bytes of a rung's fixed objects (what {@link #allocate} creates, window targets at 1920 x 1080 for the estimate). */
-    static long estimateFixed(ResidencyBudget.Rung r, int materialSlots, int frames, long staging) {
+    /** Bytes of a rung's fixed objects (what {@link #allocate} creates; {@code px}: pixels of the window-sized targets now). */
+    static long estimateFixed(ResidencyBudget.Rung r, int materialSlots, int frames, long staging, long px) {
         long lb = REGIONS * 4L + (long) REGIONS * r.region() * 20;
         long b = r.quadBytes() + (long) r.slots() * LodSlots.WORDS * 4 + (long) r.slots() * PAGES_PER_SECTION * 4 + 16 + r.quadBytes() / PAGE_BYTES * 4
                 + (long) r.jobs() * 6 * SCRATCH_QUADS * 8 + (long) r.jobs() * 6 * 16 + (long) materialSlots * 16 + (long) materialSlots * 6 * 8 * 4
                 + 256L * 16 + 6 * lb + 2 * (16 + (long) r.slots() * 20) + (long) r.slots() * 4 + 256L * 256 * 8 + 256L * 256 * 64 * 2
                 + (long) PAGES_PER_SECTION * PAGE_QUADS * 6 * 4 + 16
                 + frames * (4L + r.jobs() * 4L + 4L + MAX_RELEASES * 4L + PAIR_BYTES + COVERAGE_PAIRS * 2L * 4 * 2);
-        long px = 1920L * 1080;
         return b + staging + px * 12 + px * 4 * 4 / 3 + (64L << 10); // three targets, the Hi-Z pyramid, uniform blocks
     }
 
@@ -701,9 +709,12 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
                 dummyCleared = true;
             }
             core.mainDepthCopy(depthCopy);
+            LodProfile.begin(LodProfile.CULL); // VL-10's coarse passes (owner "lod"); the fine ones below are this renderer's
             core.profileBegin(OWNER, "cull A");
             cullPass(f, 0, opaqueA, discardA, false);
             core.profileEnd(OWNER);
+            LodProfile.end();
+            LodProfile.begin(LodProfile.DRAW);
             core.profileBegin(OWNER, "draw A");
             core.beginRendering(lodColor, null, true, new float[]{0, 0, 0, 0}, 0f); // colour clear
             core.endRendering();
@@ -726,7 +737,9 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
             core.profileBegin(OWNER, "draw B");
             drawOpaque(f, opaqueB, discardB, true);
             core.profileEnd(OWNER);
+            LodProfile.end();
         });
+        LodProfile.begin(LodProfile.COMPOSITE);
         core.profileBegin(OWNER, "composite");
         ByteBuffer push = use("composite", w -> {
             w.f("lodNear", LOD_NEAR).f("vNear", V_NEAR).f("vFar", V_FAR).f("fogColorLit", v.fogColor()[0], v.fogColor()[1], v.fogColor()[2])
@@ -738,6 +751,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         core.draw(composite, with("composite"), new GpuTexture[]{lodColor, lodDepth, depthCopy, dummy, dummy, dummy}, push, 3, 1);
         core.endRendering();
         core.profileEnd(OWNER);
+        LodProfile.end();
     }
 
     private void frameUniforms(LodShaderSource.Writer w, Frame f) {

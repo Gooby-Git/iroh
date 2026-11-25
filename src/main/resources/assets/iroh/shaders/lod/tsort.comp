@@ -9,13 +9,14 @@ layout(std430, binding = 12) readonly buffer Unsorted { uint n; uint u1, u2, u3;
 layout(std430, binding = 14) readonly buffer Keys { float keys[]; };
 layout(std430, binding = 15) writeonly buffer Sorted { uint sn; uint s1, s2, s3; Cmd sorted[]; };
 
+// VL-6: index (12 bits) and tie (the section slot, 20 bits; padding 0xFFFFF) share one word, so the sort fits 32 KiB of
+// shared memory (lavapipe's limit; 48 KiB was over it). Same comparisons, same order as Vista's three arrays.
 shared float k[4096];
-shared uint v[4096];
-shared uint tie[4096];
+shared uint vt[4096];
 
 // Farther first; equal distances by section slot, so the order is the same whichever other draws are in the list.
 bool before(uint i, uint j) {
-    return k[i] > k[j] || k[i] == k[j] && tie[i] < tie[j];
+    return k[i] > k[j] || k[i] == k[j] && (vt[i] >> 12u) < (vt[j] >> 12u);
 }
 
 void main() {
@@ -25,8 +26,7 @@ void main() {
     while (pow2 < m) pow2 <<= 1u;
     for (uint i = t; i < pow2; i += 1024u) {
         k[i] = i < m ? keys[i] : -1.0; // padding sorts last
-        v[i] = i;
-        tie[i] = i < m ? cmds[i].baseInstance : 0xFFFFFFFFu;
+        vt[i] = i | (i < m ? min(cmds[i].baseInstance, 0xFFFFEu) : 0xFFFFFu) << 12u;
     }
     barrier();
     for (uint size = 2u; size <= pow2; size <<= 1u) {
@@ -38,15 +38,14 @@ void main() {
                     bool swap = forward ? before(j, i) : before(i, j);
                     if (swap) {
                         float tk = k[i]; k[i] = k[j]; k[j] = tk;
-                        uint tv = v[i]; v[i] = v[j]; v[j] = tv;
-                        uint tt = tie[i]; tie[i] = tie[j]; tie[j] = tt;
+                        uint tv = vt[i]; vt[i] = vt[j]; vt[j] = tv;
                     }
                 }
             }
             barrier();
         }
     }
-    for (uint i = t; i < m; i += 1024u) sorted[i] = cmds[v[i]];
+    for (uint i = t; i < m; i += 1024u) sorted[i] = cmds[vt[i] & 0xFFFu];
     for (uint i = m + t; i < count; i += 1024u) sorted[i] = cmds[i];
     if (t == 0u) sn = count;
 }

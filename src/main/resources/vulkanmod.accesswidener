@@ -104,3 +104,4 @@ accessible class net/minecraft/world/level/levelgen/DensityFunctions$WeirdScaled
 accessible method net/minecraft/world/level/levelgen/DensityFunctions makeCodec (Lcom/mojang/serialization/MapCodec;)Lnet/minecraft/util/KeyDispatchDataCodec;
 accessible field net/minecraft/world/level/levelgen/DensityFunctions NOISE_VALUE_CODEC Lcom/mojang/serialization/Codec;
 accessible class net/minecraft/world/level/levelgen/DensityFunctions$PureTransformer
+accessible field net/minecraft/client/renderer/texture/SpriteContents originalImage Lcom/mojang/blaze3d/platform/NativeImage;

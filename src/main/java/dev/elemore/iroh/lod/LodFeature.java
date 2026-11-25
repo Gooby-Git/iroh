@@ -15,8 +15,11 @@ import java.util.function.BooleanSupplier;
 public final class LodFeature {
     private static final Logger LOGGER = LogManager.getLogger("Iroh");
 
-    /** Flipped by the card that wires the renderer. Until then the feature is inert whatever the settings say. */
-    public static final boolean BACKEND_BUILT = false;
+    /** VL-6: the renderer is built (lod/render). The feature still needs {@code lod.enabled} (default off until VL-12 passes). */
+    public static final boolean BACKEND_BUILT = true;
+
+    /** Client side only (set by {@link #init}): installs / removes the renderer's frame hooks when {@link #active()} changes. */
+    private static volatile java.util.function.Consumer<Boolean> clientHooks;
 
     /** Test seam: whether the Vista mod is loaded. */
     static BooleanSupplier vistaProbe = LodFeature::fabricHasVista;
@@ -29,6 +32,10 @@ public final class LodFeature {
     /** Called once from the client initializer after the config is loaded. Never throws, creates nothing. */
     public static void init() {
         try {
+            clientHooks = on -> {
+                if (on) dev.elemore.iroh.lod.render.LodHost.install();
+                else dev.elemore.iroh.lod.render.LodHost.uninstall();
+            };
             refresh();
             LOGGER.info("Distant Terrain: {}", active ? "on" : "off (" + offReason + ")");
         } catch (Throwable t) {
@@ -46,7 +53,18 @@ public final class LodFeature {
         else if (!BACKEND_BUILT) why = "Distant Terrain is not built yet";
         else why = null;
         offReason = why;
+        boolean was = active;
         active = why == null;
+        var hooks = clientHooks;
+        if (hooks != null && (active != was || active)) {
+            try {
+                hooks.accept(active);
+            } catch (Throwable t) {
+                active = false;
+                offReason = "renderer hooks failed: " + t;
+                LOGGER.warn("Distant Terrain: off ({})", offReason);
+            }
+        }
     }
 
     /** True when LOD threads and rendering may run. A plain volatile read. */

@@ -10,8 +10,8 @@ WT=$(readlink -f "${1:-.}"); FILTER=${2:-.}; cd "$WT"
 export JAVA_HOME=${IROH_JAVA_HOME:-/home/gooby/.local/share/mise/installs/java/temurin-25.0.5.1+2.0.LTS}; export PATH=$JAVA_HOME/bin:$PATH
 OUT=$WT/build/vkval-extra; mkdir -p "$OUT"
 ALLOW=$WT/tools/vkval-gpuav-allowlist.txt
-TASKS=("terrainIndirectRepro" "apiReplay" "uploadSyncRepro" "hwCapsRepro" "packReplay" "packReplay -Ppost" "packReplay -Pfull" "packFlightRepro -Pmode=new" "packFullVkRepro" "mcReplay" "fsrReplay" "chainReplay" "fsrAdapterReplay" "mainDepthRepro")
-have() { grep -q "register('$1'" build.gradle; }
+TASKS=("terrainIndirectRepro" "apiReplay" "uploadSyncRepro" "hwCapsRepro" "packReplay" "packReplay -Ppost" "packReplay -Pfull" "packFlightRepro -Pmode=new" "packFullVkRepro" "mcReplay" "fsrReplay" "chainReplay" "fsrAdapterReplay" "mainDepthRepro" "lodResidencyGpuTest" "lodGpuTest" "lodFrameTest" "lodMeshTest" "lodWorldTest")
+have() { grep -q "register('$1'" build.gradle || grep -q "'$1'" gradle/lod.gradle 2>/dev/null; } # VL-6: LOD tasks live in gradle/lod.gradle
 allowed() { # task id -> 0 when allowlisted
   [ -f "$ALLOW" ] && grep -v '^#' "$ALLOW" | awk -F' [|] ' -v t="$1" -v id="$2" '$1==id && ($2=="*" || $2=="task="t) {f=1} END {exit !f}'
 }
