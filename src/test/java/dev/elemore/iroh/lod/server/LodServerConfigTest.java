@@ -48,6 +48,7 @@ class LodServerConfigTest {
         Path f = dir.resolve("iroh-lod-server.json");
         Files.writeString(f, "{\"enabled\":false,\"structureRange\":5,\"landmarks\":[{\"name\":\"spawn\",\"x\":0,\"z\":0,\"radius\":64}]}");
         LodConfig c = new LodConfig();
+        c.enabled = true;   // iroh.json owns it in singleplayer (the default is false since VL-6); the file's "enabled":false must not override it
         LodServerConfig.load(f, false, c);
         assertTrue(c.enabled);
         assertEquals(4096, c.serverStructureRange, "iroh.json owns the scalars in singleplayer");

@@ -1748,7 +1748,10 @@ public final class FrameExecutor {
 
     /** VL-9: a pass drawing Iroh's LODs (dh_* or vista_* programs) */
     static boolean isLodPass(PassGraph.Pass p) {
-        return p.kind.equals("geometry") && p.geometry.stream().anyMatch(PassGraph::isLod);
+        if (!p.kind.equals("geometry")) return false;
+        for (int i = 0, n = p.geometry.size(); i < n; i++) // no stream: this runs per pass per frame (packPerfTest: zero allocation)
+            if (PassGraph.isLod(p.geometry.get(i))) return true;
+        return false;
     }
 
     /** VL-9: Navidson's vista_terrain_early beside a lod_vista pass (served), else null */

@@ -59,6 +59,7 @@ public class VOptionScreen extends Screen {
         this.optionPages.add(new OptionPage(Component.translatable("iroh.pages.shaders").getString(), Options.getShadersOpts()));
         this.optionPages.add(new OptionPage(Component.translatable("iroh.pages.distantTerrain").getString(), Options.getDistantTerrainOpts()));
         this.optionPages.add(new OptionPage(Component.translatable("iroh.pages.telemetry").getString(), Options.getTelemetryOpts()));
+        this.optionPages.add(new OptionPage(Component.translatable("iroh.pages.animations").getString(), Options.getAnimationOpts())); // FWA-1
         this.optionPages.add(new OptionPage(Component.translatable("iroh.pages.advanced").getString(), Options.getAdvancedOpts()));
         this.optionPages.add(new OptionPage(Component.translatable("iroh.pages.about").getString(), Options.getAboutOpts()));
     }

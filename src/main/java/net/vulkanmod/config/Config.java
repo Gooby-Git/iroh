@@ -98,6 +98,27 @@ public class Config {
     /** FSR-Q5: the bias of MANUAL in tenths of a level, -50 .. 0 */
     public int upscaleMipBias = -10;
 
+    // ---- Animations tab (cards FWA-1/2; FancyWorldAnimations features, see docs/FWA-PLAN.md section 6) ----
+    public boolean animEnabled = true;
+    /** one-shot radius, blocks 8..128 */
+    public int animDistance = 32;
+    /** permanent layer radius, blocks 8..128 */
+    public int animPermanentDistance = 64;
+    /** 50..200 percent */
+    public int animSpeed = 100;
+    public boolean animRedstone = true;
+    public boolean animDoors = true, animTrapdoors = true, animFenceGates = true, animLevers = true, animButtons = true, animRepeaters = true;
+    public boolean animCauldron = true, animComposter = true, animDripleaf = true, animRedstoneDust = true, animBookshelf = true,
+            animCampfire = true, animVault = true;
+    public boolean animChest = true, animShulker = true, animJukebox = true, animLectern = true, animBell = true, animEndFrame = true;
+    /** owner 2026-11-25: swinging lanterns and chains default ON (an imported config/fwa.json can still switch them off) */
+    public boolean animLantern = true, animChain = true;
+    /** 0..200 percent */
+    public int animSwingIntensity = 100;
+    public boolean animSwingWeather = true;
+    /** DEFAULT / LINEAR / BOUNCE */
+    public String animEasing = "DEFAULT";
+
     public void write() {
         IrohOptions.save();
     }

@@ -29,6 +29,7 @@
   "mixins": [
     { "config": "iroh.mixins.json", "environment": "client" },
     { "config": "iroh-compat.mixins.json", "environment": "client" },
+    { "config": "iroh-anim.mixins.json", "environment": "client" },
     "iroh-lod.common.mixins.json"
   ],
   "accessWidener" : "vulkanmod.accesswidener",

@@ -1,2 +1,3 @@
 source_repo	commit	path	licence	gate1	gate2	gate3	gate4	iroh_path	modification
 # one row per copied or translated third-party file (RT-PLAN section 3); checked by tools/reuse_gate.py
+FancyWorldAnimations	04ee2fb3	src/main/resources/assets/fwa/blacklist.json	MIT	pass	pass	pass	pass	src/main/java/dev/elemore/iroh/anim/DefaultBlacklist.java	id lists re-typed as Java Set constants
