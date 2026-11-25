@@ -3,7 +3,7 @@ package dev.elemore.iroh.shaderpack.runtime;
 import dev.elemore.iroh.apiimpl.FrameHooks;
 import dev.elemore.iroh.debug.DebugSwitches;
 import dev.elemore.iroh.shaderpack.FrontEnd;
-import dev.elemore.iroh.shaderpack.NavidsonOnly;
+import dev.elemore.iroh.shaderpack.PackCapability;
 import dev.elemore.iroh.shaderpack.PackSource;
 import dev.elemore.iroh.shaderpack.StandardMacros;
 import dev.elemore.iroh.shaderpack.graph.PackData;
@@ -61,7 +61,7 @@ final class PackRuntimeImpl {
         Path pack = packPath();
         try {
             PackSource src = PackSource.open(pack);
-            String refusal = NavidsonOnly.refusal(src);
+            String refusal = PackCapability.preCheck(src); // R-VL9a: only the Navidson-only safety switch refuses before the front end
             if (refusal != null) {
                 failed = true;
                 log(refusal);
@@ -77,8 +77,11 @@ final class PackRuntimeImpl {
                     StandardMacros.Env env = StandardMacros.Env.defaults().withLod(dev.elemore.iroh.lod.LodFeature.active(),
                             System.getProperty("iroh.pack.lodPath", "auto"));
                     FrontEnd.PackResult r = FrontEnd.run(src, new FrontEnd.Config(env, saved, true, dump));
-                    if (!r.packErrors.isEmpty())
-                        throw new IllegalStateException("front end refused the pack: " + r.packErrors);
+                    PackCapability.Verdict verdict = PackCapability.assess(src, r);
+                    if (!verdict.loads())
+                        throw new IllegalStateException("pack refused (" + src.name() + "): " + verdict.summary());
+                    if (!verdict.warnings().isEmpty())
+                        log(src.name() + ": loads with warnings: " + String.join("; ", verdict.warnings()));
                     PackData d = PackData.load(dump);
                     PackPlan p = PackPlan.build(d);
                     log("loaded " + d.name + " in " + (System.nanoTime() - t0) / 1_000_000 + " ms, folders " + p.frames.keySet()

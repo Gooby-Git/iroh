@@ -720,6 +720,18 @@ tasks.register('packLodTest', JavaExec) {
 	doFirst { useLavapipe(it) }
 }
 
+// R-VL9a: the pack gate is a capability check (loads / refused with reasons) over test packs and the zoo read in place.
+// ./gradlew packCapabilityTest ; last line "# packcap PASS|FAIL n/m"
+tasks.register('packCapabilityTest', JavaExec) {
+	group = 'verification'
+	description = 'Shader pack capability gate (R-VL9a): which packs load, which are refused and why'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.packtest.PackCapabilityTest'
+	jvmArgs '-Xmx3g', '-Djava.awt.headless=true'
+	workingDir = projectDir
+}
+
 // P3-3 PACK terrain vertex (36 B) packing vs hand-computed fields. ./gradlew wideVertexTest ; last line "# widevertex PASS n/n"
 tasks.register('wideVertexTest', JavaExec) {
 	group = 'verification'
