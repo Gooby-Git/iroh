@@ -16,10 +16,13 @@ import static org.lwjgl.vulkan.VK12.*;
  * P2-7c (L5c): the Hi-Z depth pyramid of the main scene depth ({@code assets/iroh/shaders/terrain/hiz_reduce.comp}).
  * Raw Vulkan like {@link TerrainCull}, so the same class runs in the game and in the lavapipe replay (hizCullReplay).
  *
- * <p>Image: R32_SFLOAT, level 0 = ceil(W/2) x ceil(H/2) of the W x H depth image, level k = ceil(level k-1 / 2) down to
- * 1 x 1 (at most {@link #MAX_LEVELS}), kept in GENERAL (storage writes by the build, texelFetch by the cull). Texel
- * (x, y) of level k = the FARTHEST depth of the pixels [x * 2^(k+1), (x + 1) * 2^(k+1)) of the depth image (clamped):
- * with ceil halving every pixel belongs to exactly one texel per level, so the reduction is conservative at odd sizes.
+ * <p>Image: R32_SFLOAT, level 0 = ceil(W/2) x ceil(H/2) of the W x H depth image, level k = max(1, level0 >> k) (the extent
+ * Vulkan gives mip k: the chain has floor(log2(max(w0, h0))) + 1 levels, at most {@link #MAX_LEVELS}; an earlier ceil-halved
+ * chain asked for one level too many at sizes like 640x360, VUID-VkImageCreateInfo-mipLevels-00958, td-539923), kept in GENERAL
+ * (storage writes by the build, texelFetch by the cull). Texel (x, y) of level k = the FARTHEST depth of the pixels
+ * [x * 2^(k+1), (x + 1) * 2^(k+1)) of the depth image, and the LAST texel of a row (column) also takes the odd extra
+ * column (row) of the level below (hiz_reduce.comp edge rule), so every pixel still belongs to a texel of every level and the
+ * reduction stays conservative at odd sizes; the cull clamps its texel range to the level's size, which lands on that last texel.
  * Farthest = MAX for standard depth, MIN for reversed-Z (constructor flag; Iroh is standard depth today, FSR-Q Q9/Q10
  * may switch: the cull reads the same flag).
  *
@@ -194,12 +197,10 @@ public final class HiZPyramid {
         return this.depthViewHandle;
     }
 
-    /** level-0 size and level count for a w x h depth image */
+    /** level-0 size and level count for a w x h depth image (the count is Vulkan's mip chain length: floor(log2(max(a, b))) + 1) */
     public static int[] layout(int w, int h) {
         int a = Math.max(1, (w + 1) >> 1), b = Math.max(1, (h + 1) >> 1);
-        int n = 1;
-        for (int x = a, y = b; (x > 1 || y > 1) && n < MAX_LEVELS; x = (x + 1) >> 1, y = (y + 1) >> 1) n++;
-        return new int[]{a, b, n};
+        return new int[]{a, b, Math.min(MAX_LEVELS, 32 - Integer.numberOfLeadingZeros(Math.max(a, b)))};
     }
 
     /** (re)creates the pyramid for a w x h depth image; true when it was recreated (its contents are undefined) */
@@ -306,8 +307,8 @@ public final class HiZPyramid {
                     .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             ByteBuffer pc = s.malloc(20);
             int sw = w, sh = h;
-            int dw = this.w0, dh = this.h0;
             for (int k = 0; k < this.levels; k++) {
+                int dw = Math.max(1, this.w0 >> k), dh = Math.max(1, this.h0 >> k); // the image's mip extents (floor)
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, mb, null, null);
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k > 0 && this.minmax ? this.pMinmax : this.pFetch);
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, this.pipelineLayout, 0, s.longs(set[k]), null);
@@ -316,8 +317,6 @@ public final class HiZPyramid {
                 vkCmdDispatch(cmd, (dw + 7) >> 3, (dh + 7) >> 3, 1);
                 sw = dw;
                 sh = dh;
-                dw = Math.max(1, (dw + 1) >> 1);
-                dh = Math.max(1, (dh + 1) >> 1);
             }
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, mb, null, null);
         }

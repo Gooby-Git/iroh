@@ -26,12 +26,22 @@ float farther(float a, float b) {
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (p.x >= pc.dstSize.x || p.y >= pc.dstSize.y) return;
+    // texel p covers src [2p, 2p + 1]; the LAST texel of a row / column of an odd-sized source also takes the extra src
+    // row / column (mip extents are floor(src / 2), td-539923), so no source pixel is left out of any level
+    bool edge = ((pc.srcSize.x & 1) != 0 && p.x == pc.dstSize.x - 1) || ((pc.srcSize.y & 1) != 0 && p.y == pc.dstSize.y - 1);
 #ifdef MINMAX
-    float d = textureLod(src, vec2(2 * p + 1) / vec2(pc.srcSize), 0.0).r;
-#else
-    ivec2 a = 2 * p, b = min(a + 1, pc.srcSize - 1);
-    float d = farther(farther(texelFetch(src, a, 0).r, texelFetch(src, ivec2(b.x, a.y), 0).r),
-                      farther(texelFetch(src, ivec2(a.x, b.y), 0).r, texelFetch(src, b, 0).r));
+    if (!edge) {
+        float d = textureLod(src, vec2(2 * p + 1) / vec2(pc.srcSize), 0.0).r;
+        imageStore(dst, p, vec4(d, 0.0, 0.0, 0.0));
+        return;
+    }
 #endif
+    ivec2 lo = 2 * p, hi = min(lo + 1, pc.srcSize - 1);
+    if ((pc.srcSize.x & 1) != 0 && p.x == pc.dstSize.x - 1) hi.x = pc.srcSize.x - 1;
+    if ((pc.srcSize.y & 1) != 0 && p.y == pc.dstSize.y - 1) hi.y = pc.srcSize.y - 1;
+    float d = texelFetch(src, lo, 0).r;
+    for (int y = lo.y; y <= hi.y; y++)
+        for (int x = lo.x; x <= hi.x; x++)
+            d = farther(d, texelFetch(src, ivec2(x, y), 0).r);
     imageStore(dst, p, vec4(d, 0.0, 0.0, 0.0));
 }

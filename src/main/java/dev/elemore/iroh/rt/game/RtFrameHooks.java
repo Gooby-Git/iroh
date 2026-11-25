@@ -155,6 +155,7 @@ public final class RtFrameHooks {
         if (RtFailures.reason() != null) return "failed";
         RtSwitch.ON = true;
         install();
+        dev.elemore.iroh.perf.PerfSwitches.reloadChunksForRt(); // td-185e8d: RT vetoes terrain.mdi: a world arena built before this goes (no-op with mdi off)
         return null;
     }
 

@@ -15,6 +15,7 @@
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <FidelityFX/host/ffx_message.h>
 #include "ffx_fsr3upscaler_private.h"   // FfxFsr3UpscalerContext_Private: read back the tuning constants (setConstant clamps)
+#include <algorithm>
 #include <cstdint>
 #include <cstddef>
 #include <cstdio>
@@ -69,6 +70,43 @@ struct IrohReactiveDispatch {   // 128 bytes
     uint32_t flags;                // FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_*: 1 tonemap, 2 inverse tonemap, 4 threshold, 8 components max
 };
 static_assert(sizeof(IrohReactiveDispatch) == 128, "IrohReactiveDispatch");
+
+// RQ-B7-b (td-10751e): the SDK's Vulkan backend keeps a ring of FFX_MAX_QUEUED_FRAMES (4) dynamic image-view sets and every
+// ffxFsr3UpscalerContextDispatch AND ffxFsr3UpscalerContextGenerateReactiveMask ends with fpUnregisterResources, which advances the
+// ring and destroys the NEXT slot's views at once. With the SDK reactive mask (two calls per game frame) the ring covered two game
+// frames and destroyed views the previous frame's command buffer still used (5x VUID-vkDestroyImageView-imageView-01026; skipping
+// the reactive call's unregister instead lost its layout-restoring barriers: VUID-vkCmdDraw-None-09600). So the SDK is handed a
+// vkGetDeviceProcAddr that returns a DEFERRING vkDestroyImageView: a destroyed view is kept for RETIRE_DISPATCHES further
+// ffxFsr3UpscalerContextDispatch calls (one per game frame, more than the frames Iroh keeps in flight), then really destroyed.
+static const uint64_t RETIRE_DISPATCHES = 4;
+static PFN_vkGetDeviceProcAddr g_realGdpa = nullptr;
+static std::mutex g_retireMutex;
+static uint64_t g_dispatchCount = 0;
+struct Retired { VkDevice dev; VkImageView view; uint64_t at; };
+static std::vector<Retired> g_retired;
+static void VKAPI_CALL deferredDestroyImageView(VkDevice dev, VkImageView view, const VkAllocationCallbacks*) {
+    if (!view) return;
+    std::lock_guard<std::mutex> l(g_retireMutex);
+    g_retired.push_back({dev, view, g_dispatchCount + RETIRE_DISPATCHES});
+}
+static PFN_vkVoidFunction VKAPI_CALL gdpaWrapper(VkDevice dev, const char* name) {
+    if (name && strcmp(name, "vkDestroyImageView") == 0) return (PFN_vkVoidFunction)deferredDestroyImageView;
+    return g_realGdpa(dev, name);
+}
+// every retired view of {dev} (all = context destroy: the GPU is idle) or only the ones whose time has come (a dispatch)
+static void retiredViewFlush(VkDevice dev, bool all) {
+    std::vector<Retired> due;
+    {
+        std::lock_guard<std::mutex> l(g_retireMutex);
+        for (size_t i = 0; i < g_retired.size();) {
+            if (g_retired[i].dev == dev && (all || g_retired[i].at <= g_dispatchCount)) { due.push_back(g_retired[i]); g_retired.erase(g_retired.begin() + i); }
+            else ++i;
+        }
+    }
+    if (due.empty() || !g_realGdpa) return;
+    auto fn = (PFN_vkDestroyImageView)g_realGdpa(dev, "vkDestroyImageView");
+    for (auto& r : due) fn(r.dev, r.view, nullptr);
+}
 
 namespace {
 
@@ -198,6 +236,7 @@ FfxResource toFfx(const ImageRef& r, bool& ok, std::string& err, const char* wha
 void destroyCtx(Ctx* c) {
     if (!c) return;
     if (c->fsrCreated) ffxFsr3UpscalerContextDestroy(c->fsr);
+    if (c->dc.vkDevice) retiredViewFlush(c->dc.vkDevice, true);   // the caller has the GPU idle / deferred (FsrSession.closeLater)
     if (c->dc.vkDevice) { freeShared(c, c->dilatedDepth); freeShared(c, c->dilatedMv); freeShared(c, c->prevDepth); }
     free64(c->scratch);
     free64(c->fsr);
@@ -345,7 +384,8 @@ J(jlong, create)(JNIEnv* env, jclass, jlong instance, jlong phys, jlong device, 
     c->phys = (VkPhysicalDevice)phys;
     c->dc.vkDevice = (VkDevice)device;
     c->dc.vkPhysicalDevice = (VkPhysicalDevice)phys;
-    c->dc.vkDeviceProcAddr = gdpa ? (PFN_vkGetDeviceProcAddr)gdpa : (PFN_vkGetDeviceProcAddr)vkGetDeviceProcAddr;
+    g_realGdpa = gdpa ? (PFN_vkGetDeviceProcAddr)gdpa : (PFN_vkGetDeviceProcAddr)vkGetDeviceProcAddr;
+    c->dc.vkDeviceProcAddr = gdpaWrapper;
     c->maxRW = mrw; c->maxRH = mrh; c->maxUW = muw; c->maxUH = muh;
     c->scratchSize = ffxGetScratchMemorySizeVK(c->phys, 1);
     c->scratch = alloc64(c->scratchSize);
@@ -452,6 +492,8 @@ J(void, dispatch)(JNIEnv* env, jclass, jlong h, jobject buf) {
     d.viewSpaceToMetersFactor = p.viewSpaceToMeters > 0 ? p.viewSpaceToMeters : 1.0f;
     d.flags = (p.flags & 4) ? FFX_FSR3UPSCALER_DISPATCH_DRAW_DEBUG_VIEW : 0;
     { std::lock_guard<std::mutex> l(g_msgMutex); g_messages.clear(); }
+    { std::lock_guard<std::mutex> rl(g_retireMutex); ++g_dispatchCount; }
+    retiredViewFlush(c->dc.vkDevice, false);
     FfxErrorCode e = ffxFsr3UpscalerContextDispatch(c->fsr, &d);
     if (e != FFX_OK) throwFfx(env, "ffxFsr3UpscalerContextDispatch", e);
 }

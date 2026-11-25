@@ -108,6 +108,20 @@ public final class PerfSwitches {
         DebugSwitches.register(new Switch(key, "off", help, DebugSwitches.BOOL, onChange));
     }
 
+    /**
+     * td-185e8d (B7-FIX): why terrain.mdi (the world arena) must stay off while ray tracing runs, or null. The RT section bridge
+     * reads the per-area chunk buffers only (798 sections pending, residency 0 with the arena on); LOW-1 wires RT to the arena
+     * and removes this veto. WorldRenderer.decideWorldArena logs it as the one "terrain mdi off (switch on, but ...)" line.
+     */
+    public static String terrainMdiVeto(boolean rtOn) {
+        return rtOn ? "ray tracing is active and reads the per-area chunk buffers (RT is not wired to the terrain arena yet, card LOW-1)" : null;
+    }
+
+    /** the Look row switched to ray tracing at runtime: an arena built before it must go (the arena is vetoed from now on) */
+    public static String reloadChunksForRt() {
+        return terrainMdiOn ? reloadChunks() : "ok";
+    }
+
     /** P2-7a: the section buffers move between the per-area and the world layout: rebuild every section (render thread) */
     private static String reloadChunks() {
         var mc = net.minecraft.client.Minecraft.getInstance();

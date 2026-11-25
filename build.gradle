@@ -904,6 +904,23 @@ tasks.register('fsrReplay', JavaExec) {
 	}
 }
 
+// RQ-B7-b (td-10751e): reactiveMode iroh -> sdk -> iroh with frames in flight under validation. ./gradlew fsrReactiveSwitchRepro
+// last line "# fsrreactiveswitch PASS|FAIL"; validation errors fail the task (vkvalCheck)
+tasks.register('fsrReactiveSwitchRepro', JavaExec) {
+	group = 'verification'
+	description = 'RQ-B7-b: FSR runtime reactive mode switch with 3 frames in flight on lavapipe under validation: 0 errors'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.upscaletest.FsrReactiveSwitchRepro'
+	jvmArgs '-Xmx3g', '-Djava.awt.headless=true'
+	workingDir = projectDir
+	doFirst {
+		if (!fsrLib.exists()) throw new GradleException('libiroh_fsr.so missing: run ./gradlew fsrNative')
+		systemProperty 'iroh.fsr.lib', fsrLib.absolutePath
+		useLavapipe(it)
+	}
+}
+
 // FSR-Q1: the five SetConstant tuning keys + debug checker messages on lavapipe. ./gradlew fsrConstantsTest
 // last line "# fsrconstants PASS|FAIL"
 tasks.register('fsrConstantsTest', JavaExec) {
@@ -1202,6 +1219,18 @@ tasks.register('integrationInertTest', JavaExec) {
 	dependsOn 'testClasses'
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass = 'dev.elemore.iroh.inttest.IntegrationInertTest'
+	jvmArgs '-Djava.awt.headless=true'
+	workingDir = projectDir
+}
+
+// td-185e8d (B7-FIX): RT active forces terrain.mdi off (one INFO line); Off / raster defaults unchanged. ./gradlew terrainMdiRtVetoTest
+// last line "# terrainmdirtveto PASS n/n"
+tasks.register('terrainMdiRtVetoTest', JavaExec) {
+	group = 'verification'
+	description = 'RT active forces terrain MDI off with one logged reason; defaults untouched'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.inttest.TerrainMdiRtVetoTest'
 	jvmArgs '-Djava.awt.headless=true'
 	workingDir = projectDir
 }
@@ -1594,6 +1623,19 @@ tasks.register('hizCullReplay', JavaExec) {
 	jvmArgs '-Xmx3g', '-Djava.awt.headless=true'
 	if (project.hasProperty('hz.quick')) systemProperty 'hz.quick', 'true'
 	if (project.hasProperty('hz.noHorizon')) systemProperty 'hz.noHorizon', 'true'
+	ext.syncval = true
+	doFirst { useLavapipe(it) }
+}
+
+// RQ-B7-a (td-539923): Hi-Z pyramid for odd and even depth sizes (level count within the Vulkan mip chain, edge texels conservative) on lavapipe + validation.
+// ./gradlew hizSizeRepro ; last line "# hizsize PASS|FAIL"
+tasks.register('hizSizeRepro', JavaExec) {
+	group = 'verification'
+	description = 'RQ-B7-a: Hi-Z pyramid layout and build for many odd/even sizes (640x360, 1707x960, 1x1, 3x2...) on lavapipe under validation'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.vktest.HiZSizeRepro'
+	jvmArgs '-Xmx1g', '-Djava.awt.headless=true'
 	ext.syncval = true
 	doFirst { useLavapipe(it) }
 }
