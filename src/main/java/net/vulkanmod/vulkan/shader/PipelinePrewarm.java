@@ -18,7 +18,7 @@ import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.*;
 
 /**
- * P2-11 (L8, switch {@code iroh.pipeline.prewarm}, default off). Records the graphics pipeline states first seen in play and, after the
+ * P2-11 (L8, switch {@code iroh.pipeline.prewarm}, default ON since HITCH-1). Records the graphics pipeline states first seen in play and, after the
  * next resource reload, creates them on a worker thread before their first bind, so the first sight of a state in flight is a map
  * hit instead of a driver compile inside the frame.
  * <ul>

@@ -186,9 +186,16 @@ public final class HitchesTest {
 
         // ---- 4. runtime switches (hitches4): default off = rc14; IrohDebug/DebugSwitches flip them at runtime
         PerfSwitches.registerAll();
-        boolean defaultsOff = !TaskBudget.enabled() && !SectionGraph.cacheEnabled() && !ThreadPolicy.tune() && !ThreadPolicy.adaptive()
-                && !ThreadPolicy.physicalCount() && !PerfSwitches.on(PerfSwitches.CLONE_CACHE) && !PerfSwitches.on(PerfSwitches.REBUILD_BUDGET);
-        check("all hitch switches default off (rc14 behaviour)", defaultsOff);
+        // HITCH-1: the in-game A/B flipped six switches on; the rest stay off (behaviour or evidence reasons in DECISIONS.md)
+        boolean defaultsOff = !TaskBudget.enabled() && !SectionGraph.cacheEnabled() && !SectionGraph.asyncEnabled() && !ThreadPolicy.tune()
+                && !ThreadPolicy.adaptive() && !ThreadPolicy.physicalCount() && !PerfSwitches.terrainMdiOn;
+        boolean defaultsOn = PerfSwitches.on(PerfSwitches.CLONE_CACHE) && PerfSwitches.on(PerfSwitches.REBUILD_BUDGET)
+                && PerfSwitches.on(PerfSwitches.AREA_ARENA) && PerfSwitches.on(PerfSwitches.INTAKE_BUDGET)
+                && PerfSwitches.on(PerfSwitches.BULK_DIRTY) && PerfSwitches.on(PerfSwitches.PIPELINE_PREWARM)
+                && PerfSwitches.cloneCacheOn && PerfSwitches.rebuildBudgetOn && PerfSwitches.areaArenaOn
+                && PerfSwitches.intakeBudgetOn && PerfSwitches.bulkDirtyOn && PerfSwitches.pipelinePrewarmOn;
+        check("HITCH-1 defaults: arena, intake budget, bulk dirty, rebuild budget, clone cache, pre-warm ON (flag and registry agree); "
+                + "tasks budget, graph cache/async, threads.*, terrain MDI OFF", defaultsOff && defaultsOn);
         String r1 = dev.elemore.iroh.debug.DebugSwitches.set(PerfSwitches.TASKS_BUDGET, "on");
         boolean onNow = TaskBudget.enabled();
         dev.elemore.iroh.debug.DebugSwitches.set(PerfSwitches.TASKS_BUDGET, "off");

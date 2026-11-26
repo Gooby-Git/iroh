@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * P2-4 (perf/streaming, {@code iroh.chunk.bulkDirty}, default off): chunk and light data arriving call
+ * P2-4 (perf/streaming, {@code iroh.chunk.bulkDirty}, default ON since HITCH-1): chunk and light data arriving call
  * LevelRenderer.setSectionDirtyWithNeighbors once per section (24 per chunk, more per light packet); vanilla's body is
  * 27 calls of setSectionDirty, each a section mark plus a region-cache drop (block 9: up to 891k marks in one frame).
  * With the switch on, Iroh marks the 3x3x3 block in one pass ({@link WorldRenderer#setSectionDirtyWithNeighbors}).

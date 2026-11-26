@@ -572,7 +572,7 @@ public class SectionGraph {
      * rebuild copies its 3x3x3 block data on the render thread NOW, so scheduling hundreds ahead of the builders cost
      * render-thread time and memory for copies that are often re-dirtied before a builder reaches them. Sections not
      * scheduled stay dirty and are picked up by the next update (nearest first: the queue is in graph order). Important
-     * (waited-for) rebuilds are never limited. On: -Diroh.graph.rebuildBudget=true (default off).
+     * (waited-for) rebuilds are never limited. Default ON since HITCH-1 (-Diroh.graph.rebuildBudget=false turns it off).
      */
     static boolean rebuildBudget() {
         return dev.elemore.iroh.perf.PerfSwitches.rebuildBudgetOn; // INT-2: one volatile read

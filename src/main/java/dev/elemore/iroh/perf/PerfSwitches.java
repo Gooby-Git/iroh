@@ -5,7 +5,7 @@ import dev.elemore.iroh.debug.DebugSwitches.Switch;
 
 /**
  * perf/hitches (hitches4): the hitch switches as runtime switches (IrohDebug / DebugSwitches), for in-session ABAB
- * tests. All default off (the default jar behaves like rc14). Each is read at its point of use (once per frame / per
+ * tests. Default off except {@link #DEFAULT_ON} (HITCH-1). Each is read at its point of use (once per frame / per
  * update / per batch) through a static volatile flag (INT-2; never a static final), so {@code IrohDebug.set} applies
  * within a frame or two, except where the
  * handler says {@code rebuild} (builder threads recreated) or {@code restart} (renice / affinity cannot be undone).
@@ -39,6 +39,13 @@ public final class PerfSwitches {
     /** P2-11: VK_EXT_graphics_pipeline_library path. SCAFFOLD ONLY: the path is not implemented, the switch only reports (DeviceCaps.gplReport) */
     public static final String PIPELINE_GPL = "iroh.pipeline.gpl";
 
+    /**
+     * HITCH-1 (2026-11-25): switches whose default is ON, flipped after the in-game A/B on a fresh-world flight (see
+     * DECISIONS.md "Hitch defaults (HITCH-1)" and knowledge/perf.md HITCH-1). {@code -D<key>=false} turns one off.
+     */
+    public static final java.util.Set<String> DEFAULT_ON = java.util.Set.of(
+            AREA_ARENA, INTAKE_BUDGET, BULK_DIRTY, REBUILD_BUDGET, CLONE_CACHE, PIPELINE_PREWARM);
+
     private static volatile boolean registered;
 
     /**
@@ -57,8 +64,12 @@ public final class PerfSwitches {
     public static volatile boolean pipelinePrewarmOn = prop(PIPELINE_PREWARM);
     public static volatile boolean terrainMdiOn = prop(TERRAIN_MDI);
 
+    static String defaultValue(String key) {
+        return DEFAULT_ON.contains(key) ? "on" : "off";
+    }
+
     private static boolean prop(String key) {
-        String v = System.getProperty(key, "false");
+        String v = System.getProperty(key, DEFAULT_ON.contains(key) ? "true" : "false");
         return v.equals("on") || v.equals("true") || v.equals("1");
     }
 
@@ -105,7 +116,7 @@ public final class PerfSwitches {
     }
 
     private static void reg(String key, String help, java.util.function.Function<String, String> onChange) {
-        DebugSwitches.register(new Switch(key, "off", help, DebugSwitches.BOOL, onChange));
+        DebugSwitches.register(new Switch(key, defaultValue(key), help, DebugSwitches.BOOL, onChange));
     }
 
     /** P2-7a: the section buffers move between the per-area and the world layout: rebuild every section (render thread) */
@@ -127,6 +138,8 @@ public final class PerfSwitches {
 
     /** Read at the point of use. */
     public static boolean on(String key) {
-        return DebugSwitches.on(key);
+        // HITCH-1: before registration the fallback must be the switch's own default (DEFAULT_ON), not "off"
+        String v = DebugSwitches.getOr(key, defaultValue(key));
+        return v.equals("on") || v.equals("true") || v.equals("1");
     }
 }

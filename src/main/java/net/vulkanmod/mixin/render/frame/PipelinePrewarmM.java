@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * P2-11 (L8): the loading overlay closing = the resource reload (and so every ShaderInstance pipeline) is done: start the pre-warm worker
- * ({@code iroh.pipeline.prewarm}, default off: {@link PipelinePrewarm#kick} returns at one volatile read). Observe-only, never cancels.
+ * ({@code iroh.pipeline.prewarm}, default ON since HITCH-1; off: {@link PipelinePrewarm#kick} returns at one volatile read). Observe-only, never cancels.
  */
 @Mixin(Minecraft.class)
 public abstract class PipelinePrewarmM {

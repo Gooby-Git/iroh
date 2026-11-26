@@ -110,9 +110,12 @@ public abstract class VRenderSystem {
         m.get(projectionMatrix.buffer.asFloatBuffer());
     }
 
+    /** HITCH-1: scratch matrices (render thread): this ran per draw and allocated 2 matrices + 2 buffer views each time. */
+    private static final org.joml.Matrix4f MVP_MV = new org.joml.Matrix4f(), MVP_P = new org.joml.Matrix4f();
+
     public static void calculateMVP() {
-        org.joml.Matrix4f MV = new org.joml.Matrix4f(modelViewMatrix.buffer.asFloatBuffer());
-        org.joml.Matrix4f P = new org.joml.Matrix4f(projectionMatrix.buffer.asFloatBuffer());
+        org.joml.Matrix4f MV = MVP_MV.set(modelViewMatrix.buffer);
+        org.joml.Matrix4f P = MVP_P.set(projectionMatrix.buffer);
 
         P.mul(MV).get(MVP.buffer);
     }

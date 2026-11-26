@@ -146,7 +146,7 @@ public class RenderRegionBuilder {
      * sections around its section (27 PalettedContainer copies); neighbouring rebuilds copied the same sections again, up
      * to 27 times (block 6: 300-500 rebuilds pending, 17-36 MB allocated in a slow frame). A copy is read-only for the
      * builders, so one copy per section per batch is shared. The cache lives for one scheduling batch
-     * ({@link #beginBatch}) and is dropped whenever a block changes ({@link #remove}). On: -Diroh.graph.cloneCache=true (default off).
+     * ({@link #beginBatch}) and is dropped whenever a block changes ({@link #remove}). Default ON since HITCH-1 (-Diroh.graph.cloneCache=false turns it off).
      */
     /** Runtime switch (PerfSwitches iroh.graph.cloneCache), read once per batch. */
     private boolean cloneCacheOn;
