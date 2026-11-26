@@ -4,7 +4,11 @@
   "package": "dev.elemore.iroh.mixin.anim",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "ClientLevelAnimM"
+    "BellRendererAnimM",
+    "ChestLidControllerAnimM",
+    "ClientLevelAnimM",
+    "LecternRendererAnimM",
+    "ShulkerBoxRendererAnimM"
   ],
   "injectors": {
     "defaultRequire": 1

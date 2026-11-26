@@ -1827,3 +1827,13 @@ tasks.register('telemetryTest', JavaExec) {
 	jvmArgs '-Djava.awt.headless=true'
 	workingDir = projectDir
 }
+
+// FWA-5: block-entity-renderer hooks (chest lid easing, shulker bob, bell sway, lectern flutter): maths and gating. ./gradlew animBerHookTest ; last line "# animber PASS n/n".
+tasks.register('animBerHookTest', JavaExec) {
+group = 'verification'
+description = 'FWA-5 block-entity renderer hooks: easing, gate, enhancedblockentities skip, allocation'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimBerHookTest'
+jvmArgs '-ea'
+}
