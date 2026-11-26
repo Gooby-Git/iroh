@@ -284,6 +284,11 @@ public final class HeadlessVkBackend extends VkPackBackend {
         }
     }
 
+    /** P4-8 harness: the frame slot recording now (engine passes index their per-frame descriptor sets with it) */
+    public int slot() {
+        return slot;
+    }
+
     @Override
     public String name() {
         return "headless:" + deviceName;

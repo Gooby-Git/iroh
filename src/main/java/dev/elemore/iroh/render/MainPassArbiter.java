@@ -16,9 +16,9 @@ package dev.elemore.iroh.render;
  * </ul>
  * Rules (who may be active together, who wins):
  * <ol>
- *   <li>R + W: FORBIDDEN. The pack wins over render scale (TemporalRuntime forces upscaling off while the pack path
- *       runs); should a world phase be open anyway, the world pass refuses the frame and turns itself off for the
- *       session with one log line ({@link #worldPassRefusal}).</li>
+ *   <li>R + W: FORBIDDEN. Since P4-8 render scale runs under a pack (render size, bicubic upscale before the hand, no
+ *       FSR); the world pass (default-off switch) still refuses an open world phase and turns itself off for the session
+ *       with one log line ({@link #worldPassRefusal}); the pack continues terrain-only full mode.</li>
  *   <li>W yields to everything: any J, O, P, render pass begin or end closes W's attachments first and resumes Iroh's
  *       pass; the next substituted bind re-opens them. W never records inside another recording.</li>
  *   <li>R + J, R + O, R + P: allowed; J joins the render-size world set (tokens report its size), O / P resume on it.</li>
@@ -87,7 +87,7 @@ public final class MainPassArbiter {
     /** rule 1: null = the world pass may run this frame, else the one-line reason it turns off */
     public static String worldPassRefusal(boolean renderScaleWorldPhase) {
         return renderScaleWorldPhase
-                ? "render scale world phase is open: the pack world pass needs the display set (pack wins over render scale)"
+                ? "render scale world phase is open: the pack world pass needs the display set (render scale under a pack: world split off)"
                 : null;
     }
 

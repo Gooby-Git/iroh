@@ -110,16 +110,6 @@ public final class FrameExecutor {
     public Set<String> skip = Set.of();
     /** called after the inputs were uploaded/copied (capture hook) */
     public Runnable afterInputs;
-    /**
-     * P3-7 upscaler seam (null = off; set before the first frame). The inputs are at RENDER size (in.width/height,
-     * as the render-scale scene target will be); the pack renders at that size up to and including pass {@code after}
-     * and at {@code displayW x displayH} after it; the engine computes motion vectors from depth and the
-     * previous-frame matrices; {@code upscaler} turns {@code input} into its display-size image; the passes in
-     * {@code replaces} are skipped; every later pass runs on display-size copies ("D:" keys) of what it reads/writes.
-     */
-    public record Upscale(String after, String input, Set<String> replaces, int displayW, int displayH, PackUpscaler upscaler) {}
-
-    public Upscale upscale;
     /** P3-7 C: keep last frame's shadow maps: shadow + shadowcomp stages and their clears are skipped this frame */
     public boolean reuseShadow;
     /**
@@ -156,10 +146,6 @@ public final class FrameExecutor {
     public boolean keepTrace;
     /** record the trace at all (P3-8: the game turns it off; strings are not even built then) */
     public boolean tracing = true;
-    private boolean postCut;
-    private int displayW, displayH;
-    private final Set<String> displayKeys = new java.util.TreeSet<>();
-    private String upscaleOutKey, upscaleInKey;
 
     /** P3-6: called when the pass loop enters a stage (full-mode capture before "deferred") */
     public java.util.function.Consumer<String> onStage;
@@ -210,9 +196,8 @@ public final class FrameExecutor {
         return sync;
     }
 
-    // plan positions of command sites: pass i at position i + 1; minor: mips 16+k, the pass's command 32, the upscale
-    // cut 64.. (motion 64, display copies 65+n, upscaler 1000); frame end at posEnd (end copies 16+k, depth back 1000,
-    // raster-over blit 1001 / draw 1002, present 1003). Regions: the frame begin (any order), and the world pass's gaps
+    // plan positions of command sites: pass i at position i + 1; minor: mips 16+k, the pass's command 32; frame end at
+    // posEnd (end copies 16+k, depth back 1000, raster-over blit 1001 / draw 1002, present 1003). Regions: the frame begin (any order), and the world pass's gaps
     // between executor segments (substituted attachment sets, blitIn/blitOut/clearExternal).
     static final int R_BEGIN = 1, R_GAP_A = 2, R_GAP_B = 3, R_GAP_C = 4, R_GAP_END = 5;
     private int posB, posC, posEnd, curPos, heldIdx, curGap = R_GAP_END;
@@ -303,8 +288,6 @@ public final class FrameExecutor {
     public void prepare(PackFrameInputs in) {
         width = in.width();
         height = in.height();
-        displayW = upscale != null ? upscale.displayW() : width;
-        displayH = upscale != null ? upscale.displayH() : height;
         for (ResourcePlan.Image im : plan.images) {
             int w, h, dpt = 1;
             if (im.relative) {
@@ -341,10 +324,8 @@ public final class FrameExecutor {
             }
         }
         // output of final (display size)
-        images.put("output", newImage(new GpuBackend.ImageDesc("pack:output", "R8G8B8A8_UNORM", displayW, displayH, 1, 1,
+        images.put("output", newImage(new GpuBackend.ImageDesc("pack:output", "R8G8B8A8_UNORM", width, height, 1, 1,
                 Set.of("COLOR_ATTACHMENT", "SAMPLED", "TRANSFER_SRC", "TRANSFER_DST"))));
-        if (upscale != null)
-            prepareUpscale();
         // pipelines for the passes this frame will run
         for (PassGraph.Pass p : frame.passes) {
             if (!runs(p, in))
@@ -559,7 +540,6 @@ public final class FrameExecutor {
         sync.noCarryForTest = forgetAtFrameEndForTest;
         sync.untrackedCreateForTest = untrackedCreateForTest;
         sync.frameBegin();
-        postCut = false;
         if (tracing) trace.add("frame start=" + in.startStage() + " size=" + width + "x" + height);
         int start = STAGES.indexOf(in.startStage());
 
@@ -747,10 +727,6 @@ public final class FrameExecutor {
                 if (tracing) trace.add("skip " + p.id + " (shadow maps reused)");
                 continue;
             }
-            if (upscale != null && upscale.replaces().contains(p.id)) {
-                if (tracing) trace.add("skip " + p.id + " (replaced by the upscaler)");
-                continue;
-            }
             curPos = pi + 1;
             switch (p.kind) {
                 case "fullscreen" -> {
@@ -780,8 +756,6 @@ public final class FrameExecutor {
                 case "flip" -> { if (tracing) trace.add("flip " + p.id + " " + p.flipsAfter + " (frozen in the plan)"); }
                 default -> { if (tracing) trace.add("skip " + p.id + " (" + p.kind + ")"); }
             }
-            if (upscale != null && p.id.equals(upscale.after()))
-                runCut(in);
         }
         curGap = toExclusive == null ? R_GAP_END : toExclusive.equals("deferred") ? R_GAP_B : toExclusive.equals("composite") ? R_GAP_C : R_GAP_END;
     }
@@ -798,7 +772,6 @@ public final class FrameExecutor {
 
     /** P3-11 last segment: end-of-frame copies, depth back, the raster-over composite, present; the backend frame ends */
     public void frameEnd(PackFrameInputs in) {
-        postCut = false;
         // end of frame: alt -> main copies for flipped, never-cleared pairs
         if (endCopies == null) {
             List<int[]> l = new ArrayList<>();
@@ -927,14 +900,6 @@ public final class FrameExecutor {
     }
 
     private final Map<PassGraph.Pass, PassCache> passCache = new java.util.IdentityHashMap<>();
-
-    private int viewW() {
-        return upscale == null ? 0 : postCut ? displayW : width;
-    }
-
-    private int viewH() {
-        return upscale == null ? 0 : postCut ? displayH : height;
-    }
 
     private int[] abImg = new int[64];
     private String[] abKind = new String[64];
@@ -1142,250 +1107,8 @@ public final class FrameExecutor {
     private Integer imageFor(String target, String half) {
         if (target.equals("output"))
             return images.get("output");
-        if (postCut) {
-            Integer d = images.get("D:" + target + "#" + half);
-            if (d == null)
-                d = images.get("D:" + target);
-            if (d != null)
-                return d;
-        }
         Integer h = images.get(target + "#" + half);
         return h != null ? h : images.get(target);
-    }
-
-    // ------------------------------------------------------------------------------------------------ upscaler seam
-
-    private int motionPipe = -1;
-
-    /** display-size copies of every target half a post-cut pass touches, the motion-vector target and its pipeline */
-    private void prepareUpscale() {
-        int cutIdx = -1;
-        for (int i = 0; i < frame.passes.size(); i++)
-            if (frame.passes.get(i).id.equals(upscale.after()))
-                cutIdx = i;
-        if (cutIdx < 0) {
-            problems.add("upscale: no pass " + upscale.after() + " in " + frame.folder + ": upscaler off");
-            upscale = null;
-            displayW = width;
-            displayH = height;
-            return;
-        }
-        for (int i = cutIdx + 1; i < frame.passes.size(); i++) {
-            PassGraph.Pass p = frame.passes.get(i);
-            if (!(p.kind.equals("fullscreen") || p.kind.equals("compute")))
-                continue;
-            if (upscale.replaces().contains(p.id)) {
-                for (Map<String, Object> w : p.writes)
-                    if (upscale.input().equals(w.get("target")))
-                        upscaleOutKey = w.get("target") + "#" + w.get("half");
-                for (Map<String, Object> r : p.reads)
-                    if (upscale.input().equals(r.get("resource")) || upscale.input().equals(r.get("name")))
-                        upscaleInKey = upscale.input() + "#" + r.getOrDefault("half", "main");
-                continue;
-            }
-            for (Map<String, Object> w : p.writes)
-                if (!"output".equals(w.get("target")))
-                    displayKeys.add(w.get("target") + "#" + w.get("half"));
-            for (Map<String, Object> r : p.reads)
-                if ("colortex".equals(r.get("kind")))
-                    displayKeys.add(r.get("resource") + "#" + r.getOrDefault("half", "main"));
-                else if ("depth".equals(r.get("kind"))) {
-                    String res = String.valueOf(r.get("resource"));
-                    displayKeys.add(res.startsWith("depthtex1") ? "depthtex1" : res.startsWith("depthtex2") ? "depthtex2" : "depthtex0");
-                }
-        }
-        if (upscaleOutKey != null)
-            displayKeys.add(upscaleOutKey);
-        if (upscaleInKey == null)
-            upscaleInKey = upscale.input() + "#main";
-        for (String k : displayKeys) {
-            Integer src = images.get(k);
-            if (src == null)
-                src = images.get(k.replaceAll("#.*", ""));
-            if (src == null)
-                continue;
-            GpuBackend.ImageDesc d = gpu.desc(src);
-            Set<String> usage = new LinkedHashSet<>(d.usage());
-            usage.add("TRANSFER_DST");
-            String dk = "D:" + (images.containsKey(k) ? k : k.replaceAll("#.*", ""));
-            if (!images.containsKey(dk))
-                images.put(dk, newImage(new GpuBackend.ImageDesc("pack:" + dk, d.vkFormat(), displayW, displayH, 1, d.mips(), usage)));
-        }
-        images.put("engine:motion", newImage(new GpuBackend.ImageDesc("pack:engine:motion", "R16G16_SFLOAT", width, height, 1, 1,
-                Set.of("COLOR_ATTACHMENT", "SAMPLED", "TRANSFER_SRC", "TRANSFER_DST"))));
-        // VL-13: with the pack's LOD programs (dh_* / vista_*) the LODs' depth lives in lod:depth0, never in depthtex0: the
-        // motion pass then also reads it (LOD pixels move with their real distance, not as sky) and writes the merged depth
-        // the upscaler reads (the LOD distance in the pack's own projection where depthtex0 holds sky)
-        lodMotion = images.get(LOD_DEPTHS[0]) != null;
-        if (lodMotion)
-            cutUbo = ByteBuffer.allocate(4 * 64 + 16 + 2 * 64).order(ByteOrder.LITTLE_ENDIAN); // + lodProjInv, proj
-        if (lodMotion)
-            images.put("engine:depth", newImage(new GpuBackend.ImageDesc("pack:engine:depth", "R32_SFLOAT", width, height, 1, 1,
-                    Set.of("COLOR_ATTACHMENT", "SAMPLED", "TRANSFER_SRC", "TRANSFER_DST"))));
-        var vs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX, MOTION_VS, "iroh-motion.vsh");
-        var fs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT, lodMotion ? MOTION_FS_LOD : MOTION_FS,
-                lodMotion ? "iroh-motion-lod.fsh" : "iroh-motion.fsh");
-        if (vs.spirv() == null || fs.spirv() == null) {
-            problems.add("upscale: motion shader: " + vs.error() + " " + fs.error());
-            return;
-        }
-        List<GpuBackend.Slot> slots = new ArrayList<>(List.of(new GpuBackend.Slot(0, 0, "UNIFORM_BUFFER", "IrohMotion", "IrohMotion"),
-                new GpuBackend.Slot(0, 1, "SAMPLER", "sampler2D", "depthtex")));
-        if (lodMotion)
-            slots.add(new GpuBackend.Slot(0, 2, "SAMPLER", "sampler2D", "lodDepth"));
-        motionPipe = gpu.createPipeline(new GpuBackend.PipelineDesc("engine:motion", vs.spirv(), fs.spirv(), null,
-                List.of(new GpuBackend.VertexInput(0, "vec4", "position")), lodMotion ? List.of("R16G16_SFLOAT", "R32_SFLOAT") : List.of("R16G16_SFLOAT"),
-                lodMotion ? List.of("off", "off") : List.of("off"), slots));
-        pipelines.put("engine:motion", motionPipe);
-        trace.add("upscale prepared: render " + width + "x" + height + " -> display " + displayW + "x" + displayH + ", " + upscale.upscaler().name()
-                + ", input " + upscaleInKey + " -> D:" + upscaleOutKey + ", display copies " + displayKeys);
-    }
-
-    /** camera-only motion vectors (static world): current pixel -> previous pixel, NDC delta x 0.5 (uv units) */
-    static final String MOTION_VS = """
-            #version 450
-            layout(location = 0) in vec4 pos;
-            layout(location = 0) out vec2 uv;
-            void main() { uv = pos.xy; gl_Position = vec4(pos.xy * 2.0 - 1.0, 0.0, 1.0); }
-            """;
-    static final String MOTION_FS = """
-            #version 450
-            layout(location = 0) in vec2 uv;
-            layout(location = 0) out vec4 mv;
-            layout(set = 0, binding = 0) uniform IrohMotion { mat4 projInv; mat4 viewInv; mat4 prevView; mat4 prevProj; vec4 camDelta; };
-            layout(set = 0, binding = 1) uniform sampler2D depthtex;
-            void main() {
-                float d = texelFetch(depthtex, ivec2(gl_FragCoord.xy), 0).r;
-                vec4 ndc = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-                vec4 v = projInv * ndc;
-                v /= v.w;
-                vec3 p = (viewInv * v).xyz + camDelta.xyz;  // player space of this frame -> of the previous frame
-                vec4 pc = prevProj * (prevView * vec4(p, 1.0));
-                mv = vec4((pc.xy / pc.w - ndc.xy) * 0.5, 0.0, 1.0);
-            }
-            """;
-    /**
-     * VL-13: the same with the pack's LOD depth: where depthtex0 holds sky and lod:depth0 a LOD (its own GL depth with
-     * dhProjection = the pack's projection with the LOD near / far), the pixel is reconstructed with the LOD's inverse,
-     * so far terrain moves with its real distance under camera translation; out 1 = the merged depth for the upscaler:
-     * depthtex0, or the LOD point in the pack's projection (clamped below 1: a LOD past the pack's far plane stays "far
-     * terrain", never sky). Everything else is MOTION_FS.
-     */
-    static final String MOTION_FS_LOD = """
-            #version 450
-            layout(location = 0) in vec2 uv;
-            layout(location = 0) out vec4 mv;
-            layout(location = 1) out vec4 merged;
-            layout(set = 0, binding = 0) uniform IrohMotion { mat4 projInv; mat4 viewInv; mat4 prevView; mat4 prevProj; vec4 camDelta;
-                                                              mat4 lodProjInv; mat4 proj; };
-            layout(set = 0, binding = 1) uniform sampler2D depthtex;
-            layout(set = 0, binding = 2) uniform sampler2D lodDepth;
-            void main() {
-                ivec2 p = ivec2(gl_FragCoord.xy);
-                float d = texelFetch(depthtex, p, 0).r;
-                float ld = d >= 1.0 ? texelFetch(lodDepth, p, 0).r : 1.0;
-                bool lod = ld < 1.0;
-                vec4 ndc = vec4(uv * 2.0 - 1.0, (lod ? ld : d) * 2.0 - 1.0, 1.0);
-                vec4 v = (lod ? lodProjInv : projInv) * ndc;
-                v /= v.w;
-                vec3 p3 = (viewInv * v).xyz + camDelta.xyz;
-                vec4 pc = prevProj * (prevView * vec4(p3, 1.0));
-                mv = vec4((pc.xy / pc.w - ndc.xy) * 0.5, 0.0, 1.0);
-                float md = d;
-                if (lod) {
-                    vec4 c = proj * v;
-                    md = clamp((c.z / c.w) * 0.5 + 0.5, 0.0, 0.99999994);
-                }
-                merged = vec4(md, 0.0, 0.0, 1.0);
-            }
-            """;
-    private boolean lodMotion;
-
-    private static void putMat(ByteBuffer b, int off, double[] m) {
-        for (int i = 0; i < 16; i++)
-            b.putFloat(off + i * 4, (float) m[i]);
-    }
-
-    private ByteBuffer cutUbo = ByteBuffer.allocate(4 * 64 + 16).order(ByteOrder.LITTLE_ENDIAN); // VL-13: + 2 mat4 with LOD motion (prepareUpscale)
-    private GpuBackend.Draw cutDraw;
-    private static final double[] ZERO3 = new double[3];
-    private int[][] cutCopies;
-    private Integer cutIn, cutOut;
-
-    /** after the cut pass: motion vectors, the upscale, display copies of everything else the later passes read */
-    private void runCut(PackFrameInputs in) {
-        Integer depth = images.get("depthtex0"), mv = images.get("engine:motion");
-        Integer lodDepth = lodMotion ? images.get(LOD_DEPTHS[0]) : null, merged = lodMotion ? images.get("engine:depth") : null;
-        if (motionPipe >= 0 && depth != null && mv != null) {
-            atOrdered(curPos, 64, 0, Sync.PIPE_DRAW, "engine:motion");
-            access(depth, "SAMPLED_READ");
-            access(mv, "ATTACHMENT_WRITE");
-            if (merged != null) {
-                access(lodDepth, "SAMPLED_READ");
-                access(merged, "ATTACHMENT_WRITE");
-            }
-            Map<String, double[]> u = in.uniforms();
-            ByteBuffer b = cutUbo;
-            putMat(b, 0, u.getOrDefault("gbufferProjectionInverse", IDENTITY));
-            putMat(b, 64, u.getOrDefault("gbufferModelViewInverse", IDENTITY));
-            putMat(b, 128, u.getOrDefault("gbufferPreviousModelView", IDENTITY));
-            putMat(b, 192, u.getOrDefault("gbufferPreviousProjection", IDENTITY));
-            double[] c = u.getOrDefault("cameraPosition", ZERO3), pc = u.getOrDefault("previousCameraPosition", c);
-            for (int i = 0; i < 3; i++)
-                b.putFloat(256 + i * 4, (float) (c[i] - pc[i]));
-            if (merged != null) {
-                putMat(b, 272, u.getOrDefault("dhProjectionInverse", u.getOrDefault("gbufferProjectionInverse", IDENTITY)));
-                putMat(b, 336, u.getOrDefault("gbufferProjection", IDENTITY));
-            }
-            if (cutDraw == null)
-                cutDraw = merged != null
-                        ? new GpuBackend.Draw("engine:motion", motionPipe, new int[]{mv, merged}, new int[]{0, 0, width, height},
-                        Map.of(1, GpuBackend.Bind.image(depth, "NEAREST"), 2, GpuBackend.Bind.image(lodDepth, "NEAREST")), Map.of(), b.array())
-                        : new GpuBackend.Draw("engine:motion", motionPipe, new int[]{mv}, new int[]{0, 0, width, height},
-                        Map.of(1, GpuBackend.Bind.image(depth, "NEAREST")), Map.of(), b.array());
-            gpu.draw(cutDraw);
-            recorded();
-            if (tracing) trace.add("engine motion vectors " + width + "x" + height);
-        }
-        if (cutCopies == null) {
-            List<int[]> l = new ArrayList<>();
-            for (String k : displayKeys) {
-                if (k.equals(upscaleOutKey))
-                    continue;
-                Integer src = images.get(k), dst = images.get("D:" + k);
-                if (src != null && dst != null)
-                    l.add(new int[]{src, dst});
-            }
-            cutCopies = l.toArray(new int[0][]);
-        }
-        for (int k = 0; k < cutCopies.length; k++) {
-            int[] sd = cutCopies[k];
-            atOrdered(curPos, 65 + k, 0, Sync.PIPE_XFER, "display copy");
-            access(sd[0], "TRANSFER_READ");
-            access(sd[1], "TRANSFER_WRITE");
-            gpu.blit(sd[0], sd[1]);
-            recorded();
-            if (tracing) trace.add("display copy " + sd[0] + " -> " + sd[1]);
-        }
-        if (cutIn == null) {
-            cutIn = images.get(upscaleInKey);
-            cutOut = upscaleOutKey == null ? null : images.get("D:" + upscaleOutKey);
-        }
-        Integer inImg = cutIn, outImg = cutOut;
-        if (inImg != null && outImg != null) {
-            atOrdered(curPos, 1000, SyncPlan.OPAQUE, Sync.PIPE_ANY, "upscale"); // the upscaler's own commands: isolated
-            access(inImg, "TRANSFER_READ");
-            if (mv != null)
-                access(mv, "SAMPLED_READ");
-            if (merged != null)
-                access(merged, "SAMPLED_READ");
-            access(outImg, "TRANSFER_WRITE");
-            int upDepth = merged != null ? merged : depth == null ? -1 : depth; // VL-13: LOD pixels carry their depth
-            upscale.upscaler().dispatch(gpu, inImg, upDepth, mv == null ? -1 : mv, outImg, width, height, displayW, displayH);
-            recorded();
-            if (tracing) trace.add("upscale " + upscale.upscaler().name() + " " + upscaleInKey + " " + width + "x" + height + " -> D:" + upscaleOutKey + " " + displayW + "x" + displayH);
-        }
-        postCut = true;
     }
 
     private void fullscreen(PassGraph.Pass p, PackFrameInputs in) {
@@ -1411,7 +1134,7 @@ public final class FrameExecutor {
             accessBuffers(c.draw.set1());
             for (int h : c.draw.colour())
                 access(h, "ATTACHMENT_WRITE");
-            fillUniforms(u, c.ubo, in.uniforms(), true, viewW(), viewH());
+            fillUniforms(u, c.ubo, in.uniforms(), true, 0, 0);
             gpu.draw(c.draw);
             recorded();
             if (tracing) trace.add("draw " + p.id + " viewport " + c.draw.viewport()[2] + "x" + c.draw.viewport()[3] + " reads " + readKeys(p));
@@ -1463,7 +1186,7 @@ public final class FrameExecutor {
         int[] viewport = {0, 0, (int) Math.max(1, Math.round(aw * s)), (int) Math.max(1, Math.round(ah * s))};
         c = new PassCache();
         c.ubo = newBlock(u);
-        fillUniforms(u, c.ubo, in.uniforms(), true, viewW(), viewH());
+        fillUniforms(u, c.ubo, in.uniforms(), true, 0, 0);
         c.mips = java.util.Arrays.copyOf(mipHandles, nMips);
         c.draw = new GpuBackend.Draw(p.id, pipe, colour, viewport, set0, set1, c.ubo.array());
         passCache.put(p, c);
@@ -1631,7 +1354,7 @@ public final class FrameExecutor {
         gPer.put("iroh_VertexDecode", gDecode);
         gPer.put("renderStage", gStage);
         gLayer.base = base;
-        int vw = viewW(), vh = viewH();
+        int vw = 0, vh = 0;
         int quads = 0;
         for (int i = 0; i < c.geo.size(); i++) {
             PackFrameInputs.Geometry g = c.geo.get(i);
@@ -1746,14 +1469,6 @@ public final class FrameExecutor {
             case "hand_solid", "hand_translucent" -> 19;
             default -> 0;
         };
-    }
-
-    /** with the upscaler: viewWidth/viewHeight are the render size before the cut and the display size after it */
-    private PackFrameInputs sized(PackFrameInputs in) {
-        if (upscale == null)
-            return in;
-        int w = postCut ? displayW : width, h = postCut ? displayH : height;
-        return overlay(in, Map.of("viewWidth", new double[]{w}, "viewHeight", new double[]{h}));
     }
 
     /** read-through view: {@code top} first, then {@code base} (P3-7: no copy of the whole uniform map per batch) */
@@ -1908,7 +1623,7 @@ public final class FrameExecutor {
         per.put("renderStage", new double[]{shadow ? 0 : water ? 12 : 6});
         per.put("chunkOffset", new double[]{0, 0, 0});
         Map<String, double[]> vals = new Layered(per, base);
-        int vw = viewW(), vh = viewH();
+        int vw = 0, vh = 0;
         fillUniforms(u, c.batchUbos.get(0), vals, false, vw, vh);
         if (eu != null)
             fillUniforms(eu, c.batchUbos.get(1), vals, false, vw, vh);
@@ -2026,7 +1741,7 @@ public final class FrameExecutor {
         accessBinds(c.dispatch.set0(), "STORAGE_WRITE");
         accessBuffers(c.dispatch.set1());
         int[] groups = c.dispatch.groups();
-        fillUniforms(u, c.ubo, in.uniforms(), false, viewW(), viewH());
+        fillUniforms(u, c.ubo, in.uniforms(), false, 0, 0);
         gpu.dispatch(c.dispatch);
         recorded();
         if (tracing) trace.add("dispatch " + p.id + " " + java.util.Arrays.toString(groups));
@@ -2128,7 +1843,7 @@ public final class FrameExecutor {
                 case "colortex-image" -> h = imageFor(res, "main");
                 case "depth" -> {
                     String dk = res.startsWith("depthtex1") ? "depthtex1" : res.startsWith("depthtex2") ? "depthtex2" : "depthtex0";
-                    h = postCut && images.containsKey("D:" + dk) ? images.get("D:" + dk) : images.get(dk);
+                    h = images.get(dk);
                     if (!type.contains("Shadow"))
                         sampler = "NEAREST";
                 }
@@ -2392,6 +2107,7 @@ public final class FrameExecutor {
     }
 
     static final double[] IDENTITY = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    private static final double[] ZERO3 = new double[3];
     /** GL ortho(0, 1, 0, 1, -1, 1), column-major */
     static final double[] ORTHO01 = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, -1, 0, -1, -1, 0, 1};
 
@@ -2497,7 +2213,6 @@ public final class FrameExecutor {
         inputKeys.clear();
         clearValueKeys.clear();
         endCopies = null;
-        cutDraw = null;
         for (Integer sp : substPipes.values())
             if (sp >= 0)
                 gpu.freePipeline(sp);
@@ -2508,8 +2223,6 @@ public final class FrameExecutor {
         overPipe = -1;
         overFailed = false;
         heldCaptures.clear();
-        cutCopies = null;
-        cutIn = cutOut = null;
         prepared = false;
         if (tracing) trace.add("closed");
     }
@@ -2545,7 +2258,7 @@ public final class FrameExecutor {
                     Set.of("SAMPLED", "TRANSFER_SRC", "TRANSFER_DST")));
             images.put("engine:raster", img);
             try {
-                var vs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX, MOTION_VS, "iroh-over.vsh");
+                var vs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX, FULLSCREEN_VS, "iroh-over.vsh");
                 var fs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT, OVER_FS, "iroh-over.fsh");
                 if (vs.spirv() == null || fs.spirv() == null)
                     throw new IllegalStateException(vs.error() + " " + fs.error());
@@ -2578,6 +2291,15 @@ public final class FrameExecutor {
         if (tracing) trace.add("raster-over composite (world-pass raster draws over the output)");
     }
 
+    // ------------------------------------------------------------------------------------------------ engine passes
+
+    /** full-screen triangle-pair vertex shader of the engine passes (raster-over, bicubic) */
+    static final String FULLSCREEN_VS = """
+            #version 450
+            layout(location = 0) in vec4 pos;
+            layout(location = 0) out vec2 uv;
+            void main() { uv = pos.xy; gl_Position = vec4(pos.xy * 2.0 - 1.0, 0.0, 1.0); }
+            """;
     /** P3-11: copies a pack image (target key or target name, main half) into a backend image (depth back mid-frame) */
     public void blitOut(String key, int dst) {
         Integer h = images.get(key);
@@ -2804,7 +2526,7 @@ public final class FrameExecutor {
                     gPer.put(k, v);
             }
         gLayer.base = in.uniforms();
-        fillUniforms(sp.unit, sp.ubo, gLayer, false, viewW(), viewH());
+        fillUniforms(sp.unit, sp.ubo, gLayer, false, 0, 0);
         gLayer.base = Map.of();
         return sp.ubo.array();
     }

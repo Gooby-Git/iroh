@@ -74,7 +74,7 @@ public final class TemporalRuntime {
     private static ScaleMode lastMode = ScaleMode.OFF;
     private static final double OBJECT_RANGE = 128.0;
 
-    private static boolean warnedPack;
+    private static boolean warnedPack, packSwitched;
     private static boolean velocityFailed;
     private static final VulkanImage[] OUTS = new VulkanImage[4];
     private static final Matrix4f HAND_MV = new Matrix4f();
@@ -83,18 +83,19 @@ public final class TemporalRuntime {
     public static void onRenderHead() {
         if (!TemporalFrame.ACTIVE && !UpscaleSwitches.modeSet) // INT-2: one volatile read when off
             return;
-        // integration/next: the Navidson pack path and render scale are not combined before card P4-8 (the pack would
-        // run at render size on the world image set with no upscale cut point): the pack wins, upscaling stays off
-        if (dev.elemore.iroh.shaderpack.runtime.PackRuntime.active()) {
-            if (!warnedPack) {
-                Initializer.LOGGER.warn("Iroh upscale: OFF because the Navidson shader pack path is on: the pack wins over render scale "
-                        + "until the pack's own upscaler cut lands (card P4-8); the world renders at window size");
-                warnedPack = true;
-            }
-            if (!TemporalFrame.ACTIVE)
-                return;
-            UpscaleSwitches.registerAll();
-            DebugSwitches.set(UpscaleSwitches.MODE, "off");
+        // P4-8 (owner rescope 2026-11-25): a shader pack never gets FSR, jitter or motion vectors; it renders its whole
+        // chain at render size and the picture (pack output + whatever raster drew over it) is scaled to display size by
+        // the bicubic pass before the hand and the GUI. Render scale 1.0 (native) means no world phase at all (as before).
+        boolean pack = dev.elemore.iroh.shaderpack.runtime.PackRuntime.active();
+        if (pack && !warnedPack) {
+            Initializer.LOGGER.info("Iroh upscale: a shader pack is on: basic bicubic upscaling after the pack (no FSR, no jitter: true FSR is for "
+                    + "Iroh's own rendering only); render scale 1.0 = no upscale");
+            warnedPack = true;
+        }
+        if (pack != TemporalFrame.PACK) {
+            TemporalFrame.PACK = pack;
+            if (TemporalFrame.ACTIVE)
+                packSwitched = true; // the GameRenderer post effect changes size (resized below with the next mode change)
         }
         UpscaleSwitches.registerAll();
         inGameRender = true;
@@ -106,7 +107,8 @@ public final class TemporalRuntime {
             lastW = sc.getWidth();
             lastH = sc.getHeight();
         }
-        UpscalerAdapter a = UpscalerAdapter.select(DebugSwitches.getOr(UpscaleSwitches.UPSCALER, "auto"));
+        // P4-8: the upscaler choice never offers FSR while a pack is on
+        UpscalerAdapter a = pack ? PackBicubicAdapter.INSTANCE : UpscalerAdapter.select(DebugSwitches.getOr(UpscaleSwitches.UPSCALER, "auto"));
         if (adapter != a) {
             if (adapter != null)
                 adapter.destroy(); // FSR: deferred frame op (FsrSession.closeLater)
@@ -129,7 +131,8 @@ public final class TemporalRuntime {
             frameTimeMs = TemporalFrame.clampFrameTime((now - lastFrameNanos) / 1.0e6f); // H1C: raw wall clock after a hitch is not a frame time
         lastFrameNanos = now;
 
-        if (changed) {
+        if (changed || packSwitched) {
+            packSwitched = false;
             Initializer.LOGGER.info("Iroh upscale: mode {} display {}x{} render {}x{} upscaler {} jitter {} (phases {}) mipBias {}",
                     TemporalFrame.mode.key, TemporalFrame.displayW, TemporalFrame.displayH, TemporalFrame.renderW, TemporalFrame.renderH,
                     a.name(), TemporalFrame.JITTER_ON, TemporalFrame.phaseCount, TemporalFrame.mipBias);
@@ -236,6 +239,12 @@ public final class TemporalRuntime {
     public static void onBeforeHandClear() {
         if (!TemporalFrame.IN_WORLD)
             return;
+        if (TemporalFrame.PACK) {
+            // P4-8: shader pack: the world phase (pack output + raster drawn over it) ends here, upscaled by the bicubic
+            // pass; the hand, the post effect and the GUI draw at display size
+            onBeforeGui();
+            return;
+        }
         UpscalerAdapter a = adapter != null ? adapter : UpscalerAdapter.Bilinear.INSTANCE;
         if (!(TemporalFrame.velocityOn || a.temporal()) || !(Renderer.getInstance().getMainPass() instanceof DefaultMainPass dmp))
             return;
@@ -322,6 +331,15 @@ public final class TemporalRuntime {
 
     public static int chainHeight(int h) {
         return TemporalFrame.ACTIVE ? TemporalFrame.renderH : h;
+    }
+
+    /** P4-8: GameRenderer.postEffect runs after the hand: display size while a shader pack runs (the world phase ended before the hand) */
+    public static int postEffectWidth(int w) {
+        return TemporalFrame.ACTIVE && !TemporalFrame.PACK ? TemporalFrame.renderW : w;
+    }
+
+    public static int postEffectHeight(int h) {
+        return TemporalFrame.ACTIVE && !TemporalFrame.PACK ? TemporalFrame.renderH : h;
     }
 
     private static void resizeWorldChains() {
@@ -496,6 +514,7 @@ public final class TemporalRuntime {
             velocityPass = null;
         }
         FsrAdapter.INSTANCE.destroyNow();
+        PackBicubicAdapter.INSTANCE.destroyNow();
         adapter = null;
     }
 }

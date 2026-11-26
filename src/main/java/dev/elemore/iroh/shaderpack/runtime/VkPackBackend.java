@@ -340,6 +340,19 @@ public abstract class VkPackBackend implements GpuBackend {
         }
     }
 
+    /** P4-8 harness seam: raw handles for engine passes recorded beside the pack (owned images stay in GENERAL) */
+    public VkDevice vkDevice() {
+        return device();
+    }
+
+    public VkCommandBuffer commandBuffer() {
+        return cmd();
+    }
+
+    public long imageView(int image) {
+        return img(image).viewMip0;
+    }
+
     @Override
     public ImageDesc desc(int image) {
         return imgs.get(image).d;

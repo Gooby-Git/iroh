@@ -25,6 +25,11 @@ public final class TemporalFrame {
     public static boolean JITTER_ON;
     /** world-phase texture LOD bias in effect */
     public static boolean MIP_ON;
+    /**
+     * P4-8 (owner rescope 2026-11-25): a shader pack is on this frame. Then never jitter, no velocity pass, no debug view, no
+     * mip bias (nothing accumulates over frames), and a render size equal to the display size is OFF (no world phase).
+     */
+    public static boolean PACK;
 
     public static ScaleMode mode = ScaleMode.OFF;
     public static int displayW, displayH, renderW, renderH;
@@ -97,10 +102,21 @@ public final class TemporalFrame {
             custom = 1.5f;
         }
         float ratio = m.ratio(custom);
+        int rw = TemporalMath.renderSize(dispW, ratio), rh = TemporalMath.renderSize(dispH, ratio);
+        if (PACK && rw == dispW && rh == dispH) { // P4-8: render scale 1.0 under a shader pack: nothing to upscale
+            boolean changed = ACTIVE;
+            ACTIVE = IN_WORLD = JITTER_ON = MIP_ON = false;
+            velocityOn = false;
+            debugMode = 0;
+            haveCur = havePrev = false;
+            reset = true;
+            lastMode = ScaleMode.OFF;
+            return changed;
+        }
         displayW = dispW;
         displayH = dispH;
-        renderW = TemporalMath.renderSize(dispW, ratio);
-        renderH = TemporalMath.renderSize(dispH, ratio);
+        renderW = rw;
+        renderH = rh;
         boolean changed = !ACTIVE || renderW != lastRenderW || renderH != lastRenderH;
         if (changed || m != lastMode) {
             reset = true;
@@ -114,7 +130,7 @@ public final class TemporalFrame {
         objects.beginFrame(frameIndex);
 
         String j = DebugSwitches.getOr(UpscaleSwitches.JITTER, "auto");
-        boolean jitter = j.equals("on") || (j.equals("auto") && temporalUpscaler);
+        boolean jitter = !PACK && (j.equals("on") || (j.equals("auto") && temporalUpscaler)); // P4-8: never under a pack
         phaseCount = TemporalMath.jitterPhaseCount(renderW, displayW);
         if (jitter) {
             TemporalMath.jitterOffset((int) (frameIndex % Integer.MAX_VALUE), phaseCount, JIT);
@@ -142,6 +158,8 @@ public final class TemporalFrame {
                 mipBias = 0f;
             }
         }
+        if (PACK)
+            mipBias = 0f; // P4-8: no temporal accumulation under a pack: a negative bias would only alias
         cutoutBias = dev.elemore.iroh.upscale.MipBias.cutout(mipBias);
         MIP_ON = mipBias != 0f;
 
@@ -154,7 +172,9 @@ public final class TemporalFrame {
         };
         reactiveMode = dev.elemore.iroh.upscale.ReactiveMode.parse(DebugSwitches.getOr(UpscaleSwitches.REACTIVE_MODE, dev.elemore.iroh.upscale.ReactiveMode.DEFAULT.key));
         String v = DebugSwitches.getOr(UpscaleSwitches.VELOCITY, "auto");
-        velocityOn = v.equals("on") || (v.equals("auto") && (upscalerWantsVelocity || debugMode != 0));
+        if (PACK)
+            debugMode = 0;
+        velocityOn = !PACK && (v.equals("on") || (v.equals("auto") && (upscalerWantsVelocity || debugMode != 0)));
         String vf = DebugSwitches.getOr(UpscaleSwitches.VIEWPORT_FIX, "on");
         viewportFix = vf.equals("on") || vf.equals("true") || vf.equals("1");
         return changed;
@@ -304,7 +324,7 @@ public final class TemporalFrame {
 
     /** For tests: back to the state of a fresh JVM. */
     public static void resetForTest() {
-        ACTIVE = IN_WORLD = JITTER_ON = MIP_ON = false;
+        ACTIVE = IN_WORLD = JITTER_ON = MIP_ON = PACK = false;
         mode = lastMode = ScaleMode.OFF;
         frameIndex = 0;
         haveCur = havePrev = false;

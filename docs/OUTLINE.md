@@ -285,6 +285,7 @@ by a heuristic (first program writing the final colortex without reading it back
 overridable per pack in a shipped table), and upscales there; (3) packs where that fails the
 ghosting check: spatial upscale after `final` (FSR 1 / RCAS) with the reason shown in the UI.
 P4-1 implements tier 1 and the interface; a later card P4-8 [O] does tier 2 and 3 with the pack zoo.
+**SUPERSEDED 2026-11-25 (owner, P4-8 rescope):** "Remove FSR undershader packs. The only one that should get true FSR is our native vulkan shaders. Use a basic upscaling method for GLSL shaders." Shader packs: render scale + Iroh's Catmull-Rom bicubic before the hand, no jitter, no motion vectors, no FSR; the tiers above are dropped and the executor seam is deleted (knowledge fsr.md "P4-8", iris-loader.md 20).
 
 **P4-1 [O] Upscaler interface.** Internal resolution scaling, jitter sequence, motion vectors
 (terrain, entities, block entities, hand, particles; pack-provided vectors when a shader pack
