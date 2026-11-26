@@ -83,7 +83,11 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     final Map<String, int[]> uses = new HashMap<>(); // program -> {next use index}
     // pipelines
     final Map<String, ComputePipelineHandle> compute = new HashMap<>();
-    IndirectPipelineHandle lod, lodEarly, water, depthFill, composite, figure;
+    IndirectPipelineHandle lod, lodEarly, water, depthFill, composite, figure, lodDepthOnly, lodEarlyDepthOnly, figureDepthOnly;
+    /** R-VL9c counters (draw calls issued, since construction): the PACK-mode check proves the colour pass is absent. */
+    public long colourDraws, depthOnlyDraws;
+    /** Test/measurement switch: PACK mode keeps the pre-R-VL9c colour shading of lists A/B (the 'before' of the timing). */
+    public volatile boolean packColour;
     /** VL-8: figures, pins and weather of the next frames (the session sets it once a frame; render thread). */
     public volatile LodScene scene = LodScene.NONE;
     /**
@@ -325,10 +329,24 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         lodEarly = drawPipe("lodEarly", IrohTargets.Format.RGBA8, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
         water = drawPipe("lod", IrohTargets.Format.RGBA8, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, false, IrohTargets.Blend.ALPHA);
         figure = drawPipe("figure", IrohTargets.Format.RGBA8, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
+        // R-VL9c: PACK mode draws A/B for the depth only (the pack shades the lists itself)
+        checkSameLayout("lod", "lodDepth");
+        checkSameLayout("lod", "lodEarlyDepth");
+        checkSameLayout("figure", "figureDepth");
+        lodDepthOnly = drawPipe("lodDepth", null, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
+        lodEarlyDepthOnly = drawPipe("lodEarlyDepth", null, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
+        figureDepthOnly = drawPipe("figureDepth", null, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_GREATER, true, IrohTargets.Blend.NONE);
         depthFill = drawPipe("depthFill", null, IrohTargets.Format.DEPTH32F, VK_COMPARE_OP_ALWAYS, true, IrohTargets.Blend.NONE);
         ensureComposite();
         dummy = own(core.createTarget(OWNER, "dummy", IrohTargets.Format.RGBA8, 1, 1, 0));
         if (dummy == null) throw new IllegalStateException("Distant Terrain: " + core.lastRefusal());
+    }
+
+    /** The depth-only twin reuses the colour program's uniform buffer and bindings: the layouts must agree exactly. */
+    private void checkSameLayout(String a, String b) {
+        LodShaderSource.Program pa = progs.get(a), pb = progs.get(b);
+        if (pa.uniforms.stride != pb.uniforms.stride || pa.storage != pb.storage || !pa.samplers.equals(pb.samplers))
+            throw new IllegalStateException("Distant Terrain: " + b + " layout differs from " + a);
     }
 
     /** The composite joins the main pass: built for the main target's REAL formats (VL-6a), rebuilt if they change. */
@@ -759,8 +777,10 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
             LodProfile.end();
             LodProfile.begin(LodProfile.DRAW);
             core.profileBegin(OWNER, "draw A");
-            core.beginRendering(lodColor, null, true, new float[]{0, 0, 0, 0}, 0f); // colour clear
-            core.endRendering();
+            if (compositeMode != Composite.PACK || packColour) { // PACK: nothing reads LOD colour (the pack shades the lists itself)
+                core.beginRendering(lodColor, null, true, new float[]{0, 0, 0, 0}, 0f); // colour clear
+                core.endRendering();
+            }
             ByteBuffer fill = v.prefill() ? use("depthFill", w -> w.f("realNearFar", V_NEAR, V_FAR).i("reversed", 1).f("lodNear", LOD_NEAR)
                     .f("lodNearFar", LOD_NEAR, 1e6f).f("slack", 1f)) : null;
             // depth clear (0 = nothing, reversed) + prefill: a depth-only pass
@@ -961,22 +981,28 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
             reads.add(figureBufs[slotNow()]);
             reads.add(uniforms("figure"));
         }
-        core.beginRendering(lodColor, lodDepth, false, null, 0f, reads.toArray(new GpuBuffer[0]));
+        boolean depthOnly = compositeMode == Composite.PACK && !packColour; // R-VL9c: same geometry, same discards, same depth; no colour
+        core.beginRendering(depthOnly ? null : lodColor, lodDepth, false, null, 0f, reads.toArray(new GpuBuffer[0]));
         GpuTexture[] tex = lodTextures();
+        IndirectPipelineHandle pipeEarly = depthOnly ? lodEarlyDepthOnly : lodEarly, pipeLod = depthOnly ? lodDepthOnly : lod;
         for (int r = 0; r < regions; r++) {
             long off = REGIONS * 4L + (long) r * rung.region() * 20;
-            core.multiDrawIndirectCount(lodEarly, lodBindings("lodEarly"), tex, pe, index, true, cmds, off, cmds, r * 4L, rung.region(), 20);
-            core.multiDrawIndirectCount(lod, lodBindings("lod"), tex, pd, index, true, discardCmds, off, discardCmds, r * 4L, rung.region(), 20);
+            core.multiDrawIndirectCount(pipeEarly, lodBindings("lodEarly"), tex, pe, index, true, cmds, off, cmds, r * 4L, rung.region(), 20);
+            core.multiDrawIndirectCount(pipeLod, lodBindings("lod"), tex, pd, index, true, discardCmds, off, discardCmds, r * 4L, rung.region(), 20);
         }
+        if (depthOnly) depthOnlyDraws += 2L * regions; else colourDraws += 2L * regions;
         if (figs > 0) {
             LodScene sc = scene;
             boolean wx = sc.weather() && sc.weatherLive();
-            core.draw(figure, with("figure", r(figureBufs[slotNow()])),
+            core.draw(depthOnly ? figureDepthOnly : figure, with("figure", r(figureBufs[slotNow()])),
                     new GpuTexture[]{wx ? sc.tempestGround() : dummy, wx ? sc.tempestData() : dummy, core.externalTexture(GpuCore.LIGHTMAP)},
                     pf, 6 * 36, figs);
+            if (depthOnly) depthOnlyDraws++; else colourDraws++;
         }
-        if (withWater)
+        if (withWater && !depthOnly) { // water writes no depth: the pack draws it itself
             core.multiDrawIndirectCount(water, lodBindings("lod"), tex, pw, index, true, transSorted, 16, transSorted, 0, rung.slots(), 20);
+            colourDraws++;
+        }
         core.endRendering();
     }
 

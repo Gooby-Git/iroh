@@ -29,7 +29,9 @@ uniform float saturation;
 uniform int nightLights;
 uniform int ditherFrame; // VL-13: 0 = screen-stable dither; while the temporal upscaler jitters, the frame index (& 63)
 
+#ifndef DEPTH_ONLY
 out vec4 fragColor;
+#endif
 
 #ifdef EARLY_Z
 // Sections away from level boundaries and real chunks never discard, so the GPU can depth-test before shading.
@@ -72,6 +74,10 @@ void main() {
         if (n >= f) discard;           // the previous level shows here
     }
 #endif
+#ifdef DEPTH_ONLY
+    // R-VL9c: PACK mode draws this list only for the Hi-Z depth (the pack shades it again); same discards, no colour
+    return;
+#endif
 
     float sky = float(vLight & 15u), block = float((vLight >> 4u) & 15u);
     if ((vFlags & 16u) != 0u && nightLights != 0) block = 15.0;
@@ -107,5 +113,7 @@ void main() {
         col = mix(col, fogColor.rgb, fv * fogColor.a);
     }
     // alpha 0.5 marks a fading pixel: the composite lets it sit on the real surface it is fading into
+#ifndef DEPTH_ONLY
     fragColor = vec4(col, fading && alpha > 0.99 ? 0.5 : alpha);
+#endif
 }
