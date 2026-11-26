@@ -136,7 +136,7 @@ public final class AnimReplay {
     /** the models a blockstate applies for the properties: one for "variants", every matching entry for "multipart" */
     static List<Object[]> variants(String block, Map<String, String> props) throws Exception {
         JsonObject root = JsonParser.parseString(read("assets/minecraft/blockstates/" + block + ".json")).getAsJsonObject();
-        if (root.has("variants")) return List.of(variant(block, props));
+        if (root.has("variants")) return List.<Object[]>of(variant(block, props));
         List<Object[]> out = new ArrayList<>();
         for (JsonElement pe : root.getAsJsonArray("multipart")) {
             JsonObject po = pe.getAsJsonObject();
