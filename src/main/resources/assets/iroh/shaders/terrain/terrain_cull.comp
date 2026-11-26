@@ -247,7 +247,8 @@ bool hizOccluded(vec3 lo, vec3 hi, mat4 m, vec3 shift, bool needInside) {
     int levels = int(hz.z), L = 0;
     while (L < levels && ((p1.x >> (L + 1)) - (p0.x >> (L + 1)) > 1 || (p1.y >> (L + 1)) - (p0.y >> (L + 1)) > 1)) L++;
     if (L >= levels) return false;
-    ivec2 t0 = p0 >> (L + 1), t1 = p1 >> (L + 1);
+    ivec2 lsz = max(ivec2(1), ivec2(hz.x, hz.y) >> L); // the level's mip extent (floor); the last texel holds the odd tail (hiz_reduce.comp)
+    ivec2 t0 = min(p0 >> (L + 1), lsz - 1), t1 = min(p1 >> (L + 1), lsz - 1);
     float far = rev ? 1e30 : -1e30;
     for (int y = t0.y; y <= t1.y; y++)
         for (int x = t0.x; x <= t1.x; x++) {

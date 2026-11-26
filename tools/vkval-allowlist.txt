@@ -17,6 +17,7 @@ SharedMemoryDataRace-RaceOnStore | task=fsrConstantsTest | same as the fsrReplay
 SharedMemoryDataRace-RaceOnStore | task=chainReplay | same as the fsrReplay entry (FSR3 luma pyramid SPD inside the chain replay)
 SharedMemoryDataRace-RaceOnStore | task=fsrAdapterReplay | same as the fsrReplay entry (FSR3 luma pyramid SPD through FsrAdapter)
 SharedMemoryDataRace-RaceOnStore | task=fsrVelocityReplay | same as the fsrReplay entry (FSR3 luma pyramid SPD with the velocity pass)
+SharedMemoryDataRace-RaceOnStore | task=fsrReactiveSwitchRepro | same as the fsrReplay entry (FSR3 luma pyramid SPD inside the reactive-mode switch repro)
 SharedMemoryDataRace-RaceOnStore | task=fgReplay | same as the fsrReplay entry (optical-flow input pyramid SPD, FFX frame generation)
 SharedMemoryDataRace-RaceOnLoad | task=fgReplay | GPU-AV only: FFX optical flow ComputeSCDDivergence shared variable tempBuffer2; same class as the SPD entries (vendor shader written for hardware wave lockstep, lavapipe subgroup 8); UNVERIFIED; FG is default off
 VUID-vkCmdDispatch-storageBuffers-06936 | task=fgReplay | GPU-AV form of the existing VUID-vkCmdDispatch-None-08114 r_counters entry: FFX frame interpolation reads FI_Counters (set 0 binding 8, r_counters) whose descriptor the SDK VK backend never writes; vendor, FG default off, retro V-0-FG must fix before FG runs on a real GPU

@@ -8,7 +8,11 @@ URL=https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST="${1:-$HERE/sdk-src}"
 CACHE="${FFX_SDK_CACHE:-$HERE/.sdk-cache}"             # bare-ish clone kept between runs
-if [ -f "$DEST/.iroh-patched-$COMMIT" ]; then echo "fetch-sdk: $DEST already ready"; exit 0; fi
+# the stamp names the patch's hash too: a tree patched with an older patch is redone (B7-FIX: a stale tree kept upstream's
+# "no messages on Linux" ffxPrintMessage, so fsrConstantsTest's debug-checker checks failed with the current patch in git)
+PSHA=$(sha256sum "$HERE/patches/ffx-1.1.4-iroh.patch" | cut -c1-12)
+STAMP="$DEST/.iroh-patched-$COMMIT-$PSHA"
+if [ -f "$STAMP" ]; then echo "fetch-sdk: $DEST already ready"; exit 0; fi
 if [ ! -d "$CACHE/.git" ]; then
   mkdir -p "$CACHE"; git -C "$CACHE" init -q; git -C "$CACHE" remote add origin "$URL"
 fi
@@ -19,5 +23,5 @@ rm -rf "$DEST"; mkdir -p "$DEST"
 git -C "$CACHE" archive --format=tar "$COMMIT" sdk/include sdk/src LICENSE.txt | tar -x -C "$DEST" --strip-components=0
 # layout: $DEST/sdk/{include,src}, $DEST/LICENSE.txt
 ( cd "$DEST/sdk" && patch -p1 -s < "$HERE/patches/ffx-1.1.4-iroh.patch" )
-touch "$DEST/.iroh-patched-$COMMIT"
+touch "$STAMP"
 echo "fetch-sdk: ready in $DEST (commit $COMMIT, hash ok, patch applied)"

@@ -637,8 +637,8 @@ public final class HiZCullReplay {
                 r.get(k).bufferOffset(off).imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(k).layerCount(1);
                 r.get(k).imageExtent().set(w, h, 1);
                 off += (long) w * h * 4;
-                w = Math.max(1, (w + 1) >> 1);
-                h = Math.max(1, (h + 1) >> 1);
+                w = Math.max(1, w >> 1); // the image's mip extents are floor (td-539923)
+                h = Math.max(1, h >> 1);
             }
             vkCmdCopyImageToBuffer(cmd, hz.image(), VK_IMAGE_LAYOUT_GENERAL, c.pyrRead.buf(), r);
             // the depth: read-only -> transfer source and back (copies need TRANSFER_SRC or GENERAL)
@@ -668,8 +668,8 @@ public final class HiZCullReplay {
             r.pyramid[k] = new float[w * h];
             MemoryUtil.memFloatBuffer(c.pyrRead.ptr() + off, w * h).get(r.pyramid[k]);
             off += (long) w * h * 4;
-            w = Math.max(1, (w + 1) >> 1);
-            h = Math.max(1, (h + 1) >> 1);
+            w = Math.max(1, w >> 1);
+            h = Math.max(1, h >> 1);
         }
         r.depth = new float[W * H];
         for (int i = 0; i < W * H; i++) {
@@ -683,14 +683,16 @@ public final class HiZCullReplay {
         int sw = W, sh = H;
         float[] src = r.depth;
         double worst = 0;
+        int lw0 = Math.max(1, (W + 1) >> 1), lh0 = Math.max(1, (H + 1) >> 1);
         for (int k = 0; k < r.pyramid.length; k++) {
-            int w = Math.max(1, (sw + 1) >> 1), h = Math.max(1, (sh + 1) >> 1);
+            int w = Math.max(1, lw0 >> k), h = Math.max(1, lh0 >> k);
             float[] dst = new float[w * h];
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++) {
-                    int x0 = 2 * x, y0 = 2 * y, x1 = Math.min(x0 + 1, sw - 1), y1 = Math.min(y0 + 1, sh - 1);
-                    float a = src[y0 * sw + x0], b = src[y0 * sw + x1], cc = src[y1 * sw + x0], d = src[y1 * sw + x1];
-                    float v = reversed ? Math.min(Math.min(a, b), Math.min(cc, d)) : Math.max(Math.max(a, b), Math.max(cc, d));
+                    int x1 = x == w - 1 && (sw & 1) != 0 ? sw - 1 : Math.min(2 * x + 1, sw - 1), y1 = y == h - 1 && (sh & 1) != 0 ? sh - 1 : Math.min(2 * y + 1, sh - 1);
+                    float v = reversed ? 1e30f : -1e30f;
+                    for (int yy = 2 * y; yy <= y1; yy++)
+                        for (int xx = 2 * x; xx <= x1; xx++) v = reversed ? Math.min(v, src[yy * sw + xx]) : Math.max(v, src[yy * sw + xx]);
                     dst[y * w + x] = v;
                     worst = Math.max(worst, Math.abs(v - r.pyramid[k][y * w + x]));
                 }
@@ -723,11 +725,11 @@ public final class HiZCullReplay {
         int L = 0;
         while (L < pyr.length && ((x1 >> (L + 1)) - (x0 >> (L + 1)) > 1 || (y1 >> (L + 1)) - (y0 >> (L + 1)) > 1)) L++;
         if (L >= pyr.length) return 0;
-        int lw = W, lh = H;
-        for (int k = 0; k <= L; k++) { lw = Math.max(1, (lw + 1) >> 1); lh = Math.max(1, (lh + 1) >> 1); }
+        int lw0 = Math.max(1, (W + 1) >> 1), lh0 = Math.max(1, (H + 1) >> 1);
+        int lw = Math.max(1, lw0 >> L), lh = Math.max(1, lh0 >> L); // floor mip extents; the cull clamps to the last texel
         float far = rev ? 1e30f : -1e30f;
-        for (int y = y0 >> (L + 1); y <= y1 >> (L + 1); y++)
-            for (int x = x0 >> (L + 1); x <= x1 >> (L + 1); x++) {
+        for (int y = Math.min(y0 >> (L + 1), lh - 1); y <= Math.min(y1 >> (L + 1), lh - 1); y++)
+            for (int x = Math.min(x0 >> (L + 1), lw - 1); x <= Math.min(x1 >> (L + 1), lw - 1); x++) {
                 float d = pyr[L][y * lw + x];
                 far = rev ? Math.min(far, d) : Math.max(far, d);
             }
