@@ -1213,16 +1213,27 @@ public final class FrameExecutor {
         }
         images.put("engine:motion", newImage(new GpuBackend.ImageDesc("pack:engine:motion", "R16G16_SFLOAT", width, height, 1, 1,
                 Set.of("COLOR_ATTACHMENT", "SAMPLED", "TRANSFER_SRC", "TRANSFER_DST"))));
+        // VL-13: with the pack's LOD programs (dh_* / vista_*) the LODs' depth lives in lod:depth0, never in depthtex0: the
+        // motion pass then also reads it (LOD pixels move with their real distance, not as sky) and writes the merged depth
+        // the upscaler reads (the LOD distance in the pack's own projection where depthtex0 holds sky)
+        lodMotion = images.get(LOD_DEPTHS[0]) != null;
+        if (lodMotion)
+            images.put("engine:depth", newImage(new GpuBackend.ImageDesc("pack:engine:depth", "R32_SFLOAT", width, height, 1, 1,
+                    Set.of("COLOR_ATTACHMENT", "SAMPLED", "TRANSFER_SRC", "TRANSFER_DST"))));
         var vs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX, MOTION_VS, "iroh-motion.vsh");
-        var fs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT, MOTION_FS, "iroh-motion.fsh");
+        var fs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT, lodMotion ? MOTION_FS_LOD : MOTION_FS,
+                lodMotion ? "iroh-motion-lod.fsh" : "iroh-motion.fsh");
         if (vs.spirv() == null || fs.spirv() == null) {
             problems.add("upscale: motion shader: " + vs.error() + " " + fs.error());
             return;
         }
+        List<GpuBackend.Slot> slots = new ArrayList<>(List.of(new GpuBackend.Slot(0, 0, "UNIFORM_BUFFER", "IrohMotion", "IrohMotion"),
+                new GpuBackend.Slot(0, 1, "SAMPLER", "sampler2D", "depthtex")));
+        if (lodMotion)
+            slots.add(new GpuBackend.Slot(0, 2, "SAMPLER", "sampler2D", "lodDepth"));
         motionPipe = gpu.createPipeline(new GpuBackend.PipelineDesc("engine:motion", vs.spirv(), fs.spirv(), null,
-                List.of(new GpuBackend.VertexInput(0, "vec4", "position")), List.of("R16G16_SFLOAT"), List.of("off"),
-                List.of(new GpuBackend.Slot(0, 0, "UNIFORM_BUFFER", "IrohMotion", "IrohMotion"),
-                        new GpuBackend.Slot(0, 1, "SAMPLER", "sampler2D", "depthtex"))));
+                List.of(new GpuBackend.VertexInput(0, "vec4", "position")), lodMotion ? List.of("R16G16_SFLOAT", "R32_SFLOAT") : List.of("R16G16_SFLOAT"),
+                lodMotion ? List.of("off", "off") : List.of("off"), slots));
         pipelines.put("engine:motion", motionPipe);
         trace.add("upscale prepared: render " + width + "x" + height + " -> display " + displayW + "x" + displayH + ", " + upscale.upscaler().name()
                 + ", input " + upscaleInKey + " -> D:" + upscaleOutKey + ", display copies " + displayKeys);
@@ -1251,13 +1262,49 @@ public final class FrameExecutor {
                 mv = vec4((pc.xy / pc.w - ndc.xy) * 0.5, 0.0, 1.0);
             }
             """;
+    /**
+     * VL-13: the same with the pack's LOD depth: where depthtex0 holds sky and lod:depth0 a LOD (its own GL depth with
+     * dhProjection = the pack's projection with the LOD near / far), the pixel is reconstructed with the LOD's inverse,
+     * so far terrain moves with its real distance under camera translation; out 1 = the merged depth for the upscaler:
+     * depthtex0, or the LOD point in the pack's projection (clamped below 1: a LOD past the pack's far plane stays "far
+     * terrain", never sky). Everything else is MOTION_FS.
+     */
+    static final String MOTION_FS_LOD = """
+            #version 450
+            layout(location = 0) in vec2 uv;
+            layout(location = 0) out vec4 mv;
+            layout(location = 1) out vec4 merged;
+            layout(set = 0, binding = 0) uniform IrohMotion { mat4 projInv; mat4 viewInv; mat4 prevView; mat4 prevProj; vec4 camDelta;
+                                                              mat4 lodProjInv; mat4 proj; };
+            layout(set = 0, binding = 1) uniform sampler2D depthtex;
+            layout(set = 0, binding = 2) uniform sampler2D lodDepth;
+            void main() {
+                ivec2 p = ivec2(gl_FragCoord.xy);
+                float d = texelFetch(depthtex, p, 0).r;
+                float ld = d >= 1.0 ? texelFetch(lodDepth, p, 0).r : 1.0;
+                bool lod = ld < 1.0;
+                vec4 ndc = vec4(uv * 2.0 - 1.0, (lod ? ld : d) * 2.0 - 1.0, 1.0);
+                vec4 v = (lod ? lodProjInv : projInv) * ndc;
+                v /= v.w;
+                vec3 p3 = (viewInv * v).xyz + camDelta.xyz;
+                vec4 pc = prevProj * (prevView * vec4(p3, 1.0));
+                mv = vec4((pc.xy / pc.w - ndc.xy) * 0.5, 0.0, 1.0);
+                float md = d;
+                if (lod) {
+                    vec4 c = proj * v;
+                    md = clamp((c.z / c.w) * 0.5 + 0.5, 0.0, 0.99999994);
+                }
+                merged = vec4(md, 0.0, 0.0, 1.0);
+            }
+            """;
+    private boolean lodMotion;
 
     private static void putMat(ByteBuffer b, int off, double[] m) {
         for (int i = 0; i < 16; i++)
             b.putFloat(off + i * 4, (float) m[i]);
     }
 
-    private final ByteBuffer cutUbo = ByteBuffer.allocate(4 * 64 + 16).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer cutUbo = ByteBuffer.allocate(4 * 64 + 16 + 2 * 64).order(ByteOrder.LITTLE_ENDIAN); // VL-13: + lodProjInv, proj
     private GpuBackend.Draw cutDraw;
     private static final double[] ZERO3 = new double[3];
     private int[][] cutCopies;
@@ -1266,10 +1313,15 @@ public final class FrameExecutor {
     /** after the cut pass: motion vectors, the upscale, display copies of everything else the later passes read */
     private void runCut(PackFrameInputs in) {
         Integer depth = images.get("depthtex0"), mv = images.get("engine:motion");
+        Integer lodDepth = lodMotion ? images.get(LOD_DEPTHS[0]) : null, merged = lodMotion ? images.get("engine:depth") : null;
         if (motionPipe >= 0 && depth != null && mv != null) {
             atOrdered(curPos, 64, 0, Sync.PIPE_DRAW, "engine:motion");
             access(depth, "SAMPLED_READ");
             access(mv, "ATTACHMENT_WRITE");
+            if (merged != null) {
+                access(lodDepth, "SAMPLED_READ");
+                access(merged, "ATTACHMENT_WRITE");
+            }
             Map<String, double[]> u = in.uniforms();
             ByteBuffer b = cutUbo;
             putMat(b, 0, u.getOrDefault("gbufferProjectionInverse", IDENTITY));
@@ -1279,8 +1331,15 @@ public final class FrameExecutor {
             double[] c = u.getOrDefault("cameraPosition", ZERO3), pc = u.getOrDefault("previousCameraPosition", c);
             for (int i = 0; i < 3; i++)
                 b.putFloat(256 + i * 4, (float) (c[i] - pc[i]));
+            if (merged != null) {
+                putMat(b, 272, u.getOrDefault("dhProjectionInverse", u.getOrDefault("gbufferProjectionInverse", IDENTITY)));
+                putMat(b, 336, u.getOrDefault("gbufferProjection", IDENTITY));
+            }
             if (cutDraw == null)
-                cutDraw = new GpuBackend.Draw("engine:motion", motionPipe, new int[]{mv}, new int[]{0, 0, width, height},
+                cutDraw = merged != null
+                        ? new GpuBackend.Draw("engine:motion", motionPipe, new int[]{mv, merged}, new int[]{0, 0, width, height},
+                        Map.of(1, GpuBackend.Bind.image(depth, "NEAREST"), 2, GpuBackend.Bind.image(lodDepth, "NEAREST")), Map.of(), b.array())
+                        : new GpuBackend.Draw("engine:motion", motionPipe, new int[]{mv}, new int[]{0, 0, width, height},
                         Map.of(1, GpuBackend.Bind.image(depth, "NEAREST")), Map.of(), b.array());
             gpu.draw(cutDraw);
             recorded();
@@ -1316,8 +1375,11 @@ public final class FrameExecutor {
             access(inImg, "TRANSFER_READ");
             if (mv != null)
                 access(mv, "SAMPLED_READ");
+            if (merged != null)
+                access(merged, "SAMPLED_READ");
             access(outImg, "TRANSFER_WRITE");
-            upscale.upscaler().dispatch(gpu, inImg, depth == null ? -1 : depth, mv == null ? -1 : mv, outImg, width, height, displayW, displayH);
+            int upDepth = merged != null ? merged : depth == null ? -1 : depth; // VL-13: LOD pixels carry their depth
+            upscale.upscaler().dispatch(gpu, inImg, upDepth, mv == null ? -1 : mv, outImg, width, height, displayW, displayH);
             recorded();
             if (tracing) trace.add("upscale " + upscale.upscaler().name() + " " + upscaleInKey + " " + width + "x" + height + " -> D:" + upscaleOutKey + " " + displayW + "x" + displayH);
         }

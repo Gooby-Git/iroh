@@ -3,6 +3,7 @@
 // Fragment half of the LOD textures (gradients are fragment-only); facetex.glsl holds the tables.
 #include "facetex.glsl"
 uniform sampler2D atlas;
+uniform float mipBias; // VL-13: log2(render / display) under the temporal upscaler (a display pixel's footprint), else 0
 
 // Block-space coordinates on a face, v pointing down the texture like Minecraft's own faces.
 vec2 faceUV(uint dir, vec3 w) {
@@ -22,6 +23,9 @@ vec4 spriteSample(uint origin, vec2 size, vec2 uv) {
     vec2 ts = vec2(textureSize(atlas, 0));
     vec2 gx = dFdx(uv) * size * ts, gy = dFdy(uv) * size * ts;
     float rho2 = max(dot(gx, gx), dot(gy, gy)); // texels per pixel, squared
+    // VL-13: footprint of a DISPLAY pixel under the upscaler (bias < 0: finer mip, later fade to the average), the mip the
+    // native-resolution image would choose; bias 0 skips it, so without an upscaler the result is unchanged bit for bit
+    if (mipBias != 0.0) rho2 *= exp2(2.0 * mipBias);
     float maxLod = float(textureQueryLevels(atlas) - 1);
     float lod = clamp(0.5 * log2(max(rho2, 1e-8)) - 0.25, 0.0, maxLod);
     vec2 h = 0.5 * exp2(lod) / ts;

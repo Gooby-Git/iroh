@@ -160,6 +160,16 @@ public final class LodSession implements AutoCloseable {
         driver.beforeMainPass(nowMs, (long) LodConfig.INSTANCE.uploadMiBPerFrame << 20);
     }
 
+    /** VL-13 bisect switch: {@code -Diroh.lod.temporalDither=off} keeps the screen-stable dither under FSR (the pre-VL-13 look). */
+    static final boolean TEMPORAL_DITHER = !"off".equals(System.getProperty("iroh.lod.temporalDither"));
+
+    /** VL-13: the LOD texture bias for this frame: log2(render / display) while the world mip bias applies, else 0. */
+    static float lodMipBias() {
+        if (!dev.elemore.iroh.temporal.TemporalFrame.MIP_ON || dev.elemore.iroh.temporal.TemporalFrame.renderW <= 0
+                || dev.elemore.iroh.temporal.TemporalFrame.displayW <= 0) return 0f;
+        return Math.min(0f, (float) (Math.log((double) dev.elemore.iroh.temporal.TemporalFrame.renderW / dev.elemore.iroh.temporal.TemporalFrame.displayW) / Math.log(2.0)));
+    }
+
     public void afterOpaque(FrameContext ctx, long nowMs) {
         Minecraft mc = Minecraft.getInstance();
         LodConfig cfg = LodConfig.INSTANCE;
@@ -199,6 +209,11 @@ public final class LodSession implements AutoCloseable {
                 fog.start(), fog.end(), fog.shape(), new float[]{fog.red(), fog.green(), fog.blue(), fog.alpha()}, rd,
                 (System.nanoTime() / 1_000_000L % 3_600_000L) / 1000f, cfg.occlusionCulling, PREFILL,
                 cfg.brightness / 100f, cfg.saturation / 100f, cfg.nightLights, cfg.motion);
+        // VL-13: under the temporal upscaler's jitter the crossfade dither steps every frame (FSR integrates it); else screen-stable
+        driver.renderer.ditherFrame = TEMPORAL_DITHER && dev.elemore.iroh.temporal.TemporalFrame.JITTER_ON ? (int) (ctx.frameIndex() & 63) : 0;
+        // and far terrain's textures are sampled at a DISPLAY pixel's footprint (log2 render / display) while the world's mip
+        // bias is on (FSR-Q5 switch): fsrLodMetrics measured it best of none / half / this / pixel-art / AMD formula
+        driver.renderer.mipBias = lodMipBias();
         driver.afterOpaque(v, ctx.frameIndex(), nowMs, levels);
     }
 

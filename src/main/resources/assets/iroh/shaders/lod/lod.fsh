@@ -27,6 +27,7 @@ uniform float motion;
 uniform float brightness;
 uniform float saturation;
 uniform int nightLights;
+uniform int ditherFrame; // VL-13: 0 = screen-stable dither; while the temporal upscaler jitters, the frame index (& 63)
 
 out vec4 fragColor;
 
@@ -43,7 +44,10 @@ vec3 faceNormal() {
     return n;
 }
 
-// Interleaved gradient noise: screen-stable, so the crossfade dither doesn't crawl with the camera.
+// Interleaved gradient noise: screen-stable, so the crossfade dither doesn't crawl with the camera. VL-13: under a
+// temporal upscaler the pattern steps every frame (Jimenez's 5.588238 px offset per frame), so FSR's history averages the
+// level and hand-over crossfades instead of reconstructing a frozen render-resolution noise pattern. ditherFrame 0 adds
+// exactly 0.0: the same dither, bit for bit, as without an upscaler.
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 void main() {
@@ -51,7 +55,7 @@ void main() {
 #ifndef EARLY_Z
     // Real terrain is drawn here: step aside, dissolving while it fades in. Tested a hair inside the face so it is the
     // face's own block.
-    float n = ign(gl_FragCoord.xy);
+    float n = ign(gl_FragCoord.xy + 5.588238 * float(ditherFrame & 63));
     float cover = vLevel == 0u ? realCoverage(vRel - faceNormal() * 0.01) : 0.0;
     if (cover >= 1.0 || n < cover) discard;
     fading = cover > 0.0;
