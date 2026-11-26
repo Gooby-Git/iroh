@@ -795,6 +795,16 @@ tasks.register('rtSeamTest', JavaExec) {
 	jvmArgs '-ea'
 }
 
+// TIER-0: the seven-tier render setting (migration, gating, button rule, hot swap spies, zero RT allocation, LWJGL stack size). ./gradlew tierTest ; last line "# tier PASS n/n"
+tasks.register('tierTest', JavaExec) {
+	group = 'verification'
+	description = 'TIER-0 seven render tiers: migration, gating, dev gate, button rule, hot swap, zero RT allocation, stack size'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.tiertest.TierTest'
+	jvmArgs '-ea'
+}
+
 // P5-0: minimal acceleration-structure smoke test on lavapipe (one quad, one ray). ./gradlew rtProbe ; "# rtprobe PASS 4/4"
 tasks.register('rtProbe', JavaExec) {
 	group = 'verification'

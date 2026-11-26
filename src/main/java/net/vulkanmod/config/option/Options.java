@@ -4,6 +4,7 @@ import dev.elemore.iroh.config.Availability;
 import dev.elemore.iroh.config.IrohOptions;
 import dev.elemore.iroh.config.IrohOptions.Opt;
 import dev.elemore.iroh.ui.CapabilityReport;
+import dev.elemore.iroh.tier.RenderTier;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -197,20 +198,34 @@ public abstract class Options {
      * own options get no screen.
      */
     public static OptionBlock[] getShadersOpts() {
-        Option<?> look = toOption(IrohOptions.LOOK); // P5-2: live (RT needs the -Diroh.rt dev gate until RT ships)
+        Option<?> tier = toOption(IrohOptions.RENDER_TIER); // TIER-0: the seven tiers; unavailable ones name their reason
+        InfoOption tierButton = tierButton(tier);
         InfoOption fg = info("shaders.frameGeneration", () -> reasonOr(Availability.frameGeneration(), "iroh.shaders.available"))
                 .setUnavailable(Availability::frameGeneration);
         return new OptionBlock[]{
-                new OptionBlock("", new Option<?>[]{look}),
+                new OptionBlock("", new Option<?>[]{tier, tierButton}),
                 new OptionBlock("", new Option<?>[]{toOption(IrohOptions.UPSCALER), toOption(IrohOptions.UPSCALE_QUALITY),
                         toOption(IrohOptions.UPSCALE_SHARPNESS), toOption(IrohOptions.UPSCALE_MIP_MODE),
                         toOption(IrohOptions.UPSCALE_MIP_BIAS), toOption(IrohOptions.UPSCALE_REACTIVE), fg})};
     }
 
-    /** RT <-> Navidson: needs the hardware for RT and both looks built; Navidson alone is not a choice yet either. */
-    static Component lookReason() {
-        Component rt = Availability.rayTracing();
-        return rt != null ? rt : Availability.shaderPacks();
+    /**
+     * TIER-0 button rule: one row under the tier row. OFF/GLSL: "Shader Settings"; NO_RT..CRAZY: "Advanced Options".
+     * The label follows the tier as picked on the screen (before Apply). Both open placeholder screens until the
+     * pack screen (UI-PACKS) and the Advanced Options cards (NR-x) fill them.
+     */
+    private static InfoOption tierButton(Option<?> tierRow) {
+        java.util.function.Supplier<RenderTier> picked = () -> tierRow.getNewValue() instanceof RenderTier t ? t : RenderTier.OFF;
+        InfoOption b = new InfoOption(Component.translatable(RenderTier.OFF.buttonKey()), () -> Component.literal(">"));
+        b.setNameSupplier(() -> Component.translatable(picked.get().buttonKey()));
+        b.setTooltip(Component.translatable("iroh.shaders.button.tooltip"));
+        b.setOnClick(() -> {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            mc.setScreen(picked.get().advancedOptionsButton()
+                    ? dev.elemore.iroh.ui.TierScreens.advancedOptions(mc.screen)
+                    : dev.elemore.iroh.ui.TierScreens.shaderSettings(mc.screen));
+        });
+        return b;
     }
 
     /** The Telemetry tab (card TEL-1): what the overlay shows, how it looks, the toggle key and the CSV recording. */

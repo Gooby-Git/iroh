@@ -10,6 +10,10 @@ import net.minecraft.client.GraphicsStatus;
 import net.minecraft.network.chat.Component;
 import net.vulkanmod.config.Config;
 import net.vulkanmod.config.video.VideoModeSet;
+import dev.elemore.iroh.tier.RenderTier;
+import dev.elemore.iroh.tier.TierGate;
+import dev.elemore.iroh.tier.TierMigration;
+import dev.elemore.iroh.tier.TierSwitch;
 import net.vulkanmod.config.video.WindowMode;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -55,6 +59,21 @@ public final class IrohOptions {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Map<String, Opt<?>> BY_ID = new LinkedHashMap<>();
+
+    /**
+     * TIER-0: the two runtime seams a tier change may touch (TierSwitch): the shader pack path and Iroh's RT. Nothing else:
+     * no swapchain, no chunk reload.
+     */
+    private static final TierSwitch.Seams GAME_SEAMS = new TierSwitch.Seams() {
+        @Override public void pack(boolean on) {
+            if (on) dev.elemore.iroh.shaderpack.runtime.PackSwitches.registerAll();
+            dev.elemore.iroh.shaderpack.runtime.PackRuntime.setEnabled(on);
+        }
+
+        @Override public String rt(boolean on, RenderTier tier) {
+            return dev.elemore.iroh.rt.game.RtFrameHooks.applyLook(on);
+        }
+    };
 
     private static Config config = new Config();
     private static Path configDir;
@@ -286,8 +305,8 @@ public final class IrohOptions {
     public static final Opt<String> SHADER_PACK;
     public static final Opt<Boolean> SHADERS_ENABLED;
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.Upscaler> UPSCALER;
-    /** P5-2: the Look switch row (owner "Settings UI": RT <-> Navidson) */
-    public static final Opt<dev.elemore.iroh.rt.RtLook> LOOK;
+    /** TIER-0: the render tier row (replaces the P5-2 Look row): Off, GLSL, No-RT, Low, Medium, High, Crazy */
+    public static final Opt<RenderTier> RENDER_TIER;
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.Quality> UPSCALE_QUALITY;
     public static final Opt<Integer> UPSCALE_SHARPNESS;
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.MipMode> UPSCALE_MIP_MODE;
@@ -486,26 +505,22 @@ public final class IrohOptions {
         SHADERS_ENABLED = bool("shadersEnabled", Category.SHADERS, false, c -> c.shadersEnabled, (c, v) -> c.shadersEnabled = v);
         SHADERS_ENABLED.storage = Storage.READ_ONLY;
 
-        // ---- P5-2: the Look switch (RT <-> Navidson); RT needs its device features at launch (like FSR) ----
-        LOOK = enumOpt("look", Category.SHADERS, dev.elemore.iroh.rt.RtLook.class, dev.elemore.iroh.rt.RtLook.NAVIDSON,
-                c -> parse(dev.elemore.iroh.rt.RtLook.class, c.look, dev.elemore.iroh.rt.RtLook.NAVIDSON), (c, v) -> c.look = v.name());
-        LOOK.name("iroh.options.look").tooltip("iroh.options.look.tooltip")
-                .label(v -> Component.translatable("iroh.options.look." + v.name().toLowerCase()))
+        // ---- TIER-0: the render tier (docs/RT-TIERS.md); RT tiers need their device features at launch (like FSR) ----
+        RENDER_TIER = enumOpt("renderTier", Category.SHADERS, RenderTier.class, RenderTier.OFF,
+                c -> parse(RenderTier.class, c.renderTier, RenderTier.OFF), (c, v) -> c.renderTier = v.name());
+        RENDER_TIER.name("iroh.options.renderTier").tooltip("iroh.options.renderTier.tooltip")
+                .label(v -> Component.translatable(v.labelKey()))
                 .choiceUnavailable(v -> {
-                    if (v != dev.elemore.iroh.rt.RtLook.RAY_TRACED) return null;
-                    // queried at launch (dev gate + Look RT): the device's real answer; restart-only is still selectable
-                    if (dev.elemore.iroh.rt.game.RtSwitch.requestedAtLaunch()) {
-                        String r = dev.elemore.iroh.rt.game.RtLookArbiter.rowDisabledReason(dev.elemore.iroh.rt.game.RtDeviceFeatures.caps.supported(),
-                                dev.elemore.iroh.rt.game.RtDeviceFeatures.enabled);
-                        return r == null || r.contains("restart") ? null : Component.translatable("iroh.reason.needsRt");
-                    }
-                    // INT-4: not queried this launch: the capability report says "needs RT" or "not yet" (dev gate), never
-                    // "needs a GPU with ray query" on a GPU that has it
-                    return Availability.rayTracing();
+                    String r = TierGate.reason(v, Availability.rayQuerySupported(), TierGate.devMode());
+                    return r == null ? null : Component.literal(r);
                 });
-        LOOK.applier = v -> {
-            config.look = v.name();
-            dev.elemore.iroh.rt.game.RtFrameHooks.applyLook(v == dev.elemore.iroh.rt.RtLook.RAY_TRACED);
+        RENDER_TIER.applier = v -> {
+            RenderTier from = RenderTier.parse(config.renderTier) == null ? RenderTier.OFF : RenderTier.parse(config.renderTier);
+            config.renderTier = v.name();
+            dev.elemore.iroh.rt.game.RtSwitch.tierChanged(v);
+            String note = TierSwitch.apply(from, v, GAME_SEAMS);
+            if (note != null) LOGGER.info("Iroh: render tier {} -> {}: {}", from, v, note);
+            else LOGGER.info("Iroh: render tier {} -> {} applied", from, v);
         };
         // ---- P4-1b: the Iroh section (upscaler); wired to the runtime switches by UpscaleSettings ----
         UPSCALER = enumOpt("upscaler", Category.SHADERS, dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.class,
@@ -881,6 +896,7 @@ public final class IrohOptions {
         Path file = dir.resolve(FILE);
         if (Files.isRegularFile(file)) {
             JsonObject root = readFile(file, log);
+            if (migrateTier(root, log)) save(); // writes renderTier, so the migration logs once
             if (root != null && !hasAnimKeys(root)) {
                 PackMigration.fwa(dir.resolve("fwa.json"), config, log);
                 save(); // writes the animation keys, so the import happens once
@@ -888,7 +904,7 @@ public final class IrohOptions {
             applyLeafCulling(false);
             // P4-1b: the upscaler choice is known before the Vulkan device exists (device features are enabled at creation)
             dev.elemore.iroh.temporal.DeviceCaps.configRequested = dev.elemore.iroh.temporal.UpscaleSettings.wantsDeviceFeatures(config);
-            dev.elemore.iroh.rt.game.RtSwitch.setConfigLook(config.look); // P5-2: RT features are chosen at device creation (INT-4: setter drops the cache)
+            dev.elemore.iroh.rt.game.RtSwitch.setConfigTier(config.renderTier); // RT features are chosen at device creation (setter drops the cache)
             return log;
         }
         log.add("no " + FILE + ": first run");
@@ -897,9 +913,35 @@ public final class IrohOptions {
             migrateLegacy(legacy, log);
         }
         PackMigration.apply(dir, config, log);
+        migrateTier(null, log);
+        dev.elemore.iroh.rt.game.RtSwitch.setConfigTier(config.renderTier);
         save();
         applyLeafCulling(false);
         return log;
+    }
+
+    /**
+     * TIER-0: when {@code renderTier} is missing or not a tier, derive it from the old keys (TierMigration) and log each
+     * migration; the caller saves, so it happens once. @return true when config.renderTier was just set
+     */
+    static boolean migrateTier(JsonObject root, List<String> log) {
+        if (RenderTier.parse(config.renderTier) != null) return false;
+        Map<String, String> old = new LinkedHashMap<>();
+        if (root != null) {
+            for (String k : new String[]{"renderTier", "renderingLevel", "look", "rtPreset"}) {
+                JsonElement e = root.get(k);
+                if (e != null && e.isJsonPrimitive()) old.put(k, e.getAsString());
+            }
+        }
+        old.put("shadersEnabled", String.valueOf(config.shadersEnabled));
+        old.put("shaderPack", config.shaderPack);
+        TierMigration.Result r = TierMigration.migrate(old);
+        config.renderTier = r.tier().name();
+        for (String l : r.log()) {
+            log.add(l);
+            LOGGER.info("Iroh: {}", l);
+        }
+        return true;
     }
 
     private static boolean hasAnimKeys(JsonObject root) {
