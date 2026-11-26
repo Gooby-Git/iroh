@@ -123,6 +123,13 @@ public final class LodFrameCheck {
     /** RQ-VL5-a: the memory-pressure window step the feed reports (1 = none: the Vista goldens). */
     static int PRESSURE = 1;
 
+    /** R-VL9c: composite mode of the run (NOW = the golden path) and, per frame, the LOD depth hash + wall ms of the frame. */
+    static LodRenderer.Composite MODE = LodRenderer.Composite.NOW;
+    static final List<String> DEPTHS = new ArrayList<>();
+    static final List<Double> FRAME_MS_LOG = new ArrayList<>();
+    static boolean CAPTURE, PACK_COLOUR;
+    static long colourDrawsSeen, depthOnlyDrawsSeen;
+
     static Result run(LodBatch b, boolean savePngs) throws Exception {
         install(GpuCore.OWNER_SHARE);
         long baseline = dev.allocatedBytes();
@@ -143,6 +150,10 @@ public final class LodFrameCheck {
             @Override public void close() { base.close(); }
         };
         lods.pressureDiv = PRESSURE;
+        lods.compositeMode(MODE);
+        lods.packColour = PACK_COLOUR;
+        DEPTHS.clear();
+        FRAME_MS_LOG.clear();
         LodDriver d = new LodDriver(lods, pf, cov, src);
         Set<Long> built = new HashSet<>();
         long now = 100_000;
@@ -174,8 +185,16 @@ public final class LodFrameCheck {
                     IrohTargets.upload(mainC, main[0]);
                     IrohTargets.upload(mainD, main[1]);
                     LodView v = view(c, DISTANCE, true, true, 1e9f, 1e9f);
+                    long t0 = System.nanoTime();
                     d.afterOpaque(v, f, now);                     // FrameStage.AFTER_OPAQUE_TERRAIN
                     dev.flush();
+                    FRAME_MS_LOG.add((System.nanoTime() - t0) / 1e6);
+                    if (CAPTURE) {
+                        float[] dp = floats(lods.targets()[1]);
+                        int[] bits = new int[dp.length];
+                        for (int i = 0; i < bits.length; i++) bits[i] = Float.floatToRawIntBits(dp[i]);
+                        DEPTHS.add(sha(bits));
+                    }
                 } catch (RuntimeException e) {
                     errors++;
                     System.out.println("     frame " + f + ": " + e);
@@ -206,6 +225,8 @@ public final class LodFrameCheck {
             dropped = feed.dropped;
             held = lods.framesHeld;
             covWrites = lods.coverageWrites;
+            colourDrawsSeen = lods.colourDraws;
+            depthOnlyDrawsSeen = lods.depthOnlyDraws;
         } finally {
             d.close(); // the session's close: Residency feed, then every "vista" object (frees are deferred: flush runs them)
             if (core.ownerBytes(LodRenderer.OWNER) != 0) {

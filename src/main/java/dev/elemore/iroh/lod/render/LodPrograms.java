@@ -51,6 +51,10 @@ public final class LodPrograms {
         m.put("lod", LodShaderSource.graphics("lod", "lod.vsh", "lod.fsh", LOD, none));
         m.put("lodEarly", LodShaderSource.graphics("lodEarly", "lod.vsh", "lod.fsh", LOD, Map.of("EARLY_Z", "")));
         m.put("depthFill", LodShaderSource.graphics("depthFill", "composite.vsh", "depthfill.fsh", NONE, none));
+        // R-VL9c: the PACK-mode depth-only twins (same declarations, so the same uniform layout and bindings; no colour out)
+        m.put("lodDepth", LodShaderSource.graphics("lodDepth", "lod.vsh", "lod.fsh", LOD, Map.of("DEPTH_ONLY", "")));
+        m.put("lodEarlyDepth", LodShaderSource.graphics("lodEarlyDepth", "lod.vsh", "lod.fsh", LOD, Map.of("EARLY_Z", "", "DEPTH_ONLY", "")));
+        m.put("figureDepth", LodShaderSource.graphics("figureDepth", "figure.vsh", "figure.fsh", FIGURE, Map.of("DEPTH_ONLY", "")));
         m.put("figure", LodShaderSource.graphics("figure", "figure.vsh", "figure.fsh", FIGURE, none));
         m.put("composite", LodShaderSource.graphics("composite", "composite.vsh", "composite.fsh", NONE, none));
         return m;

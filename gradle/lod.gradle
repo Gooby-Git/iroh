@@ -242,7 +242,7 @@ tasks.register('lodCoverageTest', Test) {
 // VL-8: lodFeatureTest = far figures, night lights, Tempest weather + curtains, pins, zoom windows (goldens per feature).
 // ./gradlew lodGpuTest | lodFrameTest | lodMeshTest | lodWorldTest | lodFeatureTest ; last lines "# lodgpu|lodframe|lodmesh|lodworld|lodfeature PASS n/n"
 ['lodGpuTest': 'LodGpuCheck', 'lodFrameTest': 'LodFrameCheck', 'lodMeshTest': 'LodMeshCheck', 'lodWorldTest': 'LodWorldCheck',
- 'lodFeatureTest': 'LodFeatureCheck'].each { tn, cls ->
+ 'lodFeatureTest': 'LodFeatureCheck', 'lodPackDepthTest': 'LodPackDepthCheck'].each { tn, cls ->
 	tasks.register(tn, JavaExec) {
 		group = 'verification'
 		description = "Distant Terrain renderer on lavapipe: ${cls}"
