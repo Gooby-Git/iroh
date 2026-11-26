@@ -279,6 +279,11 @@ public final class PackLodTest {
         ex.frame(in);
         problems.addAll(ex.problems);
         Integer merged = ex.images.get("engine:depth");
+        if (seen[0] == -1 && seen[1] == -1) { // the Navidson cut does not fit this pack (its composite6 does not write colortex3)
+            System.out.println("  seam: Navidson's cut (composite5 / colortex3 / composite6) moves nothing in this pack: no upscale, skipped");
+            ex.close();
+            return;
+        }
         check(name + ": seam: the upscaler reads the merged depth (engine:depth " + merged + ", got " + seen[0] + ")", merged != null && seen[0] == merged);
         if (merged == null || seen[1] < 0) {
             ex.close();
@@ -288,7 +293,7 @@ public final class PackLodTest {
         double[] projInv = u.get("gbufferProjectionInverse"), lodInv = u.get("dhProjectionInverse"), viewInv = u.get("gbufferModelViewInverse");
         double[] prevView = u.get("gbufferPreviousModelView"), prevProj = u.get("gbufferPreviousProjection");
         double[] delta = {16, 0, 12};
-        long lodPx = 0, lodMerged = 0, nearPx = 0, nearSame = 0, lodMvOk = 0, nearMvOk = 0, lodMoved = 0;
+        long lodPx = 0, lodMerged = 0, nearPx = 0, nearSame = 0, lodMvOk = 0, nearMvOk = 0, lodMoved = 0, nearBad = 0;
         double worst = 0;
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++) {
@@ -298,7 +303,8 @@ public final class PackLodTest {
                     nearPx++;
                     if (md[i] == d0[i]) nearSame++;
                     double[] e = motion(ux, uy, d0[i], projInv, viewInv, prevView, prevProj, delta);
-                    if (Math.abs(e[0] - mv[i]) < 2e-3 && Math.abs(e[1] - mv[i + 1]) < 2e-3) nearMvOk++;
+                    if (Math.abs(e[0] - mv[i]) < 2e-3 + 2e-3 * Math.abs(e[0]) && Math.abs(e[1] - mv[i + 1]) < 2e-3 + 2e-3 * Math.abs(e[1])) nearMvOk++; // RG16F
+                    else if (nearBad++ < 4) System.out.printf(java.util.Locale.ROOT, "  seam: near mismatch at %d,%d depth %.7f: cpu %.5f %.5f gpu %.5f %.5f%n", x, y, d0[i], e[0], e[1], mv[i], mv[i + 1]);
                 } else if (ld[i] < 1f) {
                     lodPx++;
                     if (md[i] < 1f) lodMerged++;

@@ -1218,6 +1218,8 @@ public final class FrameExecutor {
         // the upscaler reads (the LOD distance in the pack's own projection where depthtex0 holds sky)
         lodMotion = images.get(LOD_DEPTHS[0]) != null;
         if (lodMotion)
+            cutUbo = ByteBuffer.allocate(4 * 64 + 16 + 2 * 64).order(ByteOrder.LITTLE_ENDIAN); // + lodProjInv, proj
+        if (lodMotion)
             images.put("engine:depth", newImage(new GpuBackend.ImageDesc("pack:engine:depth", "R32_SFLOAT", width, height, 1, 1,
                     Set.of("COLOR_ATTACHMENT", "SAMPLED", "TRANSFER_SRC", "TRANSFER_DST"))));
         var vs = dev.elemore.iroh.shaderpack.PackCompiler.compile(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX, MOTION_VS, "iroh-motion.vsh");
@@ -1304,7 +1306,7 @@ public final class FrameExecutor {
             b.putFloat(off + i * 4, (float) m[i]);
     }
 
-    private final ByteBuffer cutUbo = ByteBuffer.allocate(4 * 64 + 16 + 2 * 64).order(ByteOrder.LITTLE_ENDIAN); // VL-13: + lodProjInv, proj
+    private ByteBuffer cutUbo = ByteBuffer.allocate(4 * 64 + 16).order(ByteOrder.LITTLE_ENDIAN); // VL-13: + 2 mat4 with LOD motion (prepareUpscale)
     private GpuBackend.Draw cutDraw;
     private static final double[] ZERO3 = new double[3];
     private int[][] cutCopies;
