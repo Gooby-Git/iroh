@@ -13,10 +13,22 @@ import java.util.function.Supplier;
 public class InfoOption extends Option<String> {
     private final Supplier<Component> value;
     private Runnable onClick;
+    private Supplier<Component> nameSupplier;
 
     public InfoOption(Component name, Supplier<Component> value) {
         super(name, v -> { }, () -> "");
         this.value = value;
+    }
+
+    /** The row's name follows a supplier (TIER-0: the tier button reads "Shader Settings" or "Advanced Options"). */
+    public InfoOption setNameSupplier(Supplier<Component> n) {
+        this.nameSupplier = n;
+        return this;
+    }
+
+    @Override
+    public Component getName() {
+        return nameSupplier != null ? nameSupplier.get() : super.getName();
     }
 
     public InfoOption setOnClick(Runnable r) {

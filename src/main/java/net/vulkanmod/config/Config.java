@@ -83,8 +83,12 @@ public class Config {
     public boolean shadersEnabled = false;
     /** P4-1b: OFF / FSR3 / FSR4 / DLSS (Iroh section of the video settings). OFF = the rc14 path. */
     public String upscaler = "OFF";
-    /** P5-2: the Look switch (NAVIDSON | RAY_TRACED); read before device creation (RtSwitch.configLook) */
-    public String look = "NAVIDSON";
+    /**
+     * TIER-0: the ONE render setting (OFF | GLSL | NO_RT | LOW | MEDIUM | HIGH | CRAZY); read before device creation
+     * (RtSwitch.configTier). "" = not saved yet: IrohOptions.load migrates the old keys (look, rtPreset, renderingLevel,
+     * shadersEnabled + shaderPack) once and saves this one.
+     */
+    public String renderTier = "";
     /** P4-1b: NATIVE_AA / QUALITY / BALANCED / PERFORMANCE / ULTRA_PERFORMANCE */
     public String upscaleQuality = "QUALITY";
     /** P4-1b / FSR-Q4: RCAS strength: below 0 = Auto (per mode, Rcas.forRatio), 0 = off, 10..100 = percent. Missing from an old iroh.json = Auto. */

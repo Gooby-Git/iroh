@@ -19,6 +19,9 @@
 
   "environment": "client",
   "entrypoints": {
+    "preLaunch": [
+      "dev.elemore.iroh.boot.IrohPreLaunch"
+    ],
     "client": [
       "net.vulkanmod.Initializer"
     ]

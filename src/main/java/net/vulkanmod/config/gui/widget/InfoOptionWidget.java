@@ -14,6 +14,11 @@ public class InfoOptionWidget extends OptionWidget<InfoOption> {
     }
 
     @Override
+    public Component getName() {
+        return this.option.getName(); // follows the option's name supplier (TIER-0 context button)
+    }
+
+    @Override
     protected void renderControls(double mouseX, double mouseY) {
         Font font = Minecraft.getInstance().font;
         int nameWidth = font.width(this.getName());

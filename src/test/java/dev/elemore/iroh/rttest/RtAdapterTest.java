@@ -94,8 +94,8 @@ public final class RtAdapterTest {
         System.clearProperty(RtFailures.PROPERTY);
         RtFailures.resetForTest();
         RtSwitch.resetForTest();
-        check("iroh.json look=RAY_TRACED counts only with the dev gate; a launch property wins",
-                RtSwitch.requestedAtLaunch() && withConfig("NAVIDSON", "RAY_TRACED") && !withConfig(null, null));
+        check("iroh.json renderTier LOW..CRAZY (TIER-0, was look=RAY_TRACED) counts only with the dev gate; a launch property wins",
+                RtSwitch.requestedAtLaunch() && withConfig("OFF", "RAY_TRACED") && !withConfig(null, null));
         for (String k : keep) System.clearProperty(k);
         saved.forEach(System::setProperty);
         RtSwitch.resetForTest();
@@ -206,7 +206,7 @@ public final class RtAdapterTest {
     static boolean withConfig(String config, String prop) {
         RtSwitch.resetForTest();
         if (prop == null) System.clearProperty("iroh.rt.look"); else System.setProperty("iroh.rt.look", prop);
-        RtSwitch.configLook = config;
+        RtSwitch.configTier = config;
         boolean r = RtSwitch.requestedAtLaunch();
         RtSwitch.resetForTest();
         if (config == null) { // no property, no config: NAVIDSON
