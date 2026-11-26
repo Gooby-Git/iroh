@@ -1151,7 +1151,6 @@ tasks.register('packReplay', JavaExec) {
 	if (project.hasProperty('post')) a << "--post"
 	if (project.hasProperty('full')) a << "--full"
 	if (project.hasProperty('roundtrip')) a << "--roundtrip"
-	if (project.hasProperty('upscale')) a << "--upscale=" + project.property('upscale')
 	if (project.hasProperty('geoClasses')) a << "--classes=" + project.property('geoClasses')
 	args a
 	doFirst { useLavapipe(it) }
@@ -1184,6 +1183,21 @@ tasks.register('packCapabilityTest', JavaExec) {
 	mainClass = 'dev.elemore.iroh.packtest.PackCapabilityTest'
 	jvmArgs '-Xmx3g', '-Djava.awt.headless=true'
 	workingDir = projectDir
+}
+
+// P4-8 (owner rescope 2026-11-25): the shader-pack upscale = Iroh's bicubic pass (no FSR under packs): frame rules + bicubic vs
+// bilinear against each pack rendered natively at display size, on lavapipe + validation. ./gradlew packUpscaleTest
+// last line "# packupscale PASS|FAIL n/m"; metrics in build/packUpscaleTest/metrics.txt
+tasks.register('packUpscaleTest', JavaExec) {
+	group = 'verification'
+	description = 'Shader-pack bicubic upscale (P4-8): frame rules, GPU == CPU twin, bicubic vs bilinear metrics on the zoo'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.packtest.PackUpscaleTest'
+	ext.syncval = true
+	jvmArgs '-Xmx4g', '-Djava.awt.headless=true'
+	workingDir = projectDir
+	doFirst { useLavapipe(it) }
 }
 
 // UI-PACKS: Shader Settings screens' logic (list model from scan rows, selection persistence, option screens + saved <pack>.txt).

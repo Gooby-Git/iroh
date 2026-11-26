@@ -55,11 +55,11 @@ public abstract class IrohRenderScaleGameM {
 
     @ModifyArg(method = {"loadEffect", "resize"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/PostChain;resize(II)V", ordinal = 0), index = 0)
     private int iroh$postEffectW(int w) {
-        return TemporalRuntime.chainWidth(w);
+        return TemporalRuntime.postEffectWidth(w); // P4-8: display size under a shader pack (drawn after the hand)
     }
 
     @ModifyArg(method = {"loadEffect", "resize"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/PostChain;resize(II)V", ordinal = 0), index = 1)
     private int iroh$postEffectH(int h) {
-        return TemporalRuntime.chainHeight(h);
+        return TemporalRuntime.postEffectHeight(h);
     }
 }

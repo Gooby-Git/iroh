@@ -529,7 +529,7 @@ public final class IrohOptions {
                 c -> parse(dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.class, c.upscaler, dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.OFF),
                 (c, v) -> c.upscaler = v.name());
         UPSCALER.name("iroh.options.upscaler").tooltip("iroh.options.upscaler.tooltip")
-                .label(v -> Component.translatable("iroh.options.upscaler." + v.name().toLowerCase()))
+                .label(dev.elemore.iroh.temporal.UpscaleSettings::upscalerLabel) // P4-8: "Basic upscaling (shader packs)" under a pack
                 .choiceUnavailable(dev.elemore.iroh.temporal.UpscaleSettings::upscalerReason);
         UPSCALER.applier = v -> {
             config.upscaler = v.name();

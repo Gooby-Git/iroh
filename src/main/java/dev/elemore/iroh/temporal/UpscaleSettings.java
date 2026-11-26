@@ -99,8 +99,8 @@ public final class UpscaleSettings {
 
     /** Why a choice of the Upscaler row cannot be picked, or null. */
     public static Component upscalerReason(Upscaler u) {
-        if (u != Upscaler.OFF && packWins())
-            return Component.translatable("iroh.reason.packWins"); // INT-2: same rule as TemporalRuntime.onRenderHead
+        if (packWins()) // P4-8: under a shader pack only Off and the basic (bicubic) upscale are offered; never FSR
+            return u == Upscaler.OFF || u == Upscaler.FSR3 ? null : Component.translatable("iroh.reason.packBasic");
         return switch (u) {
             case OFF -> null;
             case FSR3 -> {
@@ -114,8 +114,19 @@ public final class UpscaleSettings {
     }
 
     /**
-     * INT-2: the Navidson pack path wins over render scale until the pack's own upscaler cut lands (card P4-8): while
-     * the pack path is on (or asked for at launch) the upscaler choices are greyed with that reason.
+     * P4-8: the Upscaler row's label. While a shader pack runs (or is asked for at launch) the FSR 3.1 choice is shown as
+     * "Basic upscaling (shader packs)": the pack gets the bicubic pass at the chosen render scale, never FSR. The saved
+     * value stays FSR3, so FSR 3.1 is back on Iroh's own rendering when the pack is switched off.
+     */
+    public static Component upscalerLabel(Upscaler u) {
+        if (u == Upscaler.FSR3 && packWins())
+            return Component.translatable("iroh.options.upscaler.packBasic");
+        return Component.translatable("iroh.options.upscaler." + u.name().toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * INT-2 / P4-8: a shader pack path is on (or asked for at launch by -D or iroh.json): the upscaler rows describe the basic
+     * pack upscale (render scale only) instead of FSR.
      */
     public static boolean packWins() {
         if (dev.elemore.iroh.shaderpack.runtime.PackRuntime.active())
@@ -130,6 +141,8 @@ public final class UpscaleSettings {
     }
 
     public static Component sharpnessReason(Config c) {
+        if (parse(c.upscaler) == Upscaler.FSR3 && packWins())
+            return Component.translatable("iroh.reason.packBasic"); // P4-8: FSR-only rows (sharpening, mip bias, masks)
         return parse(c.upscaler) != Upscaler.FSR3 ? Component.translatable("iroh.reason.fsrOnly") : null;
     }
 

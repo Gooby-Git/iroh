@@ -36,8 +36,7 @@ else
   for c in beacon block breaking entities glint hand outline particles sky weather; do
     runs+=("golden-full-$c|packReplay -Pfull -PgeoClasses=$c -Pgolden=check")
   done
-  runs+=("golden-up0.5|packReplay -Pupscale=0.5 -Pgolden=check")
-  runs+=("golden-full-up0.5|packReplay -Pfull -Pupscale=0.5 -Pgolden=check")
+  runs+=("packUpscale|packUpscaleTest")   # P4-8: replaces the pack FSR-seam goldens (-Pupscale=0.5), seam removed
   runs+=("apiReplay-golden|apiReplay -Pgolden=a82fa578f9d425d30c2da326e5ae2d9a449469609950d27a0635f9a56d6c5e46")
   runs+=("roundtrip-full|packReplay -Pfull -Proundtrip")
 fi

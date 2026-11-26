@@ -106,13 +106,10 @@ public final class PackPerfTest {
             check("allocation per frame bounded (< 4 MiB)", perFrame < (4L << 20));
             ex.close();
             // P3-8: the executor's OWN steady-state allocation (no-op backend, tracing off)
-            for (boolean up : new boolean[]{false, true}) {
+            for (boolean up : new boolean[]{false}) { // P4-8: the pack upscaler seam is gone (shader packs get the bicubic pass outside the executor)
                 NullBackend nb = new NullBackend();
                 FrameExecutor ne = new FrameExecutor(data, plan, "world0", nb, FrameExecutor.cap(1L << 30));
                 ne.tracing = false;
-                if (up)
-                    ne.upscale = new FrameExecutor.Upscale("composite5", "colortex3", java.util.Set.of("composite6"), 320, 180,
-                            new dev.elemore.iroh.shaderpack.runtime.PackUpscaler.Bilinear());
                 for (int i = 0; i < 300; i++)
                     ne.frame(in); // warm-up (JIT, caches)
                 long b0 = mx.getThreadAllocatedBytes(t);
