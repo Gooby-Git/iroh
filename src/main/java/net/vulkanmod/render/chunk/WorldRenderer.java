@@ -1378,8 +1378,14 @@ public class WorldRenderer {
      * no compile result waiting for upload, and no reachable section that can be built but has no compiled result.
      */
     public boolean hasRenderedAllSections() {
-        return this.sectionGraph != null && !this.graphNeedsUpdate && this.taskDispatcher.isIdle()
-                && this.sectionGraph.getUnbuiltSections() == 0;
+        if (this.sectionGraph == null || this.graphNeedsUpdate || !this.taskDispatcher.isIdle())
+            return false;
+        int unbuilt = this.sectionGraph.getUnbuiltSections();
+        if (unbuilt < 0) { // HITCH-1: the last walk ran while builders were busy and did not count; walk again now
+            this.graphNeedsUpdate = true;
+            return false;
+        }
+        return unbuilt == 0;
     }
 
     public boolean graphNeedsUpdate() {

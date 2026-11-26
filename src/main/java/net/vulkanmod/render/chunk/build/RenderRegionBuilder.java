@@ -42,7 +42,7 @@ public class RenderRegionBuilder {
         DataLayer[][] lightData = new DataLayer[RenderRegion.SIZE][2 /* Light types */];
 
         long biomeZoomSeed = BiomeManagerExtended.of(level.getBiomeManager()).getBiomeZoomSeed();
-        BiomeData biomeData = new BiomeData(biomeZoomSeed, minSecX, minSecY, minSecZ);
+        BiomeData biomeData = new BiomeData(biomeZoomSeed, minSecX, minSecY, minSecZ, plains(level));
 
         final int minHeightSec = level.getMinBuildHeight() >> 4;
         for (int x = minSecX; x <= maxSecX; ++x) {
@@ -66,12 +66,25 @@ public class RenderRegionBuilder {
 
                     lightData[idx] = dataLayers;
 
-                    biomeData.getBiomeData(level, section, relX, relY, relZ);
+                    biomeData.setSource(section, relX, relY, relZ); // HITCH-1: resolved on the builder thread
                 }
             }
         }
 
         return new RenderRegion(level, secX, secY, secZ, blockData, lightData, biomeData, blockEntityMap);
+    }
+
+    /** HITCH-1: the plains biome, looked up once per level instead of once per section (registry lookups). */
+    private Level plainsLevel;
+    private net.minecraft.world.level.biome.Biome plains;
+
+    private net.minecraft.world.level.biome.Biome plains(Level level) {
+        if (level != this.plainsLevel) {
+            this.plains = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME)
+                    .getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS).value();
+            this.plainsLevel = level;
+        }
+        return this.plains;
     }
 
     private DataLayer[] getSectionDataLayers(Level level, SectionPos pos) {
@@ -124,6 +137,8 @@ public class RenderRegionBuilder {
     public void clear() {
         this.levelChunkCache.clear();
         this.clones.clear();
+        this.plainsLevel = null;
+        this.plains = null;
     }
 
     /**

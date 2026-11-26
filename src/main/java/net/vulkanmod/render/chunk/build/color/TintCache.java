@@ -118,13 +118,24 @@ public class TintCache {
         int absY = minY + y;
 
         int[] values = layer.values;
+        // HITCH-1: the foliage colour takes no position (Biome.getFoliageColor()) and boxes an Integer per call; reuse it
+        // while the biome repeats (builder allocation was 27% Integer boxing from these calls)
+        final boolean biomeOnly = colorResolver == net.minecraft.client.renderer.BiomeColors.FOLIAGE_COLOR_RESOLVER;
+        Biome lastBiome = null;
+        int lastColor = 0;
 
         for (int absZ = minZ; absZ <= maxZ; absZ++) {
             for (int absX = minX; absX <= maxX; absX++) {
                 Biome biome = this.biomeData.getBiome(absX, absY, absZ);
 
                 final int idx = (absX - minX) + (absZ - minZ) * totalWidth;
+                if (biomeOnly && biome == lastBiome) {
+                    values[idx] = lastColor;
+                    continue;
+                }
                 values[idx] = colorResolver.getColor(biome, absX, absZ);
+                lastBiome = biome;
+                lastColor = values[idx];
             }
         }
 

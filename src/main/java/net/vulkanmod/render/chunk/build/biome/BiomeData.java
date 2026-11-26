@@ -1,12 +1,11 @@
 package net.vulkanmod.render.chunk.build.biome;
 
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.Holder;
 import net.minecraft.util.LinearCongruentialGenerator;
 import net.minecraft.util.Mth;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.vulkanmod.render.chunk.build.RenderRegion;
 import org.joml.Vector3f;
 
@@ -15,47 +14,57 @@ public class BiomeData {
     private static final int BIOMES_PER_SECTION = 4 * 4 * 4;
     private static final int SIZE = RenderRegion.SIZE * BIOMES_PER_SECTION;
 
-    Biome[] biomes = new Biome[SIZE];
+    /** Filled by {@link #resolve()} on the builder thread (HITCH-1); was 1728 lookups + two arrays on the render thread. */
+    Biome[] biomes;
     private final long biomeZoomSeed;
 
     int secX, secY, secZ;
 
     // Cached cell offsets
-    Vector3f[] offsets = new Vector3f[SIZE];
+    Vector3f[] offsets;
 
-    public BiomeData(long biomeZoomSeed, int secX, int secY, int secZ) {
+    /**
+     * HITCH-1: the 27 sections' biome containers as captured on the render thread. Safe to read on a builder: the
+     * client never mutates a section's biome container in place, it replaces it (LevelChunkSection.read / readBiomes
+     * assign a new container), so a captured reference is an immutable snapshot.
+     */
+    private final PalettedContainerRO<Holder<Biome>>[] sources = newSources();
+    private final Biome defaultValue;
+
+    @SuppressWarnings("unchecked")
+    private static PalettedContainerRO<Holder<Biome>>[] newSources() {
+        return (PalettedContainerRO<Holder<Biome>>[]) new PalettedContainerRO[RenderRegion.SIZE];
+    }
+
+    public BiomeData(long biomeZoomSeed, int secX, int secY, int secZ, Biome defaultValue) {
         this.biomeZoomSeed = biomeZoomSeed;
         this.secX = secX;
         this.secY = secY;
         this.secZ = secZ;
+        this.defaultValue = defaultValue;
     }
 
-    public void getBiomeData(Level level, LevelChunkSection chunkSection, int secX, int secY, int secZ) {
-        Biome defaultValue = level.registryAccess()
-                                  .registryOrThrow(Registries.BIOME)
-                                  .getHolderOrThrow(Biomes.PLAINS)
-                                  .value();
+    /** Render thread: remember where section (relative x, y, z) takes its biomes from (null = plains, as before). */
+    public void setSource(LevelChunkSection chunkSection, int secX, int secY, int secZ) {
+        this.sources[getRelativeSectionIdx(secX, secY, secZ) / BIOMES_PER_SECTION] = chunkSection != null ? chunkSection.getBiomes() : null;
+    }
 
-        int baseIdx = getRelativeSectionIdx(secX, secY, secZ);
-
-        for (int x = 0; x < 4; x++) {
-            for (int y = 0; y < 4; y++) {
-                for (int z = 0; z < 4; z++) {
-                    int relIdx = getRelativeIdx(x, y, z);
-                    int idx = baseIdx + relIdx;
-
-                    if (chunkSection != null) {
-                        biomes[idx] = chunkSection.getNoiseBiome(x, y, z)
-                                                  .value();
-                    }
-                    else {
-                        biomes[idx] = defaultValue;
-                    }
-
+    /** Builder thread, before the first {@link #getBiome}: the per-cell biomes of all 27 sections. Idempotent. */
+    public void resolve() {
+        if (this.biomes != null) return;
+        Biome[] b = new Biome[SIZE];
+        this.offsets = new Vector3f[SIZE];
+        for (int sx = 0; sx < RenderRegion.WIDTH; sx++)
+            for (int sy = 0; sy < RenderRegion.WIDTH; sy++)
+                for (int sz = 0; sz < RenderRegion.WIDTH; sz++) {
+                    int baseIdx = getRelativeSectionIdx(sx, sy, sz);
+                    PalettedContainerRO<Holder<Biome>> src = this.sources[baseIdx / BIOMES_PER_SECTION];
+                    for (int x = 0; x < 4; x++)
+                        for (int y = 0; y < 4; y++)
+                            for (int z = 0; z < 4; z++)
+                                b[baseIdx + getRelativeIdx(x, y, z)] = src != null ? src.get(x, y, z).value() : this.defaultValue;
                 }
-            }
-        }
-
+        this.biomes = b;
     }
 
     public Biome getBiome(int blockX, int blockY, int blockZ) {

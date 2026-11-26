@@ -43,7 +43,9 @@ public class RenderRegion implements BlockAndTintGetter, RenderAttachedBlockView
     private final int blendRadius;
 
     private final PalettedContainer<BlockState>[] blockDataContainers;
-    private final BlockState[] blockData;
+    /** HITCH-1: the builder's own reusable array (BuilderResources.regionBlocks), set by loadBlockStates on the builder
+     *  thread; was a new 32 KB array per region allocated on the render thread at schedule time. */
+    private BlockState[] blockData;
     private final DataLayer[][] lightData;
 
     private BiomeData biomeData;
@@ -72,14 +74,13 @@ public class RenderRegion implements BlockAndTintGetter, RenderAttachedBlockView
         this.biomeData = biomeData;
         this.blockEntityMap = blockEntityMap;
 
-        this.blockData = new BlockState[BLOCK_COUNT];
-
         this.blockStateGetter = level.isDebug() ? this::debugBlockState : this::defaultBlockState;
 
         this.blendRadius = Minecraft.getInstance().options.biomeBlendRadius().get();
     }
 
-    public void loadBlockStates() {
+    public void loadBlockStates(BlockState[] scratch) {
+        this.blockData = scratch.length == BLOCK_COUNT ? scratch : new BlockState[BLOCK_COUNT];
         Arrays.fill(blockData, Blocks.AIR.defaultBlockState());
 
         for (int x = 0; x <= 2; ++x) {
@@ -130,6 +131,7 @@ public class RenderRegion implements BlockAndTintGetter, RenderAttachedBlockView
 
     public void initTintCache(TintCache tintCache) {
         this.tintCache = tintCache;
+        this.biomeData.resolve(); // HITCH-1: biomes are read here, on the builder thread
         this.tintCache.init(biomeData, blendRadius, minSecX + 1, minSecY + 1, minSecZ + 1);
     }
 
