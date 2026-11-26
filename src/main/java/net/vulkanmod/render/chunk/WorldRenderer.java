@@ -123,8 +123,9 @@ public class WorldRenderer {
     public static WorldRenderer init(RenderBuffers renderBuffers) {
         if (INSTANCE != null)
             return INSTANCE;
-        else
-            return INSTANCE = new WorldRenderer(renderBuffers);
+        INSTANCE = new WorldRenderer(renderBuffers);
+        dev.elemore.iroh.anim.render.AnimRenderer.install(); // FWA-3: the block-animation overlay goes live
+        return INSTANCE;
     }
 
     public static WorldRenderer getInstance() {
@@ -230,6 +231,9 @@ public class WorldRenderer {
         }
 
         this.indirectBuffers[Renderer.getCurrentFrame()].reset();
+        // FWA-3: block animations advance and write this frame's overlay (one plain field read while none is alive)
+        if (dev.elemore.iroh.anim.render.AnimRenderer.live)
+            dev.elemore.iroh.anim.render.AnimRenderer.frame();
 
         this.minecraft.getProfiler().pop();
         profiler.pop();
@@ -376,6 +380,7 @@ public class WorldRenderer {
         this.lastCameraSectionZ = Integer.MIN_VALUE;
 
 //        this.entityRenderDispatcher.setLevel(level);
+        dev.elemore.iroh.anim.render.AnimRenderer.reset(); // FWA-3: no animation or hidden block survives a world change
         if (level == null) dev.elemore.iroh.gpu.game.GpuLifecycle.worldUnloaded(); // api 4: owner dies = Iroh frees
         this.level = level;
         ChunkStatusMap.createInstance(renderDistance);
@@ -887,13 +892,15 @@ public class WorldRenderer {
     /**
      * P2-7a: world-arena terrain for the next grid when the switch is on AND the device draws terrain indirectly with
      * firstInstance (tier INDIRECT; T-C devices keep the per-area direct draws; the user's indirectDraw option is not
-     * consulted: the explicit switch wins and the path is valid on the tier) AND not pack FULL mode AND the default compressed-vertex terrain
+     * consulted: the explicit switch wins and the path is valid on the tier) AND ray tracing is not running (td-185e8d, until LOW-1) AND not pack FULL mode AND the default compressed-vertex terrain
      * program draws (no pack FULL mode, no foreign terrain shader) AND every section offset fits terrain_world.vsh's
      * 8 signed bits (render distance <= 126, world height <= 127 sections). Logged when the decision changes.
      */
     private net.vulkanmod.render.chunk.buffer.WorldArena decideWorldArena() {
         String why;
         if (!dev.elemore.iroh.perf.PerfSwitches.terrainMdiOn) why = null;
+        else if (dev.elemore.iroh.perf.PerfSwitches.terrainMdiVeto(dev.elemore.iroh.rt.game.RtSwitch.ON) != null) // td-185e8d: RT reads per-area buffers (LOW-1 wires the arena)
+            why = dev.elemore.iroh.perf.PerfSwitches.terrainMdiVeto(dev.elemore.iroh.rt.game.RtSwitch.ON);
         else if (net.vulkanmod.vulkan.device.IndirectDrawCaps.tier() != net.vulkanmod.vulkan.device.IndirectDrawCaps.TerrainTier.INDIRECT)
             why = "device draws terrain directly (" + net.vulkanmod.vulkan.device.IndirectDrawCaps.report() + ")";
         else if (dev.elemore.iroh.shaderpack.runtime.PackStartup.FULL) // collectPackTerrain reads per-area buffers (restart-only mode)
@@ -1153,6 +1160,9 @@ public class WorldRenderer {
                                 packShadowIdx[i], packLightMask, camX, camY, camZ);
             }
         }
+        // FWA-3: animated blocks as executor batches (gbuffers + shadow pass), block pack id in the vertex
+        if (dev.elemore.iroh.anim.render.AnimRenderer.drawPending)
+            dev.elemore.iroh.anim.render.AnimRenderer.collectPack(out, ib, camX, camY, camZ, shadowView != null);
         ib.submitUploads();
     }
 
@@ -1257,6 +1267,9 @@ public class WorldRenderer {
                         drawBuffers.buildDrawBatchesDirect(cameraPos, queue, terrainRenderType);
                 }
             }
+            // FWA-3: animated blocks of this layer, drawn with the same terrain program right after the static terrain
+            if (dev.elemore.iroh.anim.render.AnimRenderer.drawPending)
+                dev.elemore.iroh.anim.render.AnimRenderer.drawLayer(terrainRenderType, camX, camY, camZ);
         }
 
         if (terrainRenderType == TerrainRenderType.CUTOUT || terrainRenderType == TerrainRenderType.TRIPWIRE) {
@@ -1397,6 +1410,16 @@ public class WorldRenderer {
         this.sectionGrid.setDirty(x, y, z, flag);
 
         this.renderRegionCache.remove(x, z);
+    }
+
+    /**
+     * FWA-3: remesh one section because a block animation hid or showed a block in it. Marked as a player change and as an
+     * animation remesh: SectionGraph queues it as an important rebuild in every defer mode (ChunkDeferPolicy exemption), so
+     * neither the rebuild budget nor ALWAYS mode delays the hand-over between the overlay and the static mesh.
+     */
+    public void animRemesh(int x, int y, int z) {
+        if (this.sectionGrid != null)
+            this.sectionGrid.setDirtyAnim(x, y, z);
     }
 
     /**

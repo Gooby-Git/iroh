@@ -92,6 +92,11 @@ public final class TerrainWorldReplay {
         return (int) (mix(x * 0x9E3779B97F4A7C15L + y * 0xC2B2AE3D27D4EB4FL + z * 0x165667B19E3779F9L) & 0x7FFFFFFF);
     }
 
+    /** FSR-Q7b: generate() sets the animated-sprite bit on part of the opaque quads */
+    static boolean SPRITE_BITS;
+    /** FSR-Q7b: opaque layers draw with the voxel-reactive variant (IROH_VOXEL_SPRITES) */
+    static boolean VOXEL;
+
     /** builds quads of one section; data=false counts only */
     static final class Sink {
         final Sec s;
@@ -110,6 +115,8 @@ public final class TerrainWorldReplay {
                 tmp[layer][facing] = b = n;
             }
             int light = ((facing + 3) & 15) << 4 | (15 - (s.sy & 7)) << 12;
+            if (SPRITE_BITS && layer != L_TRANSLUCENT && (facing & 1) == 0)
+                light |= 1;   // FSR-Q7b: the animated-sprite bit (packLight bit 0) on every even facing of the opaque layers
             float u0 = alphaTex ? 0.5f : 0f, u1 = alphaTex ? 1f : 0.5f;
             float[][] uv = {{u0, 0}, {u1, 0}, {u1, 1}, {u0, 1}};
             for (int c = 0; c < 4; c++) {
@@ -314,7 +321,7 @@ public final class TerrainWorldReplay {
         final Deque<Runnable> undo = new ArrayDeque<>();
         long rp, fb, layout, dsl, dpool, set, sampler, pool;
         long[] color, depth, atlas, lightmap;
-        long pipeOldOpaque, pipeOldTrans, pipeWorldOpaque, pipeWorldTrans;
+        long pipeOldOpaque, pipeOldTrans, pipeWorldOpaque, pipeWorldTrans, pipeOldVoxel, pipeWorldVoxel;
         HostBuf ubo, indirect, quadsIdx, readback;
         VkCommandBuffer cmd;
 
@@ -490,6 +497,13 @@ public final class TerrainWorldReplay {
             d.pipeOldTrans = pipeline(s, d, vsOld, fsTrans, true);
             d.pipeWorldOpaque = pipeline(s, d, vsWorld, fsOpaque, false);
             d.pipeWorldTrans = pipeline(s, d, vsWorld, fsTrans, true);
+            if (code.length >= 7) { // FSR-Q7b voxel variants: terrain.vsh / terrain_world.vsh / terrain.fsh with IROH_VOXEL_SPRITES
+                long vsOldV = TerrainIndirectRepro.module(s, dev, code[4]), vsWorldV = TerrainIndirectRepro.module(s, dev, code[5]);
+                long fsV = TerrainIndirectRepro.module(s, dev, code[6]);
+                d.undo.push(() -> { for (long m : new long[]{vsOldV, vsWorldV, fsV}) vkDestroyShaderModule(dev, m, null); });
+                d.pipeOldVoxel = pipeline(s, d, vsOldV, fsV, false);
+                d.pipeWorldVoxel = pipeline(s, d, vsWorldV, fsV, false);
+            }
 
             ck(vkCreateCommandPool(dev, VkCommandPoolCreateInfo.calloc(s).sType$Default().flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT).queueFamilyIndex(0), null, lb), "pool");
             d.pool = lb.get(0);
@@ -761,7 +775,7 @@ public final class TerrainWorldReplay {
         try (MemoryStack s = outer.push()) {
             boolean translucent = layer == L_TRANSLUCENT;
             VkCommandBuffer cmd = d.cmd;
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, translucent ? d.pipeOldTrans : d.pipeOldOpaque);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, translucent ? d.pipeOldTrans : VOXEL ? d.pipeOldVoxel : d.pipeOldOpaque);
             vkCmdBindIndexBuffer(cmd, d.quadsIdx.buf, 0, VK_INDEX_TYPE_UINT16);
             c.indexBinds++;
             List<Area> areas = fr.areas;
@@ -841,7 +855,8 @@ public final class TerrainWorldReplay {
         try (MemoryStack s = outer.push()) {
             boolean translucent = layer == L_TRANSLUCENT;
             VkCommandBuffer cmd = d.cmd;
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, oldShader ? (translucent ? d.pipeOldTrans : d.pipeOldOpaque) : (translucent ? d.pipeWorldTrans : d.pipeWorldOpaque));
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, oldShader ? (translucent ? d.pipeOldTrans : d.pipeOldOpaque)
+                    : (translucent ? d.pipeWorldTrans : VOXEL ? d.pipeWorldVoxel : d.pipeWorldOpaque));
             vkCmdBindIndexBuffer(cmd, d.quadsIdx.buf, 0, VK_INDEX_TYPE_UINT16);
             c.indexBinds++;
             int ox = (int) Math.floor(fr.cx) >> 4, oy = Math.max(MIN_SEC, Math.min(MIN_SEC + SECTIONS_Y - 1, (int) Math.floor(fr.cy) >> 4)), oz = (int) Math.floor(fr.cz) >> 4;
@@ -975,7 +990,10 @@ public final class TerrainWorldReplay {
                 spirv(base, "terrain", "terrain", SPIRVUtils.ShaderKind.VERTEX_SHADER),
                 spirv(base, "terrain_world", "terrain_world", SPIRVUtils.ShaderKind.VERTEX_SHADER),
                 spirv(base, "terrain", "terrain", SPIRVUtils.ShaderKind.FRAGMENT_SHADER),
-                spirv(base, "terrain_early_z", "terrain_early_z", SPIRVUtils.ShaderKind.FRAGMENT_SHADER)};
+                spirv(base, "terrain_early_z", "terrain_early_z", SPIRVUtils.ShaderKind.FRAGMENT_SHADER),
+                spirvVoxel(base, "terrain", "terrain", SPIRVUtils.ShaderKind.VERTEX_SHADER),
+                spirvVoxel(base, "terrain_world", "terrain_world", SPIRVUtils.ShaderKind.VERTEX_SHADER),
+                spirvVoxel(base, "terrain", "terrain", SPIRVUtils.ShaderKind.FRAGMENT_SHADER)};
         try (MemoryStack s = MemoryStack.stackPush()) {
             Float16Repro.init(s);
             Dev d = device(s, Float16Repro.phys, code, 0);
@@ -986,6 +1004,7 @@ public final class TerrainWorldReplay {
             }
             int before = Float16Repro.ERRORS.size();
             imageCases(s, d);
+            spriteCases(s, d);
             d.close();
             int errs = Float16Repro.ERRORS.size() - before;
             for (String e : Float16Repro.ERRORS.subList(before, Math.min(Float16Repro.ERRORS.size(), before + 5)))
@@ -999,6 +1018,60 @@ public final class TerrainWorldReplay {
 
     static ByteBuffer spirv(String base, String cfg, String name, SPIRVUtils.ShaderKind kind) {
         return SPIRVUtils.compileShader(name, ShaderLoadUtil.getShaderSource(base, cfg, name, kind), kind).bytecode();
+    }
+
+    /** FSR-Q7b: the production variant source (PipelineManager.VOXEL_SPRITES_DEFINE through ShaderLoadUtil.withDefine) */
+    static ByteBuffer spirvVoxel(String base, String cfg, String name, SPIRVUtils.ShaderKind kind) {
+        return SPIRVUtils.compileShader(name, ShaderLoadUtil.withDefine(ShaderLoadUtil.getShaderSource(base, cfg, name, kind),
+                net.vulkanmod.render.PipelineManager.VOXEL_SPRITES_DEFINE), kind).bytecode();
+    }
+
+    /** pixels whose alpha byte is {@code a} */
+    static int alphaCount(byte[] px, int a) {
+        int n = 0;
+        for (int i = 3; i < px.length; i += 4) if ((px[i] & 0xFF) == a) n++;
+        return n;
+    }
+
+    /**
+     * FSR-Q7b: the animated-sprite marker end to end on the production terrain shaders. (a) the default pipelines ignore the
+     * sprite bit: the scene with bits renders bit-identical (RGBA) to the scene without; (b) the voxel variant leaves RGB
+     * identical; (c) it writes alpha byte 1 only where a marked quad is visible (none without bits); (d) world-arena path ==
+     * per-area path for the variant (RGBA).
+     */
+    static void spriteCases(MemoryStack s, Dev d) {
+        if (d.pipeOldVoxel == 0) return;
+        int rd = 4;
+        double[] c = {8.375, 96.25, 8.625, 35, 28};
+        Object[][] img = new Object[2][];   // [bits][default, voxel, voxel world]
+        for (int bits = 0; bits < 2; bits++) {
+            SPRITE_BITS = bits == 1;
+            List<Sec> secs = generate(rd, true);
+            SPRITE_BITS = false;
+            ReplayOps ops = new ReplayOps(s, d, true);
+            WorldArena arena = WorldArena.forGame(ops, LAYERS, 16);
+            Layout lay = build(s, d, secs, arena, ops, true);
+            TerrainCommandWriter w = new TerrainCommandWriter();
+            Frame fr = frame(secs, lay, c[0], c[1], c[2], (float) c[3], (float) c[4], (float) W / H);
+            Object[] def = render(s, d, fr, lay, false, null, new Counts(), false);
+            VOXEL = true;
+            Object[] vox = render(s, d, fr, lay, false, null, new Counts(), false);
+            Object[] voxW = render(s, d, fr, lay, true, w, new Counts(), false);
+            VOXEL = false;
+            img[bits] = new Object[]{def, vox, voxW};
+            w.free();
+            freeLayout(lay);
+            freeScene(secs);
+        }
+        Object[] d0 = (Object[]) img[0][0], d1 = (Object[]) img[1][0], v0 = (Object[]) img[0][1], v1 = (Object[]) img[1][1], v1w = (Object[]) img[1][2];
+        check("sprite bit: default terrain pipelines render bit-identical RGBA with and without it (" + ((String) d0[0]).substring(0, 12) + ")",
+                d0[0].equals(d1[0]) && lit((byte[]) d0[1]) > W * H / 4);
+        check("sprite bit: voxel variant RGB identical to the default pipelines (" + diffPixels((byte[]) d1[1], (byte[]) v1[1]) + " px differ)",
+                diffPixels((byte[]) d1[1], (byte[]) v1[1]) == 0);
+        int m0 = alphaCount((byte[]) v0[1], 1), m1 = alphaCount((byte[]) v1[1], 1), dm = alphaCount((byte[]) d1[1], 1);
+        check(String.format("sprite bit: voxel variant writes alpha byte 1 on marked quads (%d px), none without bits (%d) or with the default pipelines (%d)", m1, m0, dm),
+                m1 > W * H / 20 && m0 == 0 && dm == 0);
+        check("sprite bit: voxel variant, world-arena path == per-area path (RGBA)", v1[0].equals(v1w[0]));
     }
 
     static void imageCases(MemoryStack s, Dev d) {

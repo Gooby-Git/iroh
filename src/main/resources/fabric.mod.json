@@ -19,6 +19,9 @@
 
   "environment": "*",
   "entrypoints": {
+    "preLaunch": [
+      "dev.elemore.iroh.boot.IrohPreLaunch"
+    ],
     "main": [
       "dev.elemore.iroh.lod.server.LodMain"
     ],

@@ -64,6 +64,8 @@ public final class TemporalRuntime {
     /** render-size inputs; all null while off */
     private static VulkanImage velocityImage, sceneDepth, mergedDepth, reactive, transparency, opaqueColour, opaqueDepth, phaseDepth, reactiveSdk;
     private static boolean haveSceneDepth, haveOpaque, havePhase;
+    /** FSR-Q7b: opaque terrain of this world frame drew with the sprite-marker variant (PipelineManager.beginSpriteFrame) */
+    private static boolean spriteFrame;
     private static boolean warnedNoVelocity;
     private static long lastFrameNanos;
     private static float frameTimeMs = 16.7f, partialTick;
@@ -170,6 +172,9 @@ public final class TemporalRuntime {
         try {
             if (mp instanceof DefaultMainPass dmp && dmp.beginWorld(TemporalFrame.renderW, TemporalFrame.renderH))
                 TemporalFrame.IN_WORLD = true;
+            // FSR-Q7b: Voxel-Aware mask with a temporal upscaler: opaque terrain writes the animated-sprite marker (fsr.md G.10)
+            spriteFrame = net.vulkanmod.render.PipelineManager.beginSpriteFrame(velocityFrame()
+                    && TemporalFrame.reactiveMode == dev.elemore.iroh.upscale.ReactiveMode.VOXEL && adapter != null && adapter.temporal());
         } catch (RuntimeException e) {
             // INT-2: world images could not be made (beginWorld allocates before touching the frame): window size
             offForSession("renderScale", e);
@@ -259,11 +264,20 @@ public final class TemporalRuntime {
         if (Renderer.getInstance().getMainPass() instanceof DefaultMainPass dmp)
             dmp.endWorld();
         TemporalFrame.IN_WORLD = false;
+        endSpriteFrame();
     }
 
     /** DefaultMainPass.endWorld, after the display images are the main target again */
     public static void worldClosed() {
         TemporalFrame.IN_WORLD = false;
+        endSpriteFrame();
+    }
+
+    private static void endSpriteFrame() {
+        if (spriteFrame) {
+            spriteFrame = false;
+            net.vulkanmod.render.PipelineManager.endSpriteFrame();
+        }
     }
 
     /** Fabric WorldRenderEvents.START (via WorldStages): camera history + the objects that may move */
@@ -417,6 +431,7 @@ public final class TemporalRuntime {
             f.opaqueDepthView = haveOpaque ? opaqueDepth.getImageView() : 0L;
             f.voxel = TemporalFrame.reactiveMode == dev.elemore.iroh.upscale.ReactiveMode.VOXEL;
             f.phaseDepthView = f.voxel && havePhase ? phaseDepth.getImageView() : 0L;
+            f.sprites = f.voxel && spriteFrame && haveOpaque;   // FSR-Q7b: the opaque copy carries the sprite marker
             f.sdkReactiveView = sdk ? reactiveSdk.getImageView() : 0L;
             f.width = rw;
             f.height = rh;

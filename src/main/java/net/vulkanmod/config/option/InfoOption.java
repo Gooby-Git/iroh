@@ -20,6 +20,17 @@ public class InfoOption extends Option<String> {
         this.value = value;
     }
 
+    /** The row's name follows a supplier (TIER-0: the tier button reads "Shader Settings" or "Advanced Options"). */
+    public InfoOption setNameSupplier(Supplier<Component> n) {
+        this.nameSupplier = n;
+        return this;
+    }
+
+    @Override
+    public Component getName() {
+        return nameSupplier != null ? nameSupplier.get() : super.getName();
+    }
+
     public InfoOption setOnClick(Runnable r) {
         this.onClick = r;
         return this;
@@ -35,16 +46,6 @@ public class InfoOption extends Option<String> {
     public InfoOption setTooltip(Component text) {
         super.setTooltip(text);
         return this;
-    }
-
-    /** a row name that follows state (the Shaders tab's context button: Shader Settings / Advanced Options) */
-    public InfoOption setNameSupplier(Supplier<Component> s) {
-        this.nameSupplier = s;
-        return this;
-    }
-
-    public Component getDisplayName() {
-        return nameSupplier != null ? nameSupplier.get() : this.name;
     }
 
     public Runnable getOnClick() {

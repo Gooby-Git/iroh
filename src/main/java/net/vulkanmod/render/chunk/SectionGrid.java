@@ -291,6 +291,16 @@ public class SectionGrid {
         renderSection.setDirty(playerChanged);
     }
 
+    /** FWA-3: a block animation hid or showed a block: important rebuild of that one section (WorldRenderer.animRemesh) */
+    public void setDirtyAnim(int sectionX, int sectionY, int sectionZ) {
+        int i = Math.floorMod(sectionX, this.gridWidth);
+        int j = Math.floorMod(sectionY - this.level.getMinSection(), this.gridHeight);
+        int k = Math.floorMod(sectionZ, this.gridWidth);
+        RenderSection renderSection = this.sections[this.getChunkIndex(i, j, k)];
+        renderSection.setDirty(true);
+        renderSection.animRemesh = true;
+    }
+
     /**
      * P2-4 (iroh.chunk.bulkDirty): the 27 marks of LevelRenderer.setSectionDirtyWithNeighbors in one pass: the same
      * sections (same floorMod wrap as {@link #setDirty}) get setDirty(false), with each axis index computed once.

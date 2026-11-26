@@ -174,6 +174,11 @@ public class Drawer {
         this.debugLineStripIndexBuffer.freeBuffer();
     }
 
+    /** FWA-3: this frame's host-visible vertex ring (the block-animation overlay appends its vertices to it) */
+    public VertexBuffer getVertexBuffer() {
+        return this.vertexBuffers[this.currentFrame];
+    }
+
     public AutoIndexBuffer getQuadsIndexBuffer() {
         return this.quadsIndexBuffer;
     }

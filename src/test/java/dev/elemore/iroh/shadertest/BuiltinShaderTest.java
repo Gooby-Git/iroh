@@ -56,8 +56,29 @@ public final class BuiltinShaderTest {
                 }
             }
         }
+        // FSR-Q7b: the voxel-reactive terrain variants (PipelineManager.beginSpriteFrame) compile through the same source path
+        String basicBase = ShaderLoadUtil.class.getResource("/assets/vulkanmod").toExternalForm() + "/shaders/basic";
+        for (String[] st : new String[][]{{"terrain", "terrain", "v"}, {"terrain_world", "terrain_world", "v"}, {"terrain", "terrain", "f"}}) {
+            SPIRVUtils.ShaderKind sk = st[2].equals("v") ? SPIRVUtils.ShaderKind.VERTEX_SHADER : SPIRVUtils.ShaderKind.FRAGMENT_SHADER;
+            try {
+                String src = ShaderLoadUtil.withDefine(ShaderLoadUtil.getShaderSource(basicBase, st[0], st[1], sk),
+                        net.vulkanmod.render.PipelineManager.VOXEL_SPRITES_DEFINE);
+                if (!src.contains("#define " + net.vulkanmod.render.PipelineManager.VOXEL_SPRITES_DEFINE)) throw new IllegalStateException("define not inserted");
+                SPIRVUtils.compileShader(st[1], src, sk).free();
+                ok++;
+            } catch (Throwable t) {
+                bad++;
+                failures.add("basic/" + st[0] + " voxel variant " + st[2] + ": " + String.valueOf(t.getMessage()).lines().findFirst().orElse(""));
+            }
+        }
         failures.forEach(s -> System.out.println("  " + s));
-        check("every built-in program compiles (" + ok + " stages ok, " + bad + " failed)", bad == 0);
+        check("every built-in program compiles, FSR-Q7b voxel terrain variants included (" + ok + " stages ok, " + bad + " failed)", bad == 0);
+        // FSR-Q7b (retro FSR-Q67): every terrain pipeline json that uses terrain.fsh declares its whole UBO (MipClamp), else the
+        // shader reads past the bound range
+        for (String cfg : new String[]{"terrain", "terrain_world"}) {
+            String js = Files.readString(root.resolve("basic/" + cfg + "/" + cfg + ".json"));
+            check("basic/" + cfg + ".json declares MipClamp (terrain.fsh UBO)", js.contains("\"MipClamp\""));
+        }
 
         String iroh = Files.readString(root.resolve("include/fog.glsl"));
         String vanilla;

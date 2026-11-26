@@ -29,7 +29,7 @@ layout(binding = 4, std140) uniform Params {
     ivec4 info;    // xy size, z debug mode (0 none 1 velocity 2 reactive 3 depth 4 jitter), w flags
     ivec4 counts;  // x object count
     vec4 maskA;    // x reactive scale, y reactive max, z T&C translucent surface, w reactive weight on translucent surfaces
-    vec4 maskB;    // x T&C hand
+    vec4 maskB;    // x T&C hand; FSR-Q7b animated-sprite class: y reactive, z T&C
     vec4 maskC;    // FSR-Q7 voxel mask, band A (translucent terrain, tripwire, particles): x reactive scale, y reactive max, z T&C, w unused
     vec4 maskD;    // band B (clouds, weather): x reactive scale, y reactive max, z T&C; w = other (no depth write) reactive scale
 } pc;
@@ -43,7 +43,8 @@ layout(binding = 10) uniform sampler2D opaqueDepthTex;
 layout(binding = 11) uniform sampler2D phaseDepthTex;   // FSR-Q7: depth copy at WorldRenderEvents.AFTER_TRANSLUCENT (F_PHASE)
 layout(binding = 12) uniform sampler2D sdkReactiveTex;  // FSR-Q6: the SDK's generated reactive mask, R32F (F_SDK)
 
-const int F_SEPARATE = 1, F_MASKS = 2, F_HAND = 4, F_SDK = 8, F_VOXEL = 16, F_PHASE = 32;
+const int F_SEPARATE = 1, F_MASKS = 2, F_HAND = 4, F_SDK = 8, F_VOXEL = 16, F_PHASE = 32, F_SPRITE = 64;
+const float SPRITE_ALPHA = 1.0;   // FSR-Q7b: alpha byte of an animated-sprite fragment in the opaque copy (VoxelMask.SPRITE_ALPHA)
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -113,6 +114,12 @@ void main() {
                 tc = max(tc, pc.maskC.z);
             } else {                                                           // drawn after the copy without writing depth
                 reactive = min(pc.maskA.y, pc.maskD.w * diff);
+                // FSR-Q7b: an animated atlas sprite (lava, fire, magma, ...) the voxel terrain variant marked in the colour alpha
+                if ((flags & F_SPRITE) != 0 && sceneRaw < 0.999999
+                        && abs(texelFetch(opaqueColourTex, p, 0).a * 255.0 - SPRITE_ALPHA) < 0.5) {
+                    reactive = max(reactive, pc.maskB.y);
+                    tc = max(tc, pc.maskB.z);
+                }
             }
         } else if (front) {
             tc = max(tc, pc.maskA.z);

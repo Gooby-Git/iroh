@@ -40,6 +40,12 @@ public final class Availability {
         return RAY_TRACING_IMPLEMENTED ? null : Component.translatable("iroh.reason.notYet");
     }
 
+    /** TIER-0: the device offers ray query + acceleration structures (the hardware half of {@link dev.elemore.iroh.tier.TierGate}). */
+    public static boolean rayQuerySupported() {
+        CapabilityReport r = CapabilityReport.get();
+        return r.has("rayQuery") && r.has("accelerationStructure");
+    }
+
     public static Component frameGeneration() {
         return FRAME_GENERATION_IMPLEMENTED ? null : Component.translatable("iroh.reason.notYet");
     }

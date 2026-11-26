@@ -417,6 +417,8 @@ public class TaskDispatcher {
             }
 
             compileResult.updateSection();
+            if (dev.elemore.iroh.anim.render.AnimRenderer.watching) // FWA-3: plain field, false unless an animation waits
+                dev.elemore.iroh.anim.render.AnimRenderer.sectionBuilt(section.xOffset(), section.yOffset(), section.zOffset(), compileResult.animMask);
             if (dev.elemore.iroh.apiimpl.Sections.any()) // api 4: section listeners (LOD hand-off)
                 dev.elemore.iroh.apiimpl.Sections.built(section.xOffset >> 4, section.yOffset >> 4, section.zOffset >> 4, section.isCompletelyEmpty());
         }

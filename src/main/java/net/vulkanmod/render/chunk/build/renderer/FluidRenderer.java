@@ -64,6 +64,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         TerrainRenderType renderType = TerrainRenderType.get(ItemBlockRenderTypes.getRenderLayer(fluidState));
         renderType = TerrainRenderType.getRemapped(renderType);
         TerrainBufferBuilder bufferBuilder = this.resources.builderPack.builder(renderType).getBufferBuilder(QuadFacing.UNDEFINED.ordinal());
+        this.spriteLayer = BlockRenderer.SPRITE_MARK && renderType != TerrainRenderType.TRANSLUCENT && renderType != TerrainRenderType.TRIPWIRE;
 
         // Fallback to water/lava in case there's no handler
         if (handler == null) {
@@ -491,6 +492,10 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         bufferBuilder.ensureCapacity();
         if (PACK_WIDE)
             packQuadContext(quad);
+        // FSR-Q7b: lava (solid layer, animated still/flow sprites) gets the animated-sprite bit; water is translucent (band A)
+        final int spriteBit = this.spriteLayer && dev.elemore.iroh.upscale.AnimatedSprites.quadAnimated(quad.getU(0), quad.getU(1), quad.getU(2), quad.getU(3),
+                quad.getV(0), quad.getV(1), quad.getV(2), quad.getV(3)) ? net.vulkanmod.render.vertex.VertexBuilder.CompressedVertexBuilder.SPRITE_LIGHT_BIT : 0;
+        final int lightMask = BlockRenderer.SPRITE_MARK ? ~net.vulkanmod.render.vertex.VertexBuilder.CompressedVertexBuilder.SPRITE_LIGHT_BIT : ~0;
 
         int i;
         for (int j = 0; j < 4; j++) {
@@ -500,7 +505,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
             final float y = yOffset + quad.getY(i);
             final float z = zOffset + quad.getZ(i);
 
-            bufferBuilder.vertex(x, y, z, this.quadColors[i], quad.getU(i), quad.getV(i), quadLightData.lm[i], 0);
+            bufferBuilder.vertex(x, y, z, this.quadColors[i], quad.getU(i), quad.getV(i), (quadLightData.lm[i] & lightMask) | spriteBit, 0);
 
             k += (flip ? -1 : +1);
             k &= 0b11;
@@ -525,6 +530,8 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
     }
 
     private int fluidLightPacked;
+    /** FSR-Q7b: the fluid's layer may carry the animated-sprite bit (set per renderLiquid) */
+    private boolean spriteLayer;
 
     /** Vanilla LiquidBlockRenderer.getLightColor: per-channel max of this block and the one above. Returns the vanilla packing. */
     private int fluidLight(BlockAndTintGetter region, BlockPos blockPos) {

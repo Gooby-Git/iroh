@@ -171,7 +171,7 @@ public class AnimCoreTest {
         Files.writeString(b.resolve("fwa.json"), "{\"animation_render_distance\":\"96\",\"infinite_animation_render_distance\":\"256\",\"lantern_state\":\"false\",\"chain_state\":\"true\"}");
         Config cb = new Config();
         List<String> log = IrohOptions.load(cb, b);
-        check(cb.animDistance == 96 && cb.animPermanentDistance == 128 && !cb.animLantern && cb.animChain, "fwa.json imported on first run (distances clamped to 8..128, lantern off, chain on)");
+        check(cb.animDistance == 96 && cb.animPermanentDistance == 128 && cb.animLantern && cb.animChain, "fwa.json imported on first run (distances clamped to 8..128; lantern_state/chain_state NOT imported: both stay on, owner 2026-11-25)");
         log.forEach(l -> System.out.println("  log: " + l));
 
         Path c = Files.createTempDirectory("iroh-anim-c");
@@ -179,11 +179,11 @@ public class AnimCoreTest {
         Files.writeString(c.resolve("fwa.json"), "{\"animation_render_distance\":\"32\",\"infinite_animation_render_distance\":\"64\",\"lantern_state\":\"false\",\"chain_state\":\"false\"}");
         Config cc = new Config();
         IrohOptions.load(cc, c);
-        check(cc.animDistance == 32 && !cc.animLantern && !cc.animChain, "existing iroh.json without animation keys: fwa.json imported (owner values: lantern/chain off)");
+        check(cc.animDistance == 32 && cc.animPermanentDistance == 64 && cc.animLantern && cc.animChain, "existing iroh.json without animation keys: fwa.json radii imported; the pack's lantern/chain false does not turn swinging off");
         Files.writeString(c.resolve("fwa.json"), "{\"lantern_state\":\"true\",\"animation_render_distance\":\"50\"}");
         Config cc2 = new Config();
         IrohOptions.load(cc2, c);
-        check(!cc2.animLantern && cc2.animDistance == 32, "import happens once: a later fwa.json change is ignored");
+        check(cc2.animLantern && cc2.animDistance == 32, "import happens once: a later fwa.json change is ignored");
 
         Path e = Files.createTempDirectory("iroh-anim-e");
         Files.writeString(e.resolve("iroh.json"), "{\"animLantern\": true, \"animDistance\": 40}");

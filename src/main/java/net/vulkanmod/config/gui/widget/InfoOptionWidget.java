@@ -15,7 +15,7 @@ public class InfoOptionWidget extends OptionWidget<InfoOption> {
 
     @Override
     public Component getName() {
-        return this.option != null ? this.option.getDisplayName() : super.getName();
+        return this.option.getName(); // follows the option's name supplier (TIER-0 context button)
     }
 
     @Override

@@ -101,6 +101,7 @@
     "texture.update.MLightTexture",
     "texture.update.MSpriteContents",
     "texture.update.MTextureManager",
+    "texture.update.TextureAtlasAnimatedM",
     "texture.MAbstractTexture",
     "texture.MTextureUtil",
 

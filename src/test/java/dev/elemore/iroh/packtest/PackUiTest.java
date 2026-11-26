@@ -3,7 +3,7 @@
 package dev.elemore.iroh.packtest;
 
 import dev.elemore.iroh.config.IrohOptions;
-import dev.elemore.iroh.config.RenderingLevel;
+import dev.elemore.iroh.tier.RenderTier;
 import dev.elemore.iroh.shaderpack.FrontEnd;
 import dev.elemore.iroh.shaderpack.OptionModel;
 import dev.elemore.iroh.shaderpack.PackCapability;
@@ -147,28 +147,50 @@ public final class PackUiTest {
         Path cfgDir = Files.createTempDirectory("iroh-uipacks-cfg");
         Config c1 = new Config();
         IrohOptions.load(c1, cfgDir);
-        check("select: level starts Off, no pack", c1.renderingLevel.equals("OFF") && c1.shaderPack.isEmpty());
-        check("select: a pack while Off switches to GLSL", PackSelection.select(c1, "Navidson") && c1.renderingLevel.equals("GLSL")
+        check("select: level starts Off, no pack", c1.renderTier.equals("OFF") && c1.shaderPack.isEmpty());
+        check("select: a pack while Off switches to GLSL", PackSelection.select(c1, "Navidson") && c1.renderTier.equals("GLSL")
                 && c1.shaderPack.equals("Navidson") && c1.shadersEnabled);
         IrohOptions.save();
         Config c2 = new Config();
         IrohOptions.load(c2, cfgDir);
-        check("select: pack and level persist in iroh.json", c2.shaderPack.equals("Navidson") && c2.renderingLevel.equals("GLSL")
-                && IrohOptions.RENDERING_LEVEL.get() == RenderingLevel.GLSL);
+        check("select: pack and level persist in iroh.json", c2.shaderPack.equals("Navidson") && c2.renderTier.equals("GLSL")
+                && IrohOptions.RENDER_TIER.get() == RenderTier.GLSL);
         Path dir = Paths.get("/x/shaderpacks");
         PackSelection.Plan p = PackSelection.plan(c2, dir);
         check("plan: GLSL + pack = enabled with the pack's path", p.enabled() && p.path().equals(dir.resolve("Navidson")));
         check("startup: the config starts the pack path", PackSelection.startupWanted(c2));
-        check("select: None while GLSL goes back to Off", PackSelection.select(c2, null) && c2.renderingLevel.equals("OFF") && c2.shaderPack.isEmpty() && !c2.shadersEnabled);
+        check("select: None while GLSL goes back to Off", PackSelection.select(c2, null) && c2.renderTier.equals("OFF") && c2.shaderPack.isEmpty() && !c2.shadersEnabled);
         check("plan: Off = disabled, no path", !PackSelection.plan(c2, dir).enabled() && PackSelection.plan(c2, dir).path() == null && !PackSelection.startupWanted(c2));
-        c2.renderingLevel = "MEDIUM";
+        c2.renderTier = "MEDIUM";
         c2.shaderPack = "Navidson";
         check("plan: a ray traced level keeps the pack path off", !PackSelection.plan(c2, dir).enabled() && !PackSelection.startupWanted(c2));
-        check("select: a pack on a ray traced level keeps the level", !PackSelection.select(c2, "Other") && c2.renderingLevel.equals("MEDIUM"));
+        check("select: a pack on a ray traced level keeps the level", !PackSelection.select(c2, "Other") && c2.renderTier.equals("MEDIUM"));
         check("startup: no config (offline tool) = no", !PackSelection.startupWanted(null) && !PackSelection.startupWantedFromGame());
-        check("level: only Off / GLSL show the shader pack menu", RenderingLevel.OFF.shaderPackMenu() && RenderingLevel.GLSL.shaderPackMenu()
-                && !RenderingLevel.LOW.shaderPackMenu() && !RenderingLevel.MEDIUM.shaderPackMenu() && !RenderingLevel.HIGH.shaderPackMenu());
-        check("level: parse is forgiving", RenderingLevel.parse("high") == RenderingLevel.HIGH && RenderingLevel.parse("junk") == RenderingLevel.OFF && RenderingLevel.parse(null) == RenderingLevel.OFF);
+        check("tier: only Off / GLSL show the Shader Settings (pack) button, the own-shader tiers Advanced Options",
+                !RenderTier.OFF.advancedOptionsButton() && !RenderTier.GLSL.advancedOptionsButton()
+                        && RenderTier.NO_RT.advancedOptionsButton() && RenderTier.LOW.advancedOptionsButton() && RenderTier.CRAZY.advancedOptionsButton());
+        check("tier: parse is forgiving", RenderTier.parse("high") == RenderTier.HIGH && RenderTier.parse("junk") == null && RenderTier.parse("No-RT") == RenderTier.NO_RT);
+        // LOD-SYNC3: RenderTier is the one setting; RenderingLevel and its second context button are gone
+        check("tier: a saved GLSL tier with a selected pack starts the pack at launch (no other switch needed)", startupFor("GLSL", "Navidson")
+                && !startupFor("OFF", "Navidson") && !startupFor("NO_RT", "Navidson") && !startupFor("HIGH", "Navidson") && !startupFor("GLSL", ""));
+        check("tier: select keeps every tier but Off / GLSL", keepsTier("NO_RT") && keepsTier("LOW") && keepsTier("CRAZY"));
+        Path oldDir = Files.createTempDirectory("iroh-uipacks-old");
+        Files.writeString(oldDir.resolve("iroh.json"), "{\"version\": 1, \"renderingLevel\": \"GLSL\", \"shaderPack\": \"Navidson\", \"shadersEnabled\": true}");
+        Config c4 = new Config();
+        IrohOptions.load(c4, oldDir);
+        check("tier: a saved UI-PACKS renderingLevel GLSL + pack migrates to renderTier GLSL and still starts the pack at launch",
+                c4.renderTier.equals("GLSL") && PackSelection.startupWanted(c4));
+        String opt = Files.readString(Path.of("src/main/java/net/vulkanmod/config/option/Options.java"));
+        String io = Files.readString(Path.of("src/main/java/dev/elemore/iroh/config/IrohOptions.java"));
+        String ts = Files.readString(Path.of("src/main/java/dev/elemore/iroh/ui/TierScreens.java"));
+        check("one context button: Options builds only the tier button; no RenderingLevel row or second button remain",
+                opt.contains("tierButton(tier)") && !opt.contains("RENDERING_LEVEL") && !opt.contains("openContextScreen") && !opt.contains("contextButtonKey")
+                        && !io.contains("RENDERING_LEVEL") && !Files.exists(Path.of("src/main/java/dev/elemore/iroh/config/RenderingLevel.java"))
+                        && !Files.exists(Path.of("src/main/java/dev/elemore/iroh/ui/packs/RtAdvancedScreen.java")));
+        check("Shader Settings is UI-PACKS' ShaderPackScreen; Advanced Options stays TIER-0's placeholder",
+                ts.contains("new dev.elemore.iroh.ui.packs.ShaderPackScreen(parent)") && ts.contains("ADVANCED_SECTIONS") && ts.contains("Placeholder(Component.translatable(\"iroh.shaders.advancedOptions\")"));
+        check("a tier switch to / from GLSL drives the pack path through PackSelection.apply (the selected pack, not a bare enable)",
+                io.contains("PackSelection.apply(config,") && !io.contains("PackRuntime.setEnabled(on)"));
         // apply: the runtime switches. Off pushes "off" (the offline answer is ok: no pack runtime exists), the path switch is untouched
         dev.elemore.iroh.shaderpack.runtime.PackSwitches.registerAll();
         String before = dev.elemore.iroh.debug.DebugSwitches.getOr(dev.elemore.iroh.shaderpack.runtime.PackSwitches.PATH, "");
@@ -182,6 +204,19 @@ public final class PackUiTest {
         c3.shaderPack = "Navidson";
         c3.shadersEnabled = true;
         check("startup: an Iris-migrated shaderPack alone does not start the pack path (level Off)", !PackSelection.startupWanted(c3));
+    }
+
+    private static boolean startupFor(String tier, String pack) {
+        Config c = new Config();
+        c.renderTier = tier;
+        c.shaderPack = pack;
+        return PackSelection.startupWanted(c);
+    }
+
+    private static boolean keepsTier(String tier) {
+        Config c = new Config();
+        c.renderTier = tier;
+        return !PackSelection.select(c, "Other") && c.renderTier.equals(tier) && !PackSelection.select(c, null) && c.renderTier.equals(tier);
     }
 
     // ---- add pack ----

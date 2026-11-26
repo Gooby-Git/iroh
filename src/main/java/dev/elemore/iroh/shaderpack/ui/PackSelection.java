@@ -1,6 +1,6 @@
 package dev.elemore.iroh.shaderpack.ui;
 
-import dev.elemore.iroh.config.RenderingLevel;
+import dev.elemore.iroh.tier.RenderTier;
 import net.vulkanmod.config.Config;
 
 import java.io.IOException;
@@ -12,8 +12,8 @@ import java.util.Locale;
 import java.util.stream.Stream;
 
 /**
- * UI-PACKS: the selected shader pack and what it means for the rendering level, in Iroh's config
- * ({@code config/iroh.json}: {@code shaderPack}, {@code shadersEnabled}, {@code renderingLevel}); and how a selection
+ * UI-PACKS: the selected shader pack and what it means for the render tier (RenderTier is the one setting), in Iroh's config
+ * ({@code config/iroh.json}: {@code shaderPack}, {@code shadersEnabled}, {@code renderTier}); and how a selection
  * reaches the existing pack runtime (the {@code iroh.pack.path} and {@code iroh.pack.enabled} switches whose handlers
  * reload / enable / disable on the render thread). {@link #select} and {@link #plan} are pure and unit-tested;
  * {@link #apply} is the one call that touches the runtime.
@@ -21,41 +21,46 @@ import java.util.stream.Stream;
 public final class PackSelection {
     private PackSelection() {}
 
+    /** the saved tier ("" / unknown = OFF: IrohOptions.load migrates the old keys before anything reads this) */
+    static RenderTier tierOf(Config cfg) {
+        RenderTier t = RenderTier.parse(cfg.renderTier);
+        return t == null ? RenderTier.OFF : t;
+    }
+
     /** what the runtime switches must read after a selection: the pack folder (null = none) and the on/off state */
     public record Plan(Path path, boolean enabled) {}
 
     /**
-     * Sets the selection in {@code cfg}: a pack while the level is Off switches to GLSL; None while GLSL switches
-     * back to Off; the ray traced levels keep their level (the pack path is not used there).
+     * Sets the selection in {@code cfg}: a pack while the tier is Off switches to GLSL; None while GLSL switches
+     * back to Off; every other tier keeps its tier (the pack path is not used there).
      *
-     * @return true when the rendering level changed
+     * @return true when the render tier changed
      */
     public static boolean select(Config cfg, String packId) {
-        RenderingLevel before = RenderingLevel.parse(cfg.renderingLevel);
-        RenderingLevel after = before;
+        RenderTier before = tierOf(cfg);
+        RenderTier after = before;
         boolean none = packId == null || packId.isBlank();
         cfg.shaderPack = none ? "" : packId;
         cfg.shadersEnabled = !none;
-        if (!none && before == RenderingLevel.OFF)
-            after = RenderingLevel.GLSL;
-        else if (none && before == RenderingLevel.GLSL)
-            after = RenderingLevel.OFF;
-        cfg.renderingLevel = after.name();
+        if (!none && before == RenderTier.OFF)
+            after = RenderTier.GLSL;
+        else if (none && before == RenderTier.GLSL)
+            after = RenderTier.OFF;
+        cfg.renderTier = after.name();
         return after != before;
     }
 
-    /** the runtime state the config asks for: the pack path is on only at level GLSL with a pack chosen */
+    /** the runtime state the config asks for: the pack path is on only at tier GLSL with a pack chosen */
     public static Plan plan(Config cfg, Path packsDir) {
-        RenderingLevel l = RenderingLevel.parse(cfg.renderingLevel);
         boolean has = cfg.shaderPack != null && !cfg.shaderPack.isBlank();
-        if (l != RenderingLevel.GLSL || !has)
+        if (tierOf(cfg) != RenderTier.GLSL || !has)
             return new Plan(null, false);
         return new Plan(packsDir.resolve(cfg.shaderPack), true);
     }
 
     /** at launch: should the config start the pack path (the -Diroh.pack.enabled property still wins) */
     public static boolean startupWanted(Config cfg) {
-        return cfg != null && RenderingLevel.parse(cfg.renderingLevel) == RenderingLevel.GLSL
+        return cfg != null && tierOf(cfg) == RenderTier.GLSL
                 && cfg.shaderPack != null && !cfg.shaderPack.isBlank();
     }
 

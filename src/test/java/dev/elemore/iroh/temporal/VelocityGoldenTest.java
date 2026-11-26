@@ -442,6 +442,40 @@ public final class VelocityGoldenTest {
         }
         check("voxel (phase): clouds / weather pixels take band B reactive and T&C", rwB < 0.01 && twB < 0.01);
         check("voxel (phase): translucent terrain stays band A", rwA < 0.01);
+
+        // 4e/4f. FSR-Q7b animated-sprite marker: the voxel terrain variant writes alpha byte 1 into the colour, the opaque copy
+        // carries it. A "lava" rectangle (opaque = final colour, so no colour difference) plus every sky pixel and the hand block
+        // get the marker; only lava may take the sprite class, and only with F_SPRITE (sprites = the variant drew this frame).
+        boolean[] lava = new boolean[W * H];
+        int nLava = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int i = y * W + x;
+                lava[i] = x >= 30 && x < 38 && y >= 30 && y < 46 && !isHand[i] && !onBox[i] && depth[i] < 0.9999f;
+                if (lava[i]) nLava++;
+                if (lava[i] || isHand[i] || depth[i] >= 0.9999f)
+                    ocUp.map().putInt(i * 4, (ocUp.map().getInt(i * 4) & 0x00FFFFFF) | (dev.elemore.iroh.upscale.VoxelMask.SPRITE_ALPHA << 24));
+            }
+        upload(ocImg, ocUp);
+        f.sprites = false;
+        run(vp, f, true, true);
+        double lavaOff = 0;
+        for (int i = 0; i < W * H; i++) if (lava[i]) lavaOff = Math.max(lavaOff, Math.max(r8(rOut, i), r8(tOut, i)));
+        check("sprite marker without F_SPRITE (variant not drawn): lava pixels unchanged, reactive 0 and T&C 0 (" + nLava + " px)", nLava >= 30 && lavaOff == 0);
+        f.sprites = true;
+        run(vp, f, true, true);
+        double dLava = 0, skyMax = 0, otherMax = 0;
+        boolean handOk = true;
+        for (int i = 0; i < W * H; i++) {
+            if (lava[i]) dLava = Math.max(dLava, Math.max(Math.abs(r8(rOut, i) - vp0.spriteReactive()), Math.abs(r8(tOut, i) - vp0.spriteTc())));
+            else if (isHand[i]) handOk &= r8(rOut, i) == 0 && Math.abs(r8(tOut, i) - f.tcHand) < 0.01f;
+            else if (depth[i] >= 0.9999f && !particles[i]) skyMax = Math.max(skyMax, Math.max(r8(rOut, i), r8(tOut, i)));
+            else if (!particles[i] && !water[i] && !weather[i] && !onBox[i]) otherMax = Math.max(otherMax, Math.max(r8(rOut, i), r8(tOut, i)));
+        }
+        check("F_SPRITE: lava pixels take the sprite class (reactive " + vp0.spriteReactive() + ", T&C " + vp0.spriteTc() + ")", dLava < 0.01);
+        check("F_SPRITE: marked sky and marked hand pixels do not (sky max " + skyMax + ")", skyMax == 0 && handOk);
+        check("F_SPRITE: unmarked opaque pixels unchanged (max " + otherMax + ")", otherMax == 0);
+        f.sprites = false;
         f.voxel = false;
 
         // 5. static camera: debug view black everywhere (Proctor U3 offline analogue)
