@@ -1,5 +1,5 @@
 // libiroh_fsr: JNI shim between dev.elemore.iroh.upscale.fsr.FsrNative and AMD FidelityFX SDK v1.1.4 (MIT, patched, see
-// THIRD_PARTY.md): FSR 3.1 upscaler on the SDK's Vulkan backend. Written for Iroh (LGPL-3.0-only); links AMD's MIT code.
+// THIRD_PARTY.md): FSR 3.1 upscaler on the SDK's Vulkan backend. Written for Iroh (GPL-3.0-only); links AMD's MIT code.
 //
 // THREAD RULE: one context is used by ONE thread at a time (the render thread, while it records the frame's command
 // buffer). No call locks internally except the global message queue. create/destroy only with the GPU idle for that

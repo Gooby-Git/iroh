@@ -26,6 +26,8 @@ public class CompileResult {
 
     /** FWA-3: the block-animation mask this build used (null = none hidden); the overlay hands over when it lands */
     public long[] animMask;
+    /** FWA-6: the permanent animation layer's candidates of this build (null: none, or the layer collects nothing) */
+    public dev.elemore.iroh.anim.inst.InstScan animInst;
 
     /** RQ-HOLES-b: where the section was when the task that built this result was created. */
     private final int originX, originY, originZ;

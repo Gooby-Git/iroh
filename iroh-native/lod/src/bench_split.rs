@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! Timing split for the store's hot paths: `cargo test --release bench_split -- --ignored --nocapture`.
 #[cfg(test)]

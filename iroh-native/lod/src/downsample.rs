@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! `Downsampler`: one level-(L+1) section from the eight level-L sections under it (DESIGN.md section 4).
 //! Bit-identical to the Java version (and so to the GPU shader); `NativeParityTest` checks it.

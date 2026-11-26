@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 // Real block textures on LOD faces (DESIGN.md rev 4). Each face samples its block's sprite from the block atlas,
 // tiled once per block from world coordinates, so a merged quad or a coarse 2/4/8-block cell still shows the texture

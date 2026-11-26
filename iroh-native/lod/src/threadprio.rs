@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! Calling-thread scheduling priority for the LOD worker threads (Java thread priorities are no-ops on Linux).
 //! No dependencies: libc / kernel32 symbols are declared directly. Levels: 0 normal, 1 low, 2 idle.

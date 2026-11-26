@@ -125,6 +125,7 @@ public class WorldRenderer {
             return INSTANCE;
         INSTANCE = new WorldRenderer(renderBuffers);
         dev.elemore.iroh.anim.render.AnimRenderer.install(); // FWA-3: the block-animation overlay goes live
+        dev.elemore.iroh.anim.inst.InstLayer.install(); // FWA-6: swinging chains / lanterns
         return INSTANCE;
     }
 
@@ -235,6 +236,9 @@ public class WorldRenderer {
         // FWA-3: block animations advance and write this frame's overlay (one plain field read while none is alive)
         if (dev.elemore.iroh.anim.render.AnimRenderer.live)
             dev.elemore.iroh.anim.render.AnimRenderer.frame();
+        // FWA-6: permanent layer: settings / radius / parameter refresh (a few field reads when idle, no allocation)
+        if (dev.elemore.iroh.anim.inst.InstLayer.armed)
+            dev.elemore.iroh.anim.inst.InstLayer.frame(this.cameraPos.x, this.cameraPos.y, this.cameraPos.z);
 
         this.minecraft.getProfiler().pop();
         profiler.pop();
@@ -338,6 +342,7 @@ public class WorldRenderer {
     public void allChanged() {
         if (this.level != null) {
             this.level.clearTintCaches();
+            dev.elemore.iroh.anim.inst.InstLayer.reset(); // FWA-6: the new grid's builds report again; models follow resource reloads
 
             this.renderRegionCache.clear();
             this.taskDispatcher.createThreads(Initializer.CONFIG.builderThreads);
@@ -385,6 +390,7 @@ public class WorldRenderer {
 
 //        this.entityRenderDispatcher.setLevel(level);
         dev.elemore.iroh.anim.render.AnimRenderer.reset(); // FWA-3: no animation or hidden block survives a world change
+        dev.elemore.iroh.anim.inst.InstLayer.reset(); // FWA-6
         if (level == null) dev.elemore.iroh.gpu.game.GpuLifecycle.worldUnloaded(); // api 4: owner dies = Iroh frees
         this.level = level;
         ChunkStatusMap.createInstance(renderDistance);
@@ -1274,6 +1280,9 @@ public class WorldRenderer {
             // FWA-3: animated blocks of this layer, drawn with the same terrain program right after the static terrain
             if (dev.elemore.iroh.anim.render.AnimRenderer.drawPending)
                 dev.elemore.iroh.anim.render.AnimRenderer.drawLayer(terrainRenderType, camX, camY, camZ);
+            // FWA-6: swinging chains / lanterns of this layer (instanced, visible sections only)
+            if (dev.elemore.iroh.anim.inst.InstLayer.live)
+                dev.elemore.iroh.anim.inst.InstLayer.drawLayer(terrainRenderType, camX, camY, camZ);
         }
 
         if (terrainRenderType == TerrainRenderType.CUTOUT || terrainRenderType == TerrainRenderType.TRIPWIRE) {
@@ -1430,6 +1439,24 @@ public class WorldRenderer {
     public void animRemesh(int x, int y, int z) {
         if (this.sectionGrid != null)
             this.sectionGrid.setDirtyAnim(x, y, z);
+    }
+
+    /**
+     * FWA-6: the permanent animation layer changed a section's mask: an ORDINARY rebuild (not important: the old mesh and
+     * its instance list stay consistent until it lands, so no frame waits for it and the rebuild budget applies)
+     */
+    public void animRemeshLazy(int x, int y, int z) {
+        if (this.sectionGrid != null)
+            this.sectionGrid.setDirty(x, y, z, false);
+    }
+
+    /** FWA-6: the permanent animation layer was switched on in a running world: every section rebuilds (old meshes stay until then) */
+    public void animRemeshAll() {
+        if (this.sectionGrid == null)
+            return;
+        for (RenderSection s : this.sectionGrid.sections)
+            if (s != null)
+                s.setDirty(false);
     }
 
     /**

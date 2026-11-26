@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! `Hidden`: storage-only normalisation of cells no mesh can show (solid on all six sides inside the section).
 //! Those become the section's most common hidden block, light zero, biome kept. Same result as the Java pass.

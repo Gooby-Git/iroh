@@ -284,8 +284,8 @@ public abstract class Options {
         InfoOption fork = info("about.fork", () -> Component.translatable("iroh.about.fork.value"));
         InfoOption upstream = info("about.upstream", () -> Component.literal("https://github.com/xCollateral/VulkanMod"))
                 .setOnClick(() -> Util.getPlatform().openUri("https://github.com/xCollateral/VulkanMod"));
-        InfoOption licence = info("about.licence", () -> Component.literal("LGPL-3.0-only"))
-                .setOnClick(() -> Util.getPlatform().openUri("https://www.gnu.org/licenses/lgpl-3.0.html"));
+        InfoOption licence = info("about.licence", () -> Component.literal("GPL-3.0-only"))
+                .setOnClick(() -> Util.getPlatform().openUri("https://www.gnu.org/licenses/gpl-3.0.html"));
 
         CapabilityReport r = CapabilityReport.get();
         List<Option<?>> caps = new ArrayList<>();

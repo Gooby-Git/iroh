@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 // Vulkan port (Iroh api 4, VkShaderSource): the loaded-chunk mask and the section fade as storage buffers, since api 4 v1
 // binds 2D colour/depth textures only. Same contents as the GL textures (LoadedChunks), same lookups.

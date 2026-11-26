@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Reader of Vista's recorded seed batch (owner code: com.vista.seed.SeedBatch, read part).
 
 package dev.elemore.iroh.lod.render;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! JNI entry points for `dev.elemore.iroh.lod.nat.LodNative`. Calls are per section, per chunk or per batch, never per block.
 //! IO errors become `java.io.IOException`, panics `java.lang.IllegalStateException`; nothing unwinds into the JVM.

@@ -2,7 +2,7 @@
 // NRD makes NO graphics-API calls: this shim only creates the instance, hands the settings over and serialises what NRD
 // returns (instance description, SPIR-V pointers, compute dispatch lists) into plain little-endian int32 blobs that the
 // Java executor turns into Vulkan objects and dispatches. NVIDIA RTX SDKs licence applies to the NRD part (THIRD_PARTY.md,
-// docs/P6-PLAN.md): this file itself is Iroh's, LGPL-3.0-only.
+// docs/P6-PLAN.md): this file itself is Iroh's, GPL-3.0-only.
 //
 // THREAD RULE: one instance is driven by one thread (the render thread). Returned direct buffers stay valid until the next
 // call that returns the same kind of buffer for that instance, or destroy(). Static functions are pure.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! Chunk ingest: one chunk, handed over as a single byte buffer, becomes edits to the level-0 sections it covers.
 //! Java only copies the chunk's palette indices, light nibbles and biome ids; cells, hidden-cell normalisation, hashing,

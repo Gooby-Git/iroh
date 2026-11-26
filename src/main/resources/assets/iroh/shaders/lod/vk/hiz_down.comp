@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 #version 460
 // Vulkan port of hiz_down.comp: one pyramid step in the float buffer (each texel keeps the FARTHEST of the texels under

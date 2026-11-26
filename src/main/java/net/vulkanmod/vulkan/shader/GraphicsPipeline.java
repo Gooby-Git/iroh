@@ -48,7 +48,7 @@ public class GraphicsPipeline extends Pipeline {
         this.pushConstants = builder.pushConstants;
         this.vertexFormat = builder.vertexFormat;
 
-        this.vertexInputDescription = new VertexInputDescription(this.vertexFormat, inputLocations(builder.vertShaderSPIRV));
+        this.vertexInputDescription = new VertexInputDescription(this.vertexFormat, inputLocations(builder.vertShaderSPIRV), builder.instanceUvec4);
 
         createDescriptorSetLayout();
         createPipelineLayout();
@@ -356,9 +356,25 @@ public class GraphicsPipeline extends Pipeline {
         final VkVertexInputAttributeDescription.Buffer attributeDescriptions;
         final VkVertexInputBindingDescription.Buffer bindingDescriptions;
 
-        VertexInputDescription(VertexFormat vertexFormat, long consumedLocations) {
-            this.bindingDescriptions = getBindingDescription(vertexFormat);
-            this.attributeDescriptions = dropUnconsumed(getAttributeDescriptions(vertexFormat), consumedLocations);
+        VertexInputDescription(VertexFormat vertexFormat, long consumedLocations, int instanceUvec4) {
+            this.bindingDescriptions = getBindingDescription(vertexFormat, instanceUvec4);
+            this.attributeDescriptions = dropUnconsumed(withInstanceInput(getAttributeDescriptions(vertexFormat),
+                    vertexFormat.getElements().size(), instanceUvec4), consumedLocations);
+        }
+
+        /** Iroh FWA-6: the per-instance uvec4 attributes (binding 1) after the vertex format's locations */
+        private static VkVertexInputAttributeDescription.Buffer withInstanceInput(VkVertexInputAttributeDescription.Buffer all, int firstLocation, int n) {
+            if (n <= 0)
+                return all;
+            VkVertexInputAttributeDescription.Buffer out = VkVertexInputAttributeDescription.calloc(all.remaining() + n);
+            for (int i = 0; i < all.remaining(); i++) {
+                VkVertexInputAttributeDescription d = all.get(i);
+                out.get(i).binding(d.binding()).location(d.location()).format(d.format()).offset(d.offset());
+            }
+            for (int i = 0; i < n; i++)
+                out.get(all.remaining() + i).binding(1).location(firstLocation + i).format(VK_FORMAT_R32G32B32A32_UINT).offset(16 * i);
+            MemoryUtil.memFree(all);
+            return out.rewind();
         }
 
         /**
@@ -404,12 +420,14 @@ public class GraphicsPipeline extends Pipeline {
         }
     }
 
-    private static VkVertexInputBindingDescription.Buffer getBindingDescription(VertexFormat vertexFormat) {
-        VkVertexInputBindingDescription.Buffer bindingDescription = VkVertexInputBindingDescription.calloc(1);
+    private static VkVertexInputBindingDescription.Buffer getBindingDescription(VertexFormat vertexFormat, int instanceUvec4) {
+        VkVertexInputBindingDescription.Buffer bindingDescription = VkVertexInputBindingDescription.calloc(instanceUvec4 > 0 ? 2 : 1);
 
-        bindingDescription.binding(0);
-        bindingDescription.stride(vertexFormat.getVertexSize());
-        bindingDescription.inputRate(VK_VERTEX_INPUT_RATE_VERTEX);
+        bindingDescription.get(0).binding(0);
+        bindingDescription.get(0).stride(vertexFormat.getVertexSize());
+        bindingDescription.get(0).inputRate(VK_VERTEX_INPUT_RATE_VERTEX);
+        if (instanceUvec4 > 0) // Iroh FWA-6: per-instance records
+            bindingDescription.get(1).binding(1).stride(16 * instanceUvec4).inputRate(VK_VERTEX_INPUT_RATE_INSTANCE);
 
         return bindingDescription;
     }

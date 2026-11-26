@@ -1,6 +1,6 @@
 #version 460
 // P5-1 final stage at DISPLAY resolution, after the upscaler: exposure, tone map, saturation, then the owner's thematic
-// grade NvElementGrade (Navidson lib/navidson/elemental.glsl, LGPL grant: region constants and formula are the owner's).
+// grade NvElementGrade (Navidson lib/navidson/elemental.glsl, owner licence grant, now GPL-3.0-only: region constants and formula are the owner's).
 // The tone curve is Iroh's own: the generic "x^a / (x^(a d) b + c)" form published by T. Lottes (GDC 2016, "Advanced
 // Techniques and Optimization of HDR Color Pipelines"), with Iroh's parameters (not Complementary's). Out: display sRGB.
 layout(local_size_x = 64) in;

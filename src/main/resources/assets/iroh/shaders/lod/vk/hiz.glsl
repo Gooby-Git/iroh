@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 // Vulkan port (Iroh api 4, VkShaderSource): the depth pyramid as a float buffer, level after level (api 4 v1 has no
 // storage images or mip views). hizDim[L] = (width, height, first texel of level L); same reduction as the GL mips.

@@ -2,9 +2,9 @@
 // atmosphere the CPU reference models. Contents and provenance:
 //  - lookSky: OWN analytic sky (zenith/horizon gradient, sunset band, Henyey-Greenstein 1941 forward glare, hashed stars).
 //    Its colours arrive in the frame block already multiplied in Java by the owner's Navidson multipliers
-//    (NV_FANTASY_SKY / NV_FANTASY_SUNSET / NV_NIGHT_SKY, owner constants under the 2026-11-15 LGPL grant). No
+//    (NV_FANTASY_SKY / NV_FANTASY_SUNSET / NV_NIGHT_SKY, owner constants under the 2026-11-15 owner licence grant, now GPL-3.0-only). No
 //    Complementary code or constants (knowledge/navidson.md section 1).
-//  - mountainFog: the owner's NvMountainFog formula (lib/navidson, LGPL grant), with Iroh's own value noise in place of
+//  - mountainFog: the owner's NvMountainFog formula (lib/navidson, owner licence grant, now GPL-3.0-only), with Iroh's own value noise in place of
 //    the pack's noise texture.
 //  - waveNormal: own sum of directional sines (analytic gradient), for water reflection and refraction.
 //  - cloudShadow: the Tempest cloud-shadow HOOK (stub: procedural cover; in game it becomes a lookup of Tempest's
@@ -60,7 +60,7 @@ vec3 lookSky(vec3 d) {
     return max(c, vec3(0.0));
 }
 
-/** Owner's NvMountainFog (Navidson lib, LGPL grant): world-anchored mist banks + distance haze; o = camera, p = point. */
+/** Owner's NvMountainFog (Navidson lib, owner licence grant, now GPL-3.0-only): world-anchored mist banks + distance haze; o = camera, p = point. */
 float mountainFog(vec3 o, vec3 p, float viewDist) {
     if (fr.mfog0.w <= 0.0 && fr.mfog1.y <= 0.0) return 0.0;
     float A = fr.mfog0.x, H = fr.mfog0.y, P = fr.mfog1.x, t = fr.skyDown.w;

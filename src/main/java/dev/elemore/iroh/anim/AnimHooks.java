@@ -27,6 +27,7 @@ public final class AnimHooks {
 
     public static void onBlockUpdated(BlockPos pos, BlockState oldState, BlockState newState) {
         if (!AnimRuntime.active() || oldState == newState) return;
+        dev.elemore.iroh.anim.inst.InstLayer.blockChanged(pos, oldState, newState); // FWA-6: swinging chains / lanterns
         AnimSink out = sink;
         if (out == null) return;
         AnimState o = toState(oldState), n = toState(newState);

@@ -79,6 +79,12 @@ public class RenderRegion implements BlockAndTintGetter, RenderAttachedBlockView
         this.blendRadius = Minecraft.getInstance().options.biomeBlendRadius().get();
     }
 
+    /** FWA-6: the palette of the region's own (centre) section may hold a state matching {@code p} (false: certainly not) */
+    public boolean centreMaybeHas(java.util.function.Predicate<BlockState> p) {
+        PalettedContainer<BlockState> c = this.blockDataContainers[getSectionIdx(1, 1, 1)];
+        return c != null && c.maybeHas(p);
+    }
+
     public void loadBlockStates(BlockState[] scratch) {
         this.blockData = scratch.length == BLOCK_COUNT ? scratch : new BlockState[BLOCK_COUNT];
         Arrays.fill(blockData, Blocks.AIR.defaultBlockState());

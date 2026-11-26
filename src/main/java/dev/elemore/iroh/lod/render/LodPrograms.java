@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's VkPrograms (owner code), relicensed into Iroh (card VL-6).
 
 package dev.elemore.iroh.lod.render;

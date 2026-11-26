@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Vista's Coverage (owner code) copied UNCHANGED but for names as a TEST reference for
 // the frame check; the production hand-off is card VL-7's lod/render/Coverage.
 

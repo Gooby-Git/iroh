@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! Cells, sections and keys: the same words and layouts as `com.vista.data` (DESIGN.md section 4).
 //! A cell is bits 0-15 block id, 16-19 sky light, 20-23 block light, 24-31 biome. The GPU reads these words,

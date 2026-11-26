@@ -1,15 +1,20 @@
 Iroh
 ====
-Iroh is a fork of VulkanMod, used under the GNU Lesser General Public License v3.0.
+Iroh as a whole is licensed under the GNU General Public License v3.0 only (GPL-3.0-only; full text in LICENSE).
+Iroh-authored code is GPL-3.0-only. So is the code the owner relicensed to Iroh (Navidson-derived shader code: colour grade,
+mountain fog, sky constants; and the Vista LOD crate and renderer where present); the owner's earlier LGPL grant of 2026-11-15
+is superseded by GPL-3.0-only (owner decision 2026-11-26).
 
-Base: VulkanMod, Copyright (c) xCollateral and contributors
-      https://github.com/xCollateral/VulkanMod
-      Forked from tag 0.5.5 (commit f23855f2675f1efb52fb8aa2c26bc23dccfb5543), Minecraft 1.21.1.
-      Upstream Java packages (net.vulkanmod.*) are kept so upstream changes merge cleanly.
-      New Iroh code lives under dev.elemore.iroh.
+Base: VulkanMod (https://github.com/xCollateral/VulkanMod), Copyright (c) xCollateral and contributors, is licensed under the
+GNU Lesser General Public License v3.0. It is used under LGPL-3.0 and conveyed here under GPL-3.0 with the LGPL additional
+permissions removed (GPLv3 section 7). VulkanMod's original LGPL text is kept in licenses/LGPL-3.0-VulkanMod.txt. Other LGPL-3.0
+code named below (Vitrail, Iris-derived, Caustica) is conveyed the same way; copyright notices are kept.
+Forked from tag 0.5.5 (commit f23855f2675f1efb52fb8aa2c26bc23dccfb5543), Minecraft 1.21.1.
+Upstream Java packages (net.vulkanmod.*) are kept so upstream changes merge cleanly.
+New Iroh code lives under dev.elemore.iroh.
 
-The full licence text is in LICENSE. Files copied from other projects are listed below
-with their source and licence, added in the same commit that copies them.
+The full licence text is in LICENSE (GPL-3.0) and licenses/ (third-party texts). Files copied from other projects are listed below
+with their source and licence as received, added in the same commit that copies them. Third-party file headers are kept as received.
 
 AMD FidelityFX SDK v1.1.4 (MIT), compiled into the optional native library iroh-native/ (libiroh_fsr): see THIRD_PARTY.md
   for the licence text, the pinned commit and the modifications (iroh-native/fsr/patches/ffx-1.1.4-iroh.patch). The SDK
@@ -27,7 +32,7 @@ NVIDIA NRD v4.18.0 (NVIDIA RTX SDKs licence, proprietary): only built locally on
   this repository or the default jar. See THIRD_PARTY.md for what a redistributor of the built component must add. No NVIDIA source is
   distributed by this project.
 
-Vista's native crate (owner code, relicensed LGPL-3.0-only into Iroh by its owner), iroh-native/lod (crate iroh-lod, VL-1):
+Vista's native crate (owner code, relicensed into Iroh by its owner, GPL-3.0-only since 2026-11-26), iroh-native/lod (crate iroh-lod, VL-1):
   src/*.rs: section codec, hashes, hidden-cell pass, downsampling, pack-file store, thread priority. Each file carries an
   SPDX header.
   Crates linked: jni 0.21 (MIT OR Apache-2.0), libdeflater 1.22 with libdeflate (Apache-2.0 for the binding, MIT for libdeflate),
@@ -38,13 +43,13 @@ Vista's native crate (owner code, relicensed LGPL-3.0-only into Iroh by its owne
   com.badgerson.larion.density_function_types). They are NOT part of the public Iroh repository's default artifacts: the public
   build (build-lod.sh without --seed; build-windows.sh always) contains none of them and the Java side uses its own seed path.
 
-Vista's Vulkan LOD renderer and shaders (owner code, relicensed LGPL-3.0-only into Iroh by its owner; VL-6):
+Vista's Vulkan LOD renderer and shaders (owner code, relicensed into Iroh by its owner, GPL-3.0-only since 2026-11-26; VL-6):
   src/main/java/dev/elemore/iroh/lod/render/ (LodRenderer from com.vista.vk.VkLods, LodSlots, LodShaderSource, LodPrograms,
   LodDriver, LodSession, LodView, Materials, TintProbe) and src/main/resources/assets/iroh/shaders/lod/ (Vista's GLSL files).
   Modified for Iroh: Iroh's gpu layer instead of the api-4 facade, chunked voxel heap addressing, mapped staging uploads,
   tsort shared-memory packing, read-only graphics-stage buffers. Each file carries an SPDX header.
 
-Navidson's LOD vertex decode (owner code, licensed to Iroh under LGPL-3.0-only by its owner, DECISIONS "Navidson licence
+Navidson's LOD vertex decode (owner code, licensed to Iroh by its owner, GPL-3.0-only since 2026-11-26, DECISIONS "Navidson licence
 grant"; VL-9):
   src/main/java/dev/elemore/iroh/shaderpack/LodPull.java generates the dh_* vertex front end from the quad decode and material
   classes of Navidson's lib/vista/vertex.glsl and Iroh's assets/iroh/shaders/lod/lod.vsh. The Distant Horizons-style program

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! One Vista pack file (`PackFile.java`): 16 x 16 columns x 32 sections at one level. Same bytes on disk.
 //!

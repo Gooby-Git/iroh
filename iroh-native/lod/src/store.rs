@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista's native crate (owner code), relicensed into Iroh.
 //! `VistaStore`: all sections of one dimension, `<root>/L<level>/<rx>.<rz>.vpk`, with a small LRU of open files.
 //! Block and biome name tables stay in Java (they hold Minecraft names); only the block classes are mirrored here.

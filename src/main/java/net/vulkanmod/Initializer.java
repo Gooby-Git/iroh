@@ -26,7 +26,7 @@ public class Initializer implements ClientModInitializer {
 				.getMetadata()
 				.getVersion().getFriendlyString();
 
-		LOGGER.info("== Iroh {} (a fork of VulkanMod by xCollateral, LGPL-3.0-only) ==", VERSION);
+		LOGGER.info("== Iroh {} (a fork of VulkanMod by xCollateral; Iroh is GPL-3.0-only) ==", VERSION);
 
 		Platform.init();
 		// Iroh P1-2: GL safety net (installed when LWJGL's GL class initialises; idempotent; after Platform.init so

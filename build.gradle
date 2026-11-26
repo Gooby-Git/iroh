@@ -118,9 +118,11 @@ def irohNatives = file('iroh-native/natives')
 jar {
 	if (irohNatives.exists()) from(irohNatives) { into 'natives' }
 	from("THIRD_PARTY.md") { into 'META-INF/iroh' }
-	from("LICENSE") {
-		rename { "${it}_${project.base.archivesName.get()}"}
-	}
+	// GPL-3.0 text as the jar's LICENSE (root and META-INF), third-party licence texts under licenses/, NOTICE at the root
+	from("LICENSE")
+	from("LICENSE") { into 'META-INF'; rename { "${it}_${project.base.archivesName.get()}" } }
+	from("NOTICE")
+	from("licenses") { into 'licenses' }
 }
 
 // configure the maven publication
@@ -460,6 +462,17 @@ mainClass = 'dev.elemore.iroh.animtest.AnimKindsTest'
 jvmArgs '-ea'
 }
 
+// FWA-6: permanent animation layer (swinging chains / lanterns): grouping rules, record packing, instance-list life cycle
+// (load, place, break, grounding, sections, unload, radius, settings), visible-only draws, 0 B/frame. ./gradlew animInstTest ; last line "# animinst PASS n/n".
+tasks.register('animInstTest', JavaExec) {
+group = 'verification'
+description = 'Block-animation permanent layer: grouping, instance-list life cycle, draws, allocation (headless)'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimInstTest'
+jvmArgs '-ea'
+}
+
 // FWA-3: block-animation overlay life cycle (remesh counter 2 per interaction, hand-over without hole or double on random
 // timelines), 0 B/frame steady state, pose linearity. ./gradlew animRenderTest ; last line "# animrender PASS n/n".
 tasks.register('animRenderTest', JavaExec) {
@@ -483,6 +496,20 @@ tasks.register('animReplayTest', JavaExec) {
 	mainClass = 'dev.elemore.iroh.vktest.AnimReplay'
 	jvmArgs '-Xmx2g', '-Djava.awt.headless=true'
 	if (project.hasProperty('anim.debug')) systemProperty 'anim.debug', 'true'
+	ext.syncval = true
+	doFirst { useLavapipe(it) }
+}
+
+// FWA-6: the permanent animation layer on lavapipe + validation: un-swung lantern / chain == static mesh (SHA), negative
+// controls, draw count = visible sections only, 0 B per idle frame. ./gradlew animInstReplay [-Pvalidate=gpuav] ; last line "# animinstreplay PASS|FAIL|SKIP n/n"
+tasks.register('animInstReplay', JavaExec) {
+	group = 'verification'
+	description = 'FWA-6: instanced swinging chains / lanterns vs static mesh on lavapipe (pixel parity, draw count, validation, allocation)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.vktest.AnimInstReplay'
+	jvmArgs '-Xmx2g', '-Djava.awt.headless=true'
+	if (project.hasProperty('anim.dump')) systemProperty 'anim.dump', project.property('anim.dump')
 	ext.syncval = true
 	doFirst { useLavapipe(it) }
 }

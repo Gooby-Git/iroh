@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 // Vista: buffer layouts shared by every pass (DESIGN.md sections 7-9). Java side: com.vista.client.gpu.Layout.
 // Cells and quads use the exact bit layouts of com.vista.data.Cell and com.vista.mesh.Quad.

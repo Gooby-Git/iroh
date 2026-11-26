@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 // Tempest's weather for Vista's own shaders (no shader pack; under one, Navidson does this in lib/vista/tempest.glsl).
 // Tempest publishes 256 x 256 maps at 32 blocks a texel that repeat every 8192 blocks (read at world position / 8192)

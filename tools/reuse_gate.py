@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """RT-0 reuse gate: checks docs/reuse-manifest.tsv against the tree. Usage: python3 -I tools/reuse_gate.py [--root DIR] [--manifest FILE]
+Inbound licences accepted under Iroh's GPL-3.0-only: MIT, BSD, Apache-2.0, LGPL-3.0(-or-later), GPL-3.0, AGPL-3.0 (AGPL only as a
+separately identifiable dependency); proprietary, ARR, Polyform and CC-NC are refused.
 Per manifest row: the Iroh file starts with an SPDX line, a Copyright line and a "Derived from"/"Modified by Iroh contributors"
 line (first 40 lines); NOTICE names the Iroh path; gate columns are all 'pass'. Excluded identifiers (third-party snippets we
 decided not to take) must not appear in any source file. Last line: '# reuse_gate PASS' or '# reuse_gate FAIL n'."""
 import argparse, os, re, sys
 EXCLUDED = ['rrSpecularAlbedo', 'hash13']
 COLS = ['source_repo', 'commit', 'path', 'licence', 'gate1', 'gate2', 'gate3', 'gate4', 'iroh_path', 'modification']
+ALLOWED_INBOUND = re.compile(r'^(MIT|BSD(-[0-9]-Clause)?|Apache-2\.0|LGPL-3\.0(-only|-or-later)?|GPL-3\.0(-only|-or-later)?|AGPL-3\.0(-only|-or-later)?)$')
 SCAN_EXT = ('.java', '.glsl', '.comp', '.vert', '.frag', '.slang', '.h', '.cpp', '.c', '.rs', '.py')
 SCAN_SKIP = {'reference', 'build', '.git', '.gradle', 'run', 'natives-nv', 'nrd-src', 'reuse-gate-fixtures', 'build-keep'}
 
@@ -31,6 +34,7 @@ def main():
         ip = r.get('iroh_path', '')
         if len(r) != len(COLS) or not all(r.values()):
             errs.append('row incomplete: ' + ip); continue
+        if not ALLOWED_INBOUND.match(r['licence'].strip()): errs.append(f"{ip}: inbound licence {r['licence']!r} not allowed under GPL-3.0-only")
         for g in ('gate1', 'gate2', 'gate3', 'gate4'):
             if r[g] != 'pass': errs.append(f'{ip}: {g} is {r[g]!r}, not pass')
         f = os.path.join(root, ip)

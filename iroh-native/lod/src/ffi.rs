@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors.
 //! VL-5 JNI vs FFM A/B (feature `ffi-bench`, never in a shipped build): the residency read path as plain C entry points
 //! for `java.lang.foreign` downcalls, same work and same return convention as the JNI `storeGetPackedInto`.

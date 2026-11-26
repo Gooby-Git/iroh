@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. TEST ORACLE: Vista's Residency (owner code, ~/Projects/vista branch iroh-port e9beb8a,
 // src/main/java/com/vista/client/Residency.java) with only the type names swapped to Iroh's ports (VistaStore -> LodStore,
 // com.vista.data -> lod.data, Vista.LOG -> stderr, Pins.rects -> a field, VistaConfig.landmarks -> true). Do not "fix" it:

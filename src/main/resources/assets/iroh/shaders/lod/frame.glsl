@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 // Per-frame uniforms shared by cull and draw. Levels: level L draws from levelStart[L] to levelEnd[L] blocks
 // (horizontal distance), with a crossfade of `band` blocks centred on each boundary.

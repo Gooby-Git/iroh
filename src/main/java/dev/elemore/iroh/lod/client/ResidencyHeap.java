@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Span allocator originally Vista's SpanAllocator (owner code), relicensed into Iroh.
 
 package dev.elemore.iroh.lod.client;

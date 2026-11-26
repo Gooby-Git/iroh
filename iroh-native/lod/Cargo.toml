@@ -2,7 +2,7 @@
 name = "iroh-lod"
 version = "0.1.0"
 edition = "2021"
-license = "LGPL-3.0-only"
+license = "GPL-3.0-only"
 description = "Iroh's LOD native backend: section codec, store, downsampling, thread priority; seed worldgen behind a private feature"
 
 [lib]

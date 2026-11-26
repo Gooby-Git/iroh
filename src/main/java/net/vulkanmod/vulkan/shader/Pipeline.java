@@ -624,7 +624,15 @@ public abstract class Pipeline {
 
         RenderPass renderPass;
 
+        /** Iroh FWA-6: uvec4 attributes per INSTANCE at vertex binding 1 (locations after the vertex format's); 0 = none */
+        int instanceUvec4;
+
         Function<Uniform.Info, Supplier<MappedBuffer>> uniformSupplierGetter;
+
+        /** Iroh FWA-6: a second vertex binding (1) with {@code uvec4Count} R32G32B32A32_UINT attributes per instance */
+        public void setInstanceInput(int uvec4Count) {
+            this.instanceUvec4 = uvec4Count;
+        }
 
         public Builder(VertexFormat vertexFormat, String path) {
             this.vertexFormat = vertexFormat;

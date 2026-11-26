@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Vista's CpuMesher (owner code), a TEST reference (oracle) for lodMeshTest.
 
 package dev.elemore.iroh.lod.render;

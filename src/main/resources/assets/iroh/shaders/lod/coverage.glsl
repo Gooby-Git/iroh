@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the Iroh authors. Originally Vista (owner code), relicensed into Iroh (card VL-6).
 // Where the game itself draws real terrain, so LODs step aside (DESIGN.md section 6). Per real 16^3 section: the LOD
 // gives way where Sodium has a built mesh for that section (bit set by its own build events, the same frame), inside
