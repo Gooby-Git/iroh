@@ -75,3 +75,8 @@ This is a fabric mod that introduces a brand new **Vulkan** based voxel renderin
 - This mod is still in development, please report issues in the [issue tab](https://github.com/xCollateral/VulkanMod/issues) with logs attached!
 - This mode isn't just "minecraft on vulkan" (e.g: [zink](https://docs.mesa3d.org/drivers/zink.html) ), it is a full rewrite of the minecraft renderer.
 
+
+### Licence
+Iroh is licensed under the GNU General Public License v3.0 only (see `LICENSE`). It is a fork of VulkanMod
+(LGPL-3.0, xCollateral and contributors), used under LGPL-3.0 and conveyed under GPL-3.0 with the LGPL additional permissions
+removed; the original text is in `licenses/LGPL-3.0-VulkanMod.txt`. Third-party components and their licences are listed in `NOTICE`.

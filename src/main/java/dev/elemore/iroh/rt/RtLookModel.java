@@ -7,7 +7,7 @@ package dev.elemore.iroh.rt;
  * <li>sky and sun colours: Iroh's OWN base colours and an own sun transmittance (air mass after Kasten and Young 1989,
  *   per-channel optical depth), multiplied by the OWNER's Navidson multipliers (NV_FANTASY_SKY 0.6, NV_FANTASY_SUNSET 0.7,
  *   NV_NIGHT_SKY 0.35 + NV_NIGHT_SKY_TINT 0.5, NV_NIGHT_LIGHT 0.25, gloom grey-out; knowledge/history/navidson-inventory
- *   section 7d; LGPL grant 2026-11-15). Complementary's base sky constants are NOT used.</li>
+ *   section 7d; owner licence grant 2026-11-15, now GPL-3.0-only). Complementary's base sky constants are NOT used.</li>
  * <li>elemental weights and tints: the owner's NvElementWeights / tint (section 7c), light tint 0.6, sky tint 0.5.</li>
  * <li>mountain fog parameters: the owner's defaults (height 24, patches 0.6, opacity cap 0.5, haze 0.15), with
  *   {@link Inputs#worldScale} shrinking distances for small test worlds.</li>

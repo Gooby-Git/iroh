@@ -118,9 +118,11 @@ def irohNatives = file('iroh-native/natives')
 jar {
 	if (irohNatives.exists()) from(irohNatives) { into 'natives' }
 	from("THIRD_PARTY.md") { into 'META-INF/iroh' }
-	from("LICENSE") {
-		rename { "${it}_${project.base.archivesName.get()}"}
-	}
+	// GPL-3.0 text as the jar's LICENSE (root and META-INF), third-party licence texts under licenses/, NOTICE at the root
+	from("LICENSE")
+	from("LICENSE") { into 'META-INF'; rename { "${it}_${project.base.archivesName.get()}" } }
+	from("NOTICE")
+	from("licenses") { into 'licenses' }
 }
 
 // configure the maven publication

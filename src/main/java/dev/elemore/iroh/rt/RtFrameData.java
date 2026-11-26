@@ -38,7 +38,7 @@ public final class RtFrameData {
     public final float[] jitter = new float[4];
     /** Look sky: up colour + sunset amount; horizon colour + night factor; sunset band colour + rain; ground colour + time (s). */
     public final float[] skyUp = new float[4], skyMid = new float[4], skySunset = new float[4], skyDown = new float[4];
-    /** Mountain fog (owner's NvMountainFog, LGPL grant): base altitude, height H, extinction, opacity cap. */
+    /** Mountain fog (owner's NvMountainFog, owner licence grant, now GPL-3.0-only): base altitude, height H, extinction, opacity cap. */
     public final float[] mfog0 = new float[4];
     /** patches, distance haze amount, haze distance, near-distance cutoff. */
     public final float[] mfog1 = new float[4];

@@ -1,15 +1,20 @@
 Iroh
 ====
-Iroh is a fork of VulkanMod, used under the GNU Lesser General Public License v3.0.
+Iroh as a whole is licensed under the GNU General Public License v3.0 only (GPL-3.0-only; full text in LICENSE).
+Iroh-authored code is GPL-3.0-only. So is the code the owner relicensed to Iroh (Navidson-derived shader code: colour grade,
+mountain fog, sky constants; and the Vista LOD crate and renderer where present); the owner's earlier LGPL grant of 2026-11-15
+is superseded by GPL-3.0-only (owner decision 2026-11-26).
 
-Base: VulkanMod, Copyright (c) xCollateral and contributors
-      https://github.com/xCollateral/VulkanMod
-      Forked from tag 0.5.5 (commit f23855f2675f1efb52fb8aa2c26bc23dccfb5543), Minecraft 1.21.1.
-      Upstream Java packages (net.vulkanmod.*) are kept so upstream changes merge cleanly.
-      New Iroh code lives under dev.elemore.iroh.
+Base: VulkanMod (https://github.com/xCollateral/VulkanMod), Copyright (c) xCollateral and contributors, is licensed under the
+GNU Lesser General Public License v3.0. It is used under LGPL-3.0 and conveyed here under GPL-3.0 with the LGPL additional
+permissions removed (GPLv3 section 7). VulkanMod's original LGPL text is kept in licenses/LGPL-3.0-VulkanMod.txt. Other LGPL-3.0
+code named below (Vitrail, Iris-derived, Caustica) is conveyed the same way; copyright notices are kept.
+Forked from tag 0.5.5 (commit f23855f2675f1efb52fb8aa2c26bc23dccfb5543), Minecraft 1.21.1.
+Upstream Java packages (net.vulkanmod.*) are kept so upstream changes merge cleanly.
+New Iroh code lives under dev.elemore.iroh.
 
-The full licence text is in LICENSE. Files copied from other projects are listed below
-with their source and licence, added in the same commit that copies them.
+The full licence text is in LICENSE (GPL-3.0) and licenses/ (third-party texts). Files copied from other projects are listed below
+with their source and licence as received, added in the same commit that copies them. Third-party file headers are kept as received.
 
 AMD FidelityFX SDK v1.1.4 (MIT), compiled into the optional native library iroh-native/ (libiroh_fsr): see THIRD_PARTY.md
   for the licence text, the pinned commit and the modifications (iroh-native/fsr/patches/ffx-1.1.4-iroh.patch). The SDK
