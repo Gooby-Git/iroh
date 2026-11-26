@@ -44,7 +44,7 @@ public final class PerfSwitches {
      * DECISIONS.md "Hitch defaults (HITCH-1)" and knowledge/perf.md HITCH-1). {@code -D<key>=false} turns one off.
      */
     public static final java.util.Set<String> DEFAULT_ON = java.util.Set.of(
-            AREA_ARENA, INTAKE_BUDGET, BULK_DIRTY, REBUILD_BUDGET, CLONE_CACHE, PIPELINE_PREWARM);
+            AREA_ARENA, INTAKE_BUDGET, BULK_DIRTY, CLONE_CACHE, PIPELINE_PREWARM);
 
     private static volatile boolean registered;
 
