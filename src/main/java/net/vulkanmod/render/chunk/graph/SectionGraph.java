@@ -200,7 +200,7 @@ public class SectionGraph {
      */
     private void filterAsync(VisibilityWalk.Result r) {
         this.countThisWalk = this.taskDispatcher.isIdle(); // HITCH-1: as initUpdate
-        this.unbuiltSections = this.countThisWalk ? 0 : -1;
+        this.unbuiltSections = this.countThisWalk ? 0 : -1; this.probeUnbuilt = 0;
         ChunkAreaManager areas = this.sectionGrid.getChunkAreaManager();
         areas.resetQueues();
         this.chunkAreaQueue.clear();
@@ -333,7 +333,7 @@ public class SectionGraph {
     /** Frustum pass over the cached visited list (perf/hitches). */
     private void filterCached(boolean smartCull) {
         this.countThisWalk = this.taskDispatcher.isIdle(); // HITCH-1: as initUpdate
-        this.unbuiltSections = this.countThisWalk ? 0 : -1;
+        this.unbuiltSections = this.countThisWalk ? 0 : -1; this.probeUnbuilt = 0;
         this.chunkAreaQueue.clear();
         this.sectionGrid.getChunkAreaManager().resetQueues();
         this.blockEntitiesSections.clear();
@@ -474,9 +474,20 @@ public class SectionGraph {
      * terrain) this skips one chunk-status hash lookup per visible uncompiled section (ID run: 9% of the render thread).
      */
     private boolean countThisWalk;
+    private int probeUnbuilt;
+
+    /** HITCH-2 diagnostic: unbuilt sections of the last walk whether or not builders were busy */
+    public int getProbeUnbuilt() {
+        return this.countThisWalk ? Math.max(0, this.unbuiltSections) : this.probeUnbuilt;
+    }
 
     private void countUnbuilt(RenderSection renderSection) {
-        if (!this.countThisWalk || renderSection.isCompiled() || !renderSection.isChunkRenderReady())
+        if (!this.countThisWalk) {
+            if (dev.elemore.iroh.diag.FillProbe.ON && !renderSection.isCompiled() && renderSection.isChunkRenderReady())
+                this.probeUnbuilt++; // HITCH-2: diagnostic count while builders are busy (no re-dirty)
+            return;
+        }
+        if (renderSection.isCompiled() || !renderSection.isChunkRenderReady())
             return;
 
         this.unbuiltSections++;
@@ -497,7 +508,7 @@ public class SectionGraph {
 
     private void initUpdate() {
         this.countThisWalk = this.taskDispatcher.isIdle();
-        this.unbuiltSections = this.countThisWalk ? 0 : -1; // -1: not counted (builders busy)
+        this.unbuiltSections = this.countThisWalk ? 0 : -1; this.probeUnbuilt = 0; // -1: not counted (builders busy)
         this.resetUpdateQueues();
 
         this.lastFrame++;

@@ -183,6 +183,7 @@ public class WorldRenderer {
             this.lastCameraSectionX = sectionX;
             this.lastCameraSectionY = sectionY;
             this.lastCameraSectionZ = sectionZ;
+            if (dev.elemore.iroh.diag.FillProbe.ON) dev.elemore.iroh.diag.FillProbe.cameraSection(sectionX, sectionZ);
             this.sectionGrid.repositionCamera(cameraX, cameraZ);
         }
         profiler.pop();
@@ -324,6 +325,9 @@ public class WorldRenderer {
         profiler.pop();
 
         this.minecraft.getProfiler().pop();
+        if (dev.elemore.iroh.diag.FillProbe.ON && this.sectionGraph != null)
+            dev.elemore.iroh.diag.FillProbe.sample(this.sectionGraph.getProbeUnbuilt(), this.taskDispatcher.pendingTaskCount(),
+                    this.taskDispatcher.pendingResultCount(), this.taskDispatcher.busyBuilders());
     }
 
     public boolean isSectionCompiled(BlockPos blockPos) {
