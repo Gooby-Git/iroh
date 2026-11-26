@@ -226,10 +226,22 @@ public final class StateKinds {
         boolean fromNew = fn > 0;
         int part = p.scale(fromNew ? fn : fo, KindPlan.SIZE_LINEAR, new double[]{0, 1, 0}, new double[]{0, planeY, 0});
         p.visible(part, 0, 1, true, false);
+        // The lit campfire swaps the texture of some log faces (lit_log): same geometry, so the NEW model's logs would pop at the
+        // start. The base is drawn from the OLD model until f crosses 1/2 and from the NEW one after (no gap at 1/2: the new base
+        // is visible at exactly 1/2). The eye of the end portal frame changes no other texture.
+        final int oldBase;
+        if (!eye) {
+            oldBase = p.add(KindPlan.RIGID, fo);
+            boolean lighting = fn > fo; // f rises: the new base is the late one
+            p.visible(0, lighting ? -0.998 : 1.002, lighting ? 2 : -2, true, false);
+            p.visible(oldBase, lighting ? 0 : -1, 2, !lighting, lighting);
+        } else {
+            oldBase = -1;
+        }
         p.classifier = (q, isNew) -> {
             double[] b = box(q);
             if (b[4] > minTop) return isNew == fromNew ? part : -1;
-            return isNew ? 0 : -1;
+            return isNew ? 0 : oldBase;
         };
         return p;
     }
@@ -321,8 +333,10 @@ public final class StateKinds {
                 sMax = Math.max(sMax, s);
                 yMin = Math.min(yMin, q[i * 3 + 1]);
             }
-            boolean torchBand = lo > 7.0 / 16 - E && hi < 9.0 / 16 + E && yMin > 2.0 / 16 - E;
-            return torchBand && sMax > 4.0 / 16 + E ? torch : 0; // the fixed torch sits 2..4/16 from the back, the moving one from 6/16
+            boolean torchBand = lo > 6.0 / 16 - E && hi < 10.0 / 16 + E && yMin > 2.0 / 16 - E;
+            // the fixed torch reaches at most 5/16 from the back (lit model: its side faces are 1/16 longer), the moving one starts at 5/16
+            // and its far edge is at 8/16 or more; lit torches also have 6..10/16 wide north / south faces
+            return torchBand && sMax > 5.5 / 16 ? torch : 0;
         };
         return p;
     }

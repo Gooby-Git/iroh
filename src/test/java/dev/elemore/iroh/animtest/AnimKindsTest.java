@@ -185,7 +185,16 @@ public class AnimKindsTest {
 
         AnimState fire0 = st("minecraft:campfire", AnimKind.CAMPFIRE, "lit", "false", "facing", "north"), fire1 = st("minecraft:campfire", AnimKind.CAMPFIRE, "lit", "true", "facing", "north");
         KindPlan on = StateKinds.plan(AnimKind.CAMPFIRE, fire0, fire1), offp = StateKinds.plan(AnimKind.CAMPFIRE, fire1, fire0);
-        check(on.type[1] == KindPlan.SCALE && !on.usesOld && offp.usesOld && near(on.plane[4], 1.0 / 16) && near(on.up[4], 1), "campfire: the flames scale about y = 1/16; lighting uses the new model, putting out the old one");
+        check(on.type[1] == KindPlan.SCALE && offp.usesOld && near(on.plane[4], 1.0 / 16) && near(on.up[4], 1), "campfire: the flames scale about y = 1/16 (lighting takes them from the new model, putting out from the old one)");
+        // the lit model swaps the texture of some log faces: the base is the OLD model's until f = 1/2 and the NEW one's from 1/2 on, never both, never neither
+        boolean swap = true;
+        for (KindPlan cp : new KindPlan[]{on, offp})
+            for (double fv : new double[]{0, 0.1, 0.4, 0.49, 0.5, 0.51, 0.9, 1}) {
+                boolean nv = vis(cp, 0, fv), ov = vis(cp, 2, fv);
+                boolean newPhase = cp == on ? fv >= 0.5 : fv <= 0.5;
+                swap &= nv == newPhase && ov == !newPhase;
+            }
+        check(swap && on.usesOld && offp.usesOld, "campfire: the log base swaps old -> new model at f = 1/2 (lit_log faces), exactly one of the two is drawn at every f, both ends right");
         KindPlan ey = StateKinds.plan(AnimKind.END_FRAME, noEye(), eye());
         check(ey.type[1] == KindPlan.SCALE && near(ey.plane[4], 13.0 / 16) && StateKinds.plan(AnimKind.END_FRAME, eye(), noEye()).usesOld, "end portal frame: the eye scales about y = 13/16");
 
@@ -530,5 +539,11 @@ public class AnimKindsTest {
         allocation();
         System.out.println("# animkinds " + (pass == total ? "PASS " : "FAIL ") + pass + "/" + total);
         if (pass != total) System.exit(1);
+    }
+
+    /** part j of the plan is drawn at f (KindPlan visibility rule) */
+    private static boolean vis(KindPlan p, int j, double f) {
+        double g = p.ga[j] + p.gb[j] * f;
+        return !(p.hideLow[j] && g <= 1e-3 || p.hideHigh[j] && g >= 1 - 1e-3);
     }
 }

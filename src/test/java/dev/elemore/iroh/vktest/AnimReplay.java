@@ -83,10 +83,32 @@ public final class AnimReplay {
     static final class Baked {
         final List<float[]> quads = new ArrayList<>(), uvs = new ArrayList<>();
         final List<Boolean> tints = new ArrayList<>(); // the face has a tintindex (redstone dust line quads)
+        final List<Integer> texs = new ArrayList<>(); // hash of the resolved texture name of the face: the test atlas has ONE pattern, so
+        // the vertex colour is scaled per texture, which makes content of another texture (water, compost, flames) visible in the images
         final List<Integer> dirs = new ArrayList<>(); // face direction after rotation: 0 down 1 up 2 north 3 south 4 west 5 east
     }
 
     static final String[] DIRS = {"down", "up", "north", "south", "west", "east"};
+
+    /** the texture variables of a model, child over parent, "#a" references not yet resolved */
+    static Map<String, String> textures(String model) throws Exception {
+        String src = read("assets/minecraft/models/" + id(model) + ".json");
+        if (src == null) return new HashMap<>();
+        JsonObject o = JsonParser.parseString(src).getAsJsonObject();
+        Map<String, String> m = o.has("parent") ? textures(o.get("parent").getAsString()) : new HashMap<>();
+        if (o.has("textures")) for (Map.Entry<String, JsonElement> e : o.getAsJsonObject("textures").entrySet()) m.put(e.getKey(), e.getValue().getAsString());
+        return m;
+    }
+
+    static String resolveTexture(Map<String, String> m, String ref) {
+        for (int i = 0; i < 8 && ref != null && ref.startsWith("#"); i++) ref = m.get(ref.substring(1));
+        return ref == null ? "?" : id(ref);
+    }
+
+    /** vertex colour factor of a texture (1.0 .. 0.4 in steps of 0.05, by name hash) */
+    static float texFactor(int hash) {
+        return 1f - 0.05f * Math.floorMod(hash, 13);
+    }
 
     static JsonArray elements(String model) throws Exception {
         String src = read("assets/minecraft/models/" + id(model) + ".json");
@@ -156,6 +178,7 @@ public final class AnimReplay {
 
     static void bakeModel(Baked b, Object[] v) throws Exception {
         int vx = (Integer) v[1], vy = (Integer) v[2];
+        Map<String, String> tex = textures((String) v[0]);
         for (JsonElement el : elements((String) v[0])) {
             JsonObject e = el.getAsJsonObject();
             float[] from = floats(e.getAsJsonArray("from")), to = floats(e.getAsJsonArray("to"));
@@ -173,6 +196,7 @@ public final class AnimReplay {
                 b.uvs.add(uv);
                 b.dirs.add(rotateDir(d, vx, vy));
                 b.tints.add(f.has("tintindex"));
+                b.texs.add(resolveTexture(tex, f.has("texture") ? f.get("texture").getAsString() : null).hashCode());
             }
         }
     }
@@ -255,12 +279,15 @@ public final class AnimReplay {
     static AnimQuads capture(Baked m, int bx, int by, int bz, int layer) {
         AnimQuads q = new AnimQuads(m.quads.size());
         for (int k = 0; k < m.quads.size(); k++) {
+            // dust: the untinted overlay element is coplanar with the tinted line and opaque in this atlas, so it would hide the tint
+            if (tintPower >= 0 && !m.tints.get(k)) continue;
             int i = q.add();
             System.arraycopy(m.quads.get(k), 0, q.pos, i * 12, 12);
             float[] uv = m.uvs.get(k);
-            int col = rgba(SHADE[m.dirs.get(k)]);
+            float shade = SHADE[m.dirs.get(k)] * texFactor(m.texs.get(k));
+            int col = rgba(shade);
             boolean tinted = tintPower >= 0 && m.tints.get(k);
-            if (tinted) col = tinted(SHADE[m.dirs.get(k)], tintPower);
+            if (tinted) col = tinted(shade, tintPower);
             q.tinted[i] = tinted;
             for (int v = 0; v < 4; v++) {
                 q.color[i * 4 + v] = col;
@@ -536,7 +563,8 @@ public final class AnimReplay {
                 }
             }
             stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0b000011), "chiseled_bookshelf", shelfProps(f, 0b000110), shelf);
-            stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0b010101), "chiseled_bookshelf", shelfProps(f, 0b101010), shelf);
+            stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0b010101), "chiseled_bookshelf", shelfProps(f, 0b010010), shelf);
+            noPlan(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0b010101), shelfProps(f, 0b101010), none); // six slots at once: refused
             stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0), "chiseled_bookshelf", shelfProps(f, 0b001011), shelf);
             noPlan(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0), shelfProps(f, 0b001111), none);
         }
@@ -582,14 +610,18 @@ public final class AnimReplay {
     // ------------------------------------------------------------------------------------------------ FWA-4 pixel scenes
 
     /** one state change drawn on the lavapipe scene: block at (8, 65, 8), static meshes of both states, overlay of the change */
-    record Scene(String name, AnimKind kind, String oldBlock, Map<String, String> oldP, String newBlock, Map<String, String> newP, int tintOld, int tintNew, int tol) {}
+    record Scene(String name, AnimKind kind, String oldBlock, Map<String, String> oldP, String newBlock, Map<String, String> newP, int tintOld, int tintNew, int tol) {
+        boolean top() { return kind == AnimKind.CAULDRON || kind == AnimKind.COMPOSTER; }
+    }
 
     static List<Scene> scenes() {
         List<Scene> l = new ArrayList<>();
         l.add(new Scene("cauldron level 1 -> 3", AnimKind.CAULDRON, "water_cauldron", props("level", "1"), "water_cauldron", props("level", "3"), -1, -1, 1));
         l.add(new Scene("cauldron emptied (level 2 -> cauldron)", AnimKind.CAULDRON, "water_cauldron", props("level", "2"), "cauldron", props(), -1, -1, 1));
         l.add(new Scene("composter level 5 -> 0 (content from the old model)", AnimKind.COMPOSTER, "composter", props("level", "5"), "composter", props("level", "0"), -1, -1, 1));
-        l.add(new Scene("big dripleaf partial -> full tilt", AnimKind.DRIPLEAF, "big_dripleaf", props("facing", "south", "tilt", "partial"), "big_dripleaf", props("facing", "south", "tilt", "full"), -1, -1, 1));
+        l.add(new Scene("big dripleaf partial -> full tilt", AnimKind.DRIPLEAF, "big_dripleaf", props("facing", "south", "tilt", "partial"), "big_dripleaf", props("facing", "south", "tilt", "full"), -1, -1, 24));
+        // tol 24: a tilted leaf is not on the 1/2048 vertex grid (POS_CONV_MUL), so the posed full model and the baked partial model round to
+        // grid points one step apart on the leaf edges (<= 0.2 px, edge pixels differ by up to ~17 / 255); the pose itself is checked at TOL above
         l.add(new Scene("redstone dust power 0 -> 15", AnimKind.REDSTONE_DUST, "redstone_wire", props("north", "side", "east", "none", "south", "side", "west", "none", "power", "0"),
                 "redstone_wire", props("north", "side", "east", "none", "south", "side", "west", "none", "power", "15"), 0, 15, 4));
         l.add(new Scene("chiseled bookshelf: a book put in (slot 1)", AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps("south", 0b000001), "chiseled_bookshelf", shelfProps("south", 0b000011), -1, -1, 1));
@@ -634,7 +666,21 @@ public final class AnimReplay {
     }
 
     static void sceneChecks(MemoryStack s, TerrainWorldReplay.Dev d, boolean flat, Scene sc, List<float[]> fp, List<float[]> fu, List<Integer> fc,
-                            long[] floorOnly, byte[] floorImg) throws Exception {
+                            long[] floorOnly, byte[] floorImg0) throws Exception {
+        if (sc.top()) {
+            CY = 72;
+            PITCH = 0.99f;
+        }
+        try {
+            sceneChecks2(s, d, flat, sc, fp, fu, fc, floorOnly, sc.top() ? image(s, d, floorOnly, null, 0, 0) : floorImg0);
+        } finally {
+            CY = 66.5;
+            PITCH = 0.15f;
+        }
+    }
+
+    static void sceneChecks2(MemoryStack s, TerrainWorldReplay.Dev d, boolean flat, Scene sc, List<float[]> fp, List<float[]> fu, List<Integer> fc,
+                             long[] floorOnly, byte[] floorImg) throws Exception {
         List<float[]> op = new ArrayList<>(fp), ou = new ArrayList<>(fu), np = new ArrayList<>(fp), nu = new ArrayList<>(fu);
         List<Integer> oc = new ArrayList<>(fc), nc = new ArrayList<>(fc);
         tintPower = sc.tintOld();
@@ -652,6 +698,8 @@ public final class AnimReplay {
             AnimOverlay mid = sceneOverlay(sc, 0.5, false);
             byte[] mi = image(s, d, floorOnly, mid.batches[1], overlayBuffer(s, d, mid.batches[1]), 0);
             byte[] refOld = image(s, d, mesh(s, d, op, ou, oc), null, 0, 0);
+            System.out.println("  diag " + sc.name() + ": old vs new states " + TerrainWorldReplay.diffPixels(ref, refOld) + " px, mid vs masked floor "
+                    + TerrainWorldReplay.diffPixels(floorImg, mi) + " px, mid batch quads " + mid.batches[1].vertices);
             check("scene " + sc.name() + ": negative control, mid-way differs from both states (" + TerrainWorldReplay.diffPixels(ref, mi) + " / "
                     + TerrainWorldReplay.diffPixels(refOld, mi) + " px)", TerrainWorldReplay.diffPixels(ref, mi) > 0 && TerrainWorldReplay.diffPixels(refOld, mi) > 0);
             rest.free();
@@ -661,7 +709,7 @@ public final class AnimReplay {
             AnimOverlay hold = sceneOverlay(sc, 0, true);
             byte[] ov = image(s, d, floorOnly, hold.batches[1], overlayBuffer(s, d, hold.batches[1]), 0);
             int diff = maxChannelDiff(ref, ov);
-            check("scene " + sc.name() + " (flat texel): the old state == the overlay's first frame, max channel diff " + diff + " (<= " + sc.tol() + ")", diff <= sc.tol());
+            check("scene " + sc.name() + " (flat texel): the old state == the overlay's first frame, max channel diff " + diff + " in " + TerrainWorldReplay.diffPixels(ref, ov) + " px (<= " + sc.tol() + ")", diff <= sc.tol());
             hold.free();
         }
     }
@@ -669,7 +717,9 @@ public final class AnimReplay {
     // ------------------------------------------------------------------------------------------------ part 2: pixels
 
     static final int SX = 0, SY = 64, SZ = 0; // the section
-    static final double CX = 11, CY = 66.5, CZ = 12; // camera (exactly representable)
+    static final double CX = 11, CZ = 12; // camera (exactly representable)
+    static double CY = 66.5;
+    static float PITCH = 0.15f; // a scene whose content sits inside a block (cauldron) looks down from CY = 72, PITCH 0.99, else the near wall hides it
 
     /** floor: top faces of the blocks y = 64, x/z 4..12 of the section, flat-lit, up shade */
     static void floor(List<float[]> pos, List<float[]> uv, List<Integer> col) {
@@ -724,7 +774,7 @@ public final class AnimReplay {
             TerrainWorldReplay.Frame fr = new TerrainWorldReplay.Frame();
             double dx = 8.5 - (CX - SX), dz = 8.5 - (CZ - SZ);
             float yaw = (float) Math.atan2(-dx, dz) + (float) Math.PI;
-            fr.mvp = new Matrix4f().perspective((float) Math.toRadians(70), 1f, 0.05f, 1200f, true).rotateX(0.15f).rotateY(yaw);
+            fr.mvp = new Matrix4f().perspective((float) Math.toRadians(70), 1f, 0.05f, 1200f, true).rotateX(PITCH).rotateY(yaw);
             fr.uboOffset = 0;
             TerrainWorldReplay.Counts c = new TerrainWorldReplay.Counts();
             VkCommandBuffer cmd = TerrainWorldReplay.beginOnce(s, d);
