@@ -95,10 +95,37 @@ public final class AnimRenderer {
     }
 
     static void accept(BlockPos pos, List<AnimPlan> plans) {
-        for (AnimPlan p : plans)
-            if (p.type() == AnimPlan.Type.ONE_SHOT)
+        for (AnimPlan p : plans) {
+            if (p.type() == AnimPlan.Type.ONE_SHOT) {
                 startOneShot(pos, p);
-        // PERMANENT_START / STOP: the instanced layer of FWA-6
+                continue;
+            }
+            // PERMANENT_START / STOP: the instanced layer of FWA-6. The end portal frame's eye also has a one-shot (FWA-4).
+            if (p.kind() == dev.elemore.iroh.anim.AnimKind.END_FRAME) {
+                var cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+                double dx = pos.getX() + 0.5 - cam.x, dy = pos.getY() + 0.5 - cam.y, dz = pos.getZ() + 0.5 - cam.z;
+                AnimPlan os = dev.elemore.iroh.anim.kinds.StateKinds.oneShotOf(p,
+                        dev.elemore.iroh.anim.AnimSettings.of(IrohOptions.config()), dx * dx + dy * dy + dz * dz);
+                if (os != null)
+                    startOneShot(pos, os);
+            }
+        }
+    }
+
+    /** the block state a captured {@link dev.elemore.iroh.anim.AnimState} stands for (its block's default state, then its properties) */
+    private static BlockState stateOf(dev.elemore.iroh.anim.AnimState s) {
+        Block b = BuiltInRegistries.BLOCK.get(net.minecraft.resources.ResourceLocation.parse(s.blockId()));
+        BlockState st = b.defaultBlockState();
+        for (net.minecraft.world.level.block.state.properties.Property<?> p : st.getProperties()) {
+            String v = s.props().get(p.getName());
+            if (v != null)
+                st = withValue(st, p, v);
+        }
+        return st;
+    }
+
+    private static <T extends Comparable<T>> BlockState withValue(BlockState st, net.minecraft.world.level.block.state.properties.Property<T> p, String v) {
+        return p.getValue(v).map(x -> st.setValue(p, x)).orElse(st);
     }
 
     private static void startOneShot(BlockPos pos, AnimPlan plan) {
@@ -115,20 +142,18 @@ public final class AnimRenderer {
             if (parts.set(plan.kind(), plan.from(), plan.to())) {
                 if (capture == null)
                     capture = new AnimCapture();
-                quads = capture.capture(level, state, pos, blockId(state.getBlock()));
+                AnimQuads nq = capture.capture(level, state, pos, blockId(state.getBlock()));
+                // FWA-4: parts that only the old model has (a book leaving a shelf, flames going out) come from its capture
+                AnimQuads oq = nq != null && parts.usesOld() ? capture.capture(level, stateOf(plan.from()), pos, nq.blockId) : null;
+                quads = nq == null ? null : parts.assemble(nq, oq);
             }
         } catch (RuntimeException e) {
             IrohOptions.LOGGER.debug("Iroh anim: capture failed at {}: {}", pos, e.toString());
             quads = null;
         }
-        if (quads == null || quads.count > 1024) {
+        if (quads == null || quads.count == 0 || quads.count > 1024) {
             o.cancel(pos.getX(), pos.getY(), pos.getZ(), now());
             return;
-        }
-        float[] corners = new float[12];
-        for (int k = 0; k < quads.count; k++) {
-            System.arraycopy(quads.pos, k * 12, corners, 0, 12);
-            quads.part[k] = (byte) parts.classify(corners);
         }
         AnimEasing easing;
         try {

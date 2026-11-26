@@ -151,6 +151,7 @@ public final class AnimCapture extends AbstractBlockRenderContext {
         Direction cull = quad.cullFace();
         q.cull[k] = (byte) (cull == null ? -1 : cull.get3DDataValue());
         q.layer[k] = (byte) layer.ordinal();
+        q.tinted[k] = colorIndex >= 0;
         q.shaded[k] = quad.hasShade() && !emissive && !dev.elemore.iroh.rt.game.RtMeshMode.tintOnly;
         q.computeFaceNormal(k);
     }

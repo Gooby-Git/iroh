@@ -1,5 +1,7 @@
 package dev.elemore.iroh.anim;
 
+import dev.elemore.iroh.anim.kinds.StateKinds;
+
 import java.util.List;
 import java.util.Map;
 
@@ -18,10 +20,13 @@ public final class AnimDecider {
         if (oldS.kind().permanent() || newS.kind().permanent()) return permanent(oldS, newS, s, distSqToCamera);
         if (!s.enabled()) return List.of();
         AnimKind k = newS.kind();
-        if (!k.oneShot() || oldS.kind() != k || !oldS.blockId().equals(newS.blockId())) return List.of();
+        // a cauldron fills and empties by turning into another block (cauldron <-> water_cauldron): FWA-4 lets that animate
+        if (!k.oneShot() || oldS.kind() != k || !oldS.blockId().equals(newS.blockId()) && k != AnimKind.CAULDRON) return List.of();
         if (!k.enabledIn(s)) return List.of();
         if (distSqToCamera > sq(s.distance())) return List.of();
-        if (!triggerChanged(k, oldS.props(), newS.props())) return List.of();
+        if (k == AnimKind.CAULDRON) {
+            if (StateKinds.plan(k, oldS, newS) == null) return List.of(); // same fill, or two different contents
+        } else if (!triggerChanged(k, oldS.props(), newS.props())) return List.of();
         if (!s.redstone() && (k == AnimKind.DOOR || k == AnimKind.TRAPDOOR || k == AnimKind.FENCE_GATE)
                 && !java.util.Objects.equals(oldS.get("powered"), newS.get("powered"))) return List.of();
         double ticks = k.baseTicks * 100.0 / Math.max(1, s.speedPct());
