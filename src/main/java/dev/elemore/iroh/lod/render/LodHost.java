@@ -130,6 +130,7 @@ public final class LodHost {
     private static void closeSession() {
         LodSession s = session;
         session = null;
+        LodFog.drawing(false); // FIX-LODVIS: the game's fog is vanilla's again
         dev.elemore.iroh.shaderpack.runtime.PackLod.Hub.source = null; // VL-9: no LODs for the pack
         if (s == null) return;
         try {
@@ -184,9 +185,24 @@ public final class LodHost {
         }
     }
 
+    /** FIX-LODVIS: a shader pack draws the world this frame (full mode): the game's fog stays the pack's input */
+    static boolean packDrawsWorld() {
+        return dev.elemore.iroh.shaderpack.runtime.PackRuntime.packFrameActive();
+    }
+
+    /**
+     * FIX-LODVIS: Distant Terrain was switched on or off in game. A running shader pack chose its LOD programs and macros
+     * (DISTANT_HORIZONS / VISTA) at load from LodFeature.active(): reload it so they follow (a DH pack without the macro
+     * fogs LOD pixels with {@code far} = the render distance: white). Render thread (the options screen).
+     */
+    public static void reloadRunningPack() {
+        if (dev.elemore.iroh.shaderpack.runtime.PackRuntime.active()) dev.elemore.iroh.shaderpack.runtime.PackRuntime.reload();
+    }
+
     /** VL-9: the shader-pack path reads this frame's lists and values from the session's renderer */
     private static void publish(LodSession s) {
         if (s == null) return;
+        LodFog.drawing(true); // FIX-LODVIS: far fog from the next terrain fog setup on
         LodRenderer r = s.driver.renderer;
         dev.elemore.iroh.shaderpack.runtime.PackLod.Hub.source = new dev.elemore.iroh.shaderpack.runtime.PackLod.Source() {
             @Override

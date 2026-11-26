@@ -90,8 +90,13 @@ public final class PackLodTest {
         String home = System.getProperty("user.home");
         String[][] zoo = {{"complementary", home + "/Projects/navidson/base/ComplementaryUnbound_r5.9.zip"},
                 {"photon", home + "/Downloads/photon_v1.4.zip"}, {"bliss", home + "/Downloads/Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip"},
-                {"bsl", home + "/.local/share/atlauncher/instances/Picklefart/shaderpacks/BSL_v8.2.09.zip"}};
+                {"bsl", home + "/.local/share/atlauncher/instances/Picklefart/shaderpacks/BSL_v8.2.09.zip"},
+                // FIX-LODVIS: the owner's Complementary Reimagined r5.10 + his options. Only when named (-Pcases=reimagined):
+                // its COLORED_LIGHTING=256 default binds a 202 MB SSBO over maxStorageBufferRange (RQ-LODVIS-b, 60 VUIDs)
+                {"reimagined", home + "/.cache/iroh-fixlodvis/ComplementaryReimagined_r5.10.zip"}};
         for (String[] z : zoo) {
+            if (z[0].equals("reimagined") && !List.of(only.split(",")).contains("reimagined"))
+                continue;
             if (Files.isRegularFile(Paths.get(z[1])))
                 cases.add(new Case(z[0], Paths.get(z[1]), "world0", on, StandardMacros.LodPath.DH));
             else
