@@ -116,11 +116,16 @@ public final class IntegrationInertTest {
         check("slow-frame tool and stack sampler off (static final)", !dev.elemore.iroh.diag.SlowFrames.ON && !dev.elemore.iroh.diag.SlowStacks.ON);
         check("task budget off", !TaskBudget.enabled());
         boolean perfOff = true;
-        for (String k : List.of(PerfSwitches.TASKS_BUDGET, PerfSwitches.GRAPH_CACHE, PerfSwitches.CLONE_CACHE, PerfSwitches.REBUILD_BUDGET,
-                PerfSwitches.THREADS_TUNE, PerfSwitches.THREADS_ADAPTIVE, PerfSwitches.THREADS_PHYSICAL,
-                PerfSwitches.AREA_ARENA, PerfSwitches.INTAKE_BUDGET, PerfSwitches.BULK_DIRTY, PerfSwitches.TERRAIN_MDI)) // P2-7a
+        for (String k : List.of(PerfSwitches.TASKS_BUDGET, PerfSwitches.GRAPH_CACHE, PerfSwitches.GRAPH_ASYNC, PerfSwitches.REBUILD_BUDGET,
+                PerfSwitches.THREADS_TUNE, PerfSwitches.THREADS_ADAPTIVE, PerfSwitches.THREADS_PHYSICAL, PerfSwitches.TERRAIN_MDI)) // P2-7a
             perfOff &= !PerfSwitches.on(k);
-        check("every perf switch off", perfOff);
+        check("every perf switch off except the HITCH-1 defaults", perfOff);
+        // HITCH-1: these five default ON (in-game A/B); they act only on chunk streaming / pipeline creation, so the 1000
+        // hook frames above (no world) stay inert with them on
+        check("HITCH-1 default-on set is exactly arena, intake budget, bulk dirty, clone cache, pre-warm",
+                PerfSwitches.DEFAULT_ON.equals(java.util.Set.of(PerfSwitches.AREA_ARENA, PerfSwitches.INTAKE_BUDGET, PerfSwitches.BULK_DIRTY,
+                        PerfSwitches.CLONE_CACHE, PerfSwitches.PIPELINE_PREWARM))
+                        && PerfSwitches.DEFAULT_ON.stream().allMatch(PerfSwitches::on));
         check("P2-7a: no world terrain arena with iroh.terrain.mdi off (per-area buffers and draws)", net.vulkanmod.render.chunk.buffer.WorldArena.current() == null);
         check("api 4 not installed offline", dev.elemore.iroh.gpu.GpuCore.orNull() == null);
         // P2-7b: every GPU culling technique is a player option, off by default; no metadata mirror without the world arena
@@ -141,9 +146,10 @@ public final class IntegrationInertTest {
                 && !dev.elemore.iroh.gpu.game.GpuLifecycle.installed() && dev.elemore.iroh.gpu.game.GpuLifecycle.available());
         dev.elemore.iroh.gpu.game.GpuLifecycle.resetForTest();
         check("fog capture not armed (no FogState per frame) until a mod asks", !dev.elemore.iroh.apiimpl.Sections.fogWanted());
-        check("per-frame guards are plain flags and all off", !PerfSwitches.tasksBudgetOn && !PerfSwitches.graphCacheOn
-                && !PerfSwitches.cloneCacheOn && !PerfSwitches.rebuildBudgetOn && !UpscaleSwitches.modeSet
-                && !PerfSwitches.areaArenaOn && !PerfSwitches.intakeBudgetOn && !PerfSwitches.bulkDirtyOn && !PerfSwitches.terrainMdiOn);
+        check("per-frame guards are plain flags; off except the HITCH-1 defaults (clone cache, arena, intake, bulk dirty, pre-warm)",
+                !PerfSwitches.tasksBudgetOn && !PerfSwitches.graphCacheOn && !PerfSwitches.graphAsyncOn && !UpscaleSwitches.modeSet
+                && !PerfSwitches.terrainMdiOn && !PerfSwitches.rebuildBudgetOn && PerfSwitches.cloneCacheOn && PerfSwitches.areaArenaOn
+                && PerfSwitches.intakeBudgetOn && PerfSwitches.bulkDirtyOn && PerfSwitches.pipelinePrewarmOn);
 
         // --- one registry ---
         check("IrohDebug.set refused without -Dproctor=1 / -Diroh.debug=true", IrohDebug.set(UpscaleSwitches.MODE, "quality").startsWith("refused"));

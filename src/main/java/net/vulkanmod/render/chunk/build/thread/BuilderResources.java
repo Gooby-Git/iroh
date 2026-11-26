@@ -17,6 +17,8 @@ import net.vulkanmod.render.chunk.build.light.smooth.SmoothLightPipeline;
 public class BuilderResources {
     public final ThreadBuilderPack builderPack = new ThreadBuilderPack();
     public final TintCache tintCache = new TintCache();
+    /** HITCH-1: block states of the region being built, reused by every task of this builder (one task at a time). */
+    public final net.minecraft.world.level.block.state.BlockState[] regionBlocks = new net.minecraft.world.level.block.state.BlockState[net.vulkanmod.render.chunk.build.RenderRegion.BLOCK_COUNT];
 
     public final BlockRenderer blockRenderer;
     public final FluidRenderer fluidRenderer;

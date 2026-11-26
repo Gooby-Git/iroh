@@ -90,8 +90,27 @@ public final class SlowFrames {
     public static LongSupplier CPU = SlowFrames::threadCpu;
     public static LongSupplier ALLOC = SlowFrames::threadAlloc;
     public static Consumer<String> SINK = s -> org.apache.logging.log4j.LogManager.getLogger("Iroh").info(s);
+    /** HITCH-1: cumulative stop-the-world GC pause time in ms (JVM collector beans; concurrent cycles excluded). */
+    public static LongSupplier GC_MS = SlowFrames::gcPauseMs;
     /** The thread whose frames are measured (the render thread, set at the first frameStart). */
     static Thread owner;
+
+    // ---- HITCH-1 work window: what the render thread itself did, independent of descheduling and GC
+    /** A frame whose render-thread CPU time exceeds this counts as a cpu-heavy frame ({@code -Diroh.slowFrames.cpuMs}, default 4). */
+    static final long CPU_HEAVY_NS = Math.max(100_000L, parseMs(System.getProperty("iroh.slowFrames.cpuMs", "4")));
+    /** Length of a work window ({@code -Diroh.slowFrames.workSec}, default 10 s; 0 = off). */
+    static long workEveryNs = parseMs(String.valueOf(1000 * parseSec(System.getProperty("iroh.slowFrames.workSec", "10"))));
+    static final int CPU_BUCKETS = 1000; // 0.1 ms buckets up to 100 ms (the last one holds everything above)
+    static final int[] cpuHist = new int[CPU_BUCKETS];
+    static final long[] workSelfNs = new long[P];
+    static long workFrames, workCpuNs, workCpuMaxNs, workCpuHeavy, workAllocBytes, workSlow, workSlowGc, workWallMaxNs, workStart, workGcMs0;
+    private static long gcMsAtFrameStart;
+    /** Phases that are waits, not work: left out of the work-by-phase list. */
+    private static final boolean[] WAIT_PHASE = new boolean[P];
+    static {
+        for (Phase p : new Phase[]{Phase.LIMITER, Phase.FENCE, Phase.PRESENT, Phase.ACQUIRE, Phase.STAGING_WAIT})
+            WAIT_PHASE[p.ordinal()] = true;
+    }
 
     // ---- ring of records
     static final long[][] selfNs = new long[RING][P];
@@ -119,6 +138,14 @@ public final class SlowFrames {
     static long slowFrames, summarySlowFrames, lastSummary;
 
     private SlowFrames() {}
+
+    static double parseSec(String s) {
+        try {
+            return Math.max(0, Double.parseDouble(s.trim()));
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
 
     static long parseMs(String s) {
         if (s == null || s.isBlank()) return 0;
@@ -153,8 +180,13 @@ public final class SlowFrames {
         inFrame = true;
         cpuStart = CPU.getAsLong();
         allocStart = ALLOC.getAsLong();
+        gcMsAtFrameStart = GC_MS.getAsLong();
         frameStart = CLOCK.getAsLong();
         if (lastSummary == 0) lastSummary = frameStart;
+        if (workStart == 0) {
+            workStart = frameStart;
+            workGcMs0 = gcMsAtFrameStart;
+        }
         if (SlowStacks.ON) SlowStacks.frameStart(System.nanoTime()); // hitches2
     }
 
@@ -172,13 +204,86 @@ public final class SlowFrames {
         wallNs[head] = wall;
         cpuNs[head] = CPU.getAsLong() - cpuStart;
         allocBytes[head] = ALLOC.getAsLong() - allocStart;
+        gcInFrameMs[head] = GC_MS.getAsLong() - gcMsAtFrameStart;
         if (SlowStacks.ON) SlowStacks.frameEnd(); // stop sampling before the report reads the buffer
-        if (wall > threshold()) slowFrame(head);
+        workFrame(head);
+        if (wall > threshold()) {
+            slowFrame(head);
+            workSlow++;
+            if (gcInFrameMs[head] > 0) workSlowGc++;
+        }
         if (now - lastSummary >= SUMMARY_EVERY_NS) {
             SINK.accept(summary("60 s"));
             lastSummary = now;
             summarySlowFrames = 0;
         }
+        if (workEveryNs > 0 && now - workStart >= workEveryNs) {
+            SINK.accept(work(now));
+            resetWork(now);
+        }
+    }
+
+    /** GC pause ms that fell inside each recorded frame. */
+    static final long[] gcInFrameMs = new long[RING];
+
+    private static void workFrame(int r) {
+        workFrames++;
+        long cpu = cpuNs[r];
+        workCpuNs += cpu;
+        if (cpu > workCpuMaxNs) workCpuMaxNs = cpu;
+        if (cpu > CPU_HEAVY_NS) workCpuHeavy++;
+        if (wallNs[r] > workWallMaxNs) workWallMaxNs = wallNs[r];
+        cpuHist[(int) Math.min(CPU_BUCKETS - 1, Math.max(0, cpu / 100_000L))]++;
+        workAllocBytes += allocBytes[r];
+        long[] s = selfNs[r];
+        for (int i = 0; i < P; i++) workSelfNs[i] += s[i];
+    }
+
+    /**
+     * HITCH-1: one line per work window: render-thread CPU per frame (p99, p99.9, max, frames over the cpu-heavy line),
+     * allocation rate, GC pauses in the window and how many slow frames held one, and render-thread work by phase in
+     * ms per second (waits excluded). CPU time is immune to descheduling, so A/B runs on a busy machine stay comparable.
+     */
+    static String work(long now) {
+        double secs = Math.max(1e-9, (now - workStart) / 1e9);
+        long gcMs = GC_MS.getAsLong() - workGcMs0;
+        StringBuilder b = new StringBuilder(320).append("[iroh-work] ").append(Math.round(secs)).append(" s: ")
+                .append(workFrames).append(" frames; cpu/frame mean ")
+                .append(ms(workFrames > 0 ? workCpuNs / workFrames : 0)).append(" p99 ").append(cpuPct(0.99))
+                .append(" p99.9 ").append(cpuPct(0.999)).append(" max ").append(ms(workCpuMaxNs))
+                .append(" ms, over ").append(ms(CPU_HEAVY_NS)).append(" ms ").append(workCpuHeavy)
+                .append("; wall max ").append(ms(workWallMaxNs)).append(" ms, slow ").append(workSlow)
+                .append(" (with gc ").append(workSlowGc).append("); gc ").append(gcMs).append(" ms")
+                .append("; alloc ").append(Math.round(workAllocBytes / secs / (1 << 20))).append(" MB/s; work ms/s:");
+        Integer[] order = new Integer[P];
+        for (int i = 0; i < P; i++) order[i] = i;
+        java.util.Arrays.sort(order, (x, y) -> Long.compare(workSelfNs[y], workSelfNs[x]));
+        int shown = 0;
+        for (int i : order) {
+            if (shown == 8 || workSelfNs[i] <= 0) break;
+            if (WAIT_PHASE[i]) continue;
+            b.append(' ').append(PHASES[i].label).append(' ').append(String.format(java.util.Locale.ROOT, "%.1f", workSelfNs[i] / 1e6 / secs));
+            shown++;
+        }
+        return b.toString();
+    }
+
+    /** CPU-per-frame percentile from the 0.1 ms histogram (upper bucket edge). */
+    static String cpuPct(double q) {
+        long need = (long) Math.ceil(workFrames * q), seen = 0;
+        for (int i = 0; i < CPU_BUCKETS; i++) {
+            seen += cpuHist[i];
+            if (seen >= need && need > 0) return ms((i + 1) * 100_000L);
+        }
+        return ms(0);
+    }
+
+    static void resetWork(long now) {
+        workStart = now;
+        workGcMs0 = GC_MS.getAsLong();
+        workFrames = workCpuNs = workCpuMaxNs = workCpuHeavy = workAllocBytes = workSlow = workSlowGc = workWallMaxNs = 0;
+        java.util.Arrays.fill(cpuHist, 0);
+        java.util.Arrays.fill(workSelfNs, 0);
     }
 
     /** Tests: threshold when the property is not set. */
@@ -348,6 +453,7 @@ public final class SlowFrames {
         b.append("; unaccounted ").append(ms(wallNs[r] - accounted))
                 .append("; cpu ").append(ms(cpuNs[r])).append(" of wall ").append(ms(wallNs[r]))
                 .append("; alloc ").append(allocBytes[r] >> 10).append(" KB;");
+        if (gcInFrameMs[r] > 0) b.append(" gcPause=").append(gcInFrameMs[r]).append("ms");
         int[] c = counters[r];
         for (int i = 0; i < C; i++) if (c[i] != 0) b.append(' ').append(COUNTERS[i].label).append('=').append(c[i]);
         if (slowestTask != null) b.append("; slowest task ").append(name(slowestTask)).append(' ').append(ms(slowestTaskNs));
@@ -441,6 +547,28 @@ public final class SlowFrames {
         }
     }
 
+    private static final java.util.List<java.lang.management.GarbageCollectorMXBean> PAUSE_GCS = ON ? pauseCollectors() : java.util.List.of();
+
+    /** Collectors whose time is stop-the-world (G1 Young/Old, Parallel, Serial, ZGC "Pauses" beans); concurrent ones excluded. */
+    private static java.util.List<java.lang.management.GarbageCollectorMXBean> pauseCollectors() {
+        java.util.List<java.lang.management.GarbageCollectorMXBean> l = new java.util.ArrayList<>();
+        for (var g : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+            String n = g.getName();
+            if (n.contains("Concurrent") || n.contains("Cycles")) continue;
+            l.add(g);
+        }
+        return l;
+    }
+
+    private static long gcPauseMs() {
+        long t = 0;
+        for (int i = 0; i < PAUSE_GCS.size(); i++) {
+            long v = PAUSE_GCS.get(i).getCollectionTime();
+            if (v > 0) t += v;
+        }
+        return t;
+    }
+
     private static long threadAlloc() {
         try {
             return ((com.sun.management.ThreadMXBean) TMX).getCurrentThreadAllocatedBytes();
@@ -458,5 +586,7 @@ public final class SlowFrames {
         owner = null;
         java.util.Arrays.fill(largestCount, 0);
         java.util.Arrays.fill(largestNs, 0);
+        resetWork(0);
+        workStart = 0; // the next frameStart opens the window
     }
 }
