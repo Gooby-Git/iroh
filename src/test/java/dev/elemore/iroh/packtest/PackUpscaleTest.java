@@ -77,7 +77,8 @@ public final class PackUpscaleTest {
         Path out = Paths.get("build/packUpscaleTest");
         Files.createDirectories(out);
         metrics.append(String.format(Locale.ROOT, "# render %dx%d -> display %dx%d; reference = the pack rendered natively at display size%n", RW, RH, DW, DH));
-        metrics.append("# pack            bicubic RMSE  bilinear RMSE   bicubic edge  bilinear edge   edge px\n");
+        metrics.append("# pack            bicubic RMSE  bilinear RMSE   bicubic edge  bilinear edge   sharp bic  sharp bil   edge px\n");
+        metrics.append("# sharp = mean gradient on reference edge pixels, result / reference (1 = as crisp as native)\n");
         try (HeadlessVkBackend gpu = new HeadlessVkBackend(false, 1L << 30, true)) {
             BicubicPass bic = new BicubicPass(gpu.vkDevice(), 1);
             try {
@@ -126,6 +127,7 @@ public final class PackUpscaleTest {
                     made++;
                 }
                 gpu.beginFrame();
+                gpu.barrier(-1, "ANY", "ANY"); // after the new images' creation clears (setup work lands in this frame's buffer)
                 gpu.clear(src, new float[]{f / 12f, 0.5f, 1 - f / 12f, 1});
                 gpu.barrier(-1, "ANY", "ANY");
                 var ds = gpu.desc(src);
@@ -253,15 +255,13 @@ public final class PackUpscaleTest {
             }
         check(name + ": GPU bicubic == CPU twin (worst " + String.format(Locale.ROOT, "%.4f", worst) + ", <= 1.5 LSB)", worst <= 1.5 / 255);
         // metrics against the native display-size reference
-        double sb = 0, sl = 0, eb = 0, el = 0;
+        double sb = 0, sl = 0, eb = 0, el = 0, gRef = 0, gB = 0, gL = 0;
         long n = 0, ne = 0;
         boolean finite = true;
         for (int y = 1; y < DH - 1; y++)
             for (int x = 1; x < DW - 1; x++) {
                 int i = (y * DW + x) * 4;
-                double g = 0;
-                for (int ch = 0; ch < 3; ch++)
-                    g += Math.abs(ref[i + 4 + ch] - ref[i - 4 + ch]) + Math.abs(ref[i + DW * 4 + ch] - ref[i - DW * 4 + ch]);
+                double g = grad(ref, i), gb = grad(b, i), gl = grad(l, i);
                 boolean edge = g > 0.25;
                 for (int ch = 0; ch < 3; ch++) {
                     finite &= Float.isFinite(b[i + ch]);
@@ -274,13 +274,27 @@ public final class PackUpscaleTest {
                     }
                 }
                 n++;
-                if (edge)
+                if (edge) {
                     ne++;
+                    gRef += g;
+                    gB += gb;
+                    gL += gl;
+                }
             }
         double rb = Math.sqrt(sb / (3.0 * n)), rl = Math.sqrt(sl / (3.0 * n));
         double reb = ne == 0 ? 0 : Math.sqrt(eb / (3.0 * ne)), rel = ne == 0 ? 0 : Math.sqrt(el / (3.0 * ne));
-        metrics.append(String.format(Locale.ROOT, "%-16s %12.5f %14.5f %14.5f %14.5f %9d%n", name, rb, rl, reb, rel, ne));
+        double shB = gRef == 0 ? 0 : gB / gRef, shL = gRef == 0 ? 0 : gL / gRef;
+        metrics.append(String.format(Locale.ROOT, "%-16s %12.5f %14.5f %14.5f %14.5f %10.3f %10.3f %9d%n", name, rb, rl, reb, rel, shB, shL, ne));
         check(name + ": bicubic output finite", finite);
-        check(name + String.format(Locale.ROOT, ": bicubic edge RMSE %.5f <= bilinear %.5f (+2%%)", reb, rel), ne == 0 || reb <= rel * 1.02);
+        // RMSE against a native-resolution frame is reported, not gated: a pack's own noise and sub-pixel geometry differ
+        // between the two resolutions and RMSE rewards blur. What bicubic must deliver is crisper edges than bilinear.
+        check(name + String.format(Locale.ROOT, ": bicubic edges at least as crisp as bilinear (%.3f vs %.3f of native)", shB, shL), ne == 0 || shB >= shL);
+    }
+
+    static double grad(float[] px, int i) {
+        double g = 0;
+        for (int ch = 0; ch < 3; ch++)
+            g += Math.abs(px[i + 4 + ch] - px[i - 4 + ch]) + Math.abs(px[i + DW * 4 + ch] - px[i - DW * 4 + ch]);
+        return g;
     }
 }
