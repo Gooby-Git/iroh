@@ -417,6 +417,8 @@ public class TaskDispatcher {
             }
 
             compileResult.updateSection();
+            if (compileResult.animInst != null || section.animInst != null) // FWA-6: plain fields, null unless swinging blocks
+                dev.elemore.iroh.anim.inst.InstLayer.sectionBuilt(section, compileResult.animInst);
             if (dev.elemore.iroh.anim.render.AnimRenderer.watching) // FWA-3: plain field, false unless an animation waits
                 dev.elemore.iroh.anim.render.AnimRenderer.sectionBuilt(section.xOffset(), section.yOffset(), section.zOffset(), compileResult.animMask);
             if (dev.elemore.iroh.apiimpl.Sections.any()) // api 4: section listeners (LOD hand-off)

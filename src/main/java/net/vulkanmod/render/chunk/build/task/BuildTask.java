@@ -101,6 +101,9 @@ public class BuildTask extends ChunkTask {
         // FWA-1: blocks drawn by the animation layer are not meshed. Null (one volatile read) whenever no block is hidden.
         final long[] animHidden = dev.elemore.iroh.anim.AnimSectionMask.bitsFor(section.xOffset(), section.yOffset(), section.zOffset());
         compileResult.animMask = animHidden; // FWA-3: the overlay starts / ends when a build with / without its block lands
+        // FWA-6: swinging chains / lanterns. Null (one volatile read, then a palette check) unless the section holds one.
+        final dev.elemore.iroh.anim.inst.InstScan instScan = dev.elemore.iroh.anim.inst.InstLayer.scanFor(this.region);
+        compileResult.animInst = instScan;
 
         for (int y = 0; y < 16; ++y) {
             for (int z = 0; z < 16; ++z) {
@@ -124,8 +127,18 @@ public class BuildTask extends ChunkTask {
                         fluidRenderer.renderLiquid(blockState, fluidState, blockPos);
                     }
 
-                    if (blockState.getRenderShape() == RenderShape.MODEL
-                            && (animHidden == null || !dev.elemore.iroh.anim.AnimSectionMask.test(animHidden, x, y, z))) {
+                    boolean hidden = animHidden != null && dev.elemore.iroh.anim.AnimSectionMask.test(animHidden, x, y, z);
+                    if (instScan != null) {
+                        int code = dev.elemore.iroh.anim.inst.InstLayer.candidateCode(blockState);
+                        if (code >= 0) {
+                            // drawn by the instanced layer only when masked AND its model exists; otherwise meshed as usual
+                            int model = hidden ? dev.elemore.iroh.anim.inst.InstModels.idOf(blockState) : -1;
+                            instScan.add(x | z << 4 | y << 8, code, model, dev.elemore.iroh.anim.inst.InstLayer.light(this.region, blockState, blockPos),
+                                    hidden && model >= 0, blockState);
+                            hidden = hidden && model >= 0;
+                        }
+                    }
+                    if (blockState.getRenderShape() == RenderShape.MODEL && !hidden) {
                         pos.set(blockPos.getX() & 15, blockPos.getY() & 15, blockPos.getZ() & 15);
                         blockRenderer.renderBlock(blockState, blockPos, pos);
                     }

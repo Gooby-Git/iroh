@@ -71,6 +71,30 @@ public final class AnimSectionMask {
         return changed[0];
     }
 
+    /**
+     * FWA-6: one replacement of a section's bitset: bits of {@code set} are hidden, bits of {@code clear} shown (either may
+     * be null). Returns true when the bitset changed. One compute (one array) per call instead of one per position.
+     */
+    public static boolean update(int x, int y, int z, long[] set, long[] clear) {
+        boolean[] changed = {false};
+        SECTIONS.compute(sectionKey(x, y, z), (k, old) -> {
+            long[] n = old == null ? new long[64] : old.clone();
+            boolean any = false;
+            for (int i = 0; i < 64; i++) {
+                long w = n[i];
+                if (set != null) w |= set[i];
+                if (clear != null) w &= ~clear[i];
+                if (w != n[i]) changed[0] = true;
+                n[i] = w;
+                any |= w != 0;
+            }
+            if (!changed[0]) return old;
+            return any ? n : null;
+        });
+        count = SECTIONS.size();
+        return changed[0];
+    }
+
     public static void clear() {
         SECTIONS.clear();
         count = 0;

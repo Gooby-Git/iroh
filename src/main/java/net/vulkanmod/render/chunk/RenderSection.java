@@ -55,6 +55,9 @@ public class RenderSection {
      */
     public short lastVisibleFrame = -1;
 
+    /** FWA-6: this section's state in the permanent animation layer (swinging chains / lanterns); null = none */
+    public dev.elemore.iroh.anim.inst.InstCore.Sec animInst;
+
     public int xOffset, yOffset, zOffset;
 
     // Graph-info
@@ -424,6 +427,8 @@ public class RenderSection {
     }
 
     private void reset() {
+        if (this.animInst != null) // FWA-6: plain field, null unless the section owns swinging blocks
+            dev.elemore.iroh.anim.inst.InstLayer.sectionReset(this);
         if (dev.elemore.iroh.apiimpl.Sections.any() && this.compileStatus.compiledSection != CompiledSection.UNCOMPILED)
             dev.elemore.iroh.apiimpl.Sections.reset(this.xOffset >> 4, this.yOffset >> 4, this.zOffset >> 4); // api 4
         if (this.waitingForChunk) { // relocated by the section grid: the parked entry belongs to the old chunk

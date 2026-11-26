@@ -25,7 +25,7 @@ public final class Substitution {
         String base = colon >= 0 ? s.substring(colon + 1) : s;
         switch (base) {
             case "rendertype_solid", "rendertype_cutout", "rendertype_cutout_mipped", "rendertype_translucent", "rendertype_tripwire",
-                 "terrain", "terrain_early_z" -> {
+                 "terrain", "terrain_early_z", "anim_inst" -> { // anim_inst: FWA-6 swinging blocks (own vertex layout)
                 return null; // terrain: section lists (P3-6), never substituted per draw
             }
             case "position", "position_color" -> {
