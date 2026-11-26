@@ -450,6 +450,16 @@ mainClass = 'dev.elemore.iroh.animtest.AnimPoseTest'
 jvmArgs '-ea'
 }
 
+// FWA-4: state-animated kinds (decider per kind, plans, classifiers, overlay part types, allocation). ./gradlew animKindsTest ; last line "# animkinds PASS n/n".
+tasks.register('animKindsTest', JavaExec) {
+group = 'verification'
+description = 'Block-animation state kinds: cauldron, composter, dripleaf, dust, bookshelf, campfire, end frame, repeater (headless)'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimKindsTest'
+jvmArgs '-ea'
+}
+
 // FWA-3: block-animation overlay life cycle (remesh counter 2 per interaction, hand-over without hole or double on random
 // timelines), 0 B/frame steady state, pose linearity. ./gradlew animRenderTest ; last line "# animrender PASS n/n".
 tasks.register('animRenderTest', JavaExec) {

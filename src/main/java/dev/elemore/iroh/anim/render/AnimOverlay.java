@@ -69,7 +69,8 @@ public final class AnimOverlay {
     public long started, remeshRequests, remeshLanded, finished, refused;
 
     private final double[] cosJ = new double[AnimParts.MAX], sinJ = new double[AnimParts.MAX], dfJ = new double[AnimParts.MAX];
-    private final boolean[] identJ = new boolean[AnimParts.MAX];
+    private final boolean[] identJ = new boolean[AnimParts.MAX], hideJ = new boolean[AnimParts.MAX], tintJ = new boolean[AnimParts.MAX];
+    private final double[] tintRef = new double[3 * AnimParts.MAX], tintCur = new double[3 * AnimParts.MAX], rgbTmp = new double[3];
     private final float[] tmp = new float[3];
 
     public AnimOverlay(VertexBuilder builder, int vertexSize, boolean wide, Remesher remesher) {
@@ -124,9 +125,9 @@ public final class AnimOverlay {
         } else {
             double v = value(e, now);
             if (e.state == RUNNING) {
-                e.track = AnimTrack.start(v, parts.fNew, now, swingTicks, easing);
+                e.track = AnimTrack.start(parts.startValue(v), parts.fNew, now, swingTicks, easing);
             } else {
-                e.hold = v;
+                e.hold = parts.startValue(v);
                 e.stateTick = now; // each block change re-queues the section build (cancelTasks): the arm window restarts
                 if (e.state != ARMING) {
                     e.state = ARMING;
@@ -270,15 +271,24 @@ public final class AnimOverlay {
         AnimQuads q = e.quads;
         AnimParts p = e.parts;
         for (int j = 0; j < p.count; j++) {
-            double df = f - p.fNew;
+            double df = f - p.fRef[j];
             dfJ[j] = df;
-            boolean moves = p.scaleUp || p.deg1[j] != 0 || p.t1[j * 3] != 0 || p.t1[j * 3 + 1] != 0 || p.t1[j * 3 + 2] != 0;
+            hideJ[j] = p.hidden(j, f);
+            int type = p.type[j];
+            boolean moves = type != AnimParts.RIGID || p.deg1[j] != 0 || p.t1[j * 3] != 0 || p.t1[j * 3 + 1] != 0 || p.t1[j * 3 + 2] != 0;
             identJ[j] = df == 0 || !moves;
+            tintJ[j] = type == AnimParts.TINT && !identJ[j];
             double r = Math.toRadians(p.deg1[j] * df);
             cosJ[j] = Math.cos(r);
             sinJ[j] = Math.sin(r);
-            if (p.scaleUp)
-                cosJ[j] = p.scaleAt(f); // button: the scale factor rides in the cosine slot (no rotation there)
+            if (type == AnimParts.SCALE)
+                cosJ[j] = p.scaleAt(j, f); // the scale factor rides in the cosine slot (a scaled part has no rotation)
+            if (tintJ[j]) {
+                AnimParts.tintAt(p.fRef[j], rgbTmp);
+                System.arraycopy(rgbTmp, 0, tintRef, j * 3, 3);
+                AnimParts.tintAt(f, rgbTmp);
+                System.arraycopy(rgbTmp, 0, tintCur, j * 3, 3);
+            }
         }
         WideVertexBuilder.QuadContext ctx = wide ? WideVertexBuilder.CONTEXT.get() : null;
         for (int l = 0; l < LAYERS; l++) {
@@ -304,11 +314,14 @@ public final class AnimOverlay {
 
     private void writeQuad(Entry e, AnimQuads q, AnimParts p, int k, AnimBatch b, WideVertexBuilder.QuadContext ctx) {
         int j = q.part[k];
+        if (hideJ[j])
+            return; // not on the model at this f (content that is not there yet, a book not on the shelf)
         boolean ident = identJ[j];
         if (ident && q.cull[k] >= 0 && (q.culledAtRest & 1 << q.cull[k]) != 0)
             return; // the static mesh culls this face at rest
         boolean rot = !ident && p.deg1[j] != 0;
-        boolean scl = !ident && p.scaleUp;
+        boolean scl = !ident && p.type[j] == AnimParts.SCALE;
+        boolean tint = tintJ[j] && q.tinted[k];
         double c = cosJ[j], s = sinJ[j], df = dfJ[j];
         // rotated face normal (shade ratio, pack vertex normal)
         float nx = q.faceNormal[k * 3], ny = q.faceNormal[k * 3 + 1], nz = q.faceNormal[k * 3 + 2];
@@ -347,7 +360,7 @@ public final class AnimOverlay {
             float px = q.pos[i * 3], py = q.pos[i * 3 + 1], pz = q.pos[i * 3 + 2];
             if (!ident) {
                 if (scl) {
-                    p.scale(c, px, py, pz, tmp, 0);
+                    p.scale(j, c, px, py, pz, tmp, 0);
                     px = tmp[0]; py = tmp[1]; pz = tmp[2];
                 } else if (rot) {
                     p.rotate(j, c, s, px, py, pz, tmp, 0);
@@ -359,10 +372,26 @@ public final class AnimOverlay {
                 }
             }
             int col = ratio == 1f ? q.color[i] : scale(q.color[i], ratio);
+            if (tint)
+                col = retint(col, tintRef, tintCur, j * 3);
             b.builder.vertex(ptr, q.baseX + px, q.baseY + py, q.baseZ + pz, col, q.uv[i * 2], q.uv[i * 2 + 1], q.light[i], q.packedNormal[k]);
             ptr += b.vertexSize;
         }
         b.advance(4);
+    }
+
+    /**
+     * Recolours a tinted vertex: the mesher's colour is {@code shade * tint(fRef)}, and red is never 0 in the dust tint, so
+     * the shade is red / tint red; the vertex gets {@code shade * tint(f)}. Alpha kept.
+     */
+    static int retint(int rgba, double[] ref, double[] cur, int o) {
+        double shade = (rgba & 0xFF) / 255.0 / ref[o];
+        int r = clamp(shade * cur[o]), g = clamp(shade * cur[o + 1]), b = clamp(shade * cur[o + 2]);
+        return rgba & 0xFF000000 | b << 16 | g << 8 | r;
+    }
+
+    private static int clamp(double v) {
+        return (int) Math.max(0, Math.min(255, Math.round(v * 255)));
     }
 
     /** RGB of an RGBA (memory order, 0xAABBGGRR) colour times r, alpha kept */

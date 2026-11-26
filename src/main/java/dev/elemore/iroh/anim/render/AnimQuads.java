@@ -21,6 +21,8 @@ public final class AnimQuads {
     public byte[] layer;
     /** moving part index ({@link AnimParts}); 0 = the first part */
     public byte[] part;
+    /** the quad's colour carries a block tint (colorIndex >= 0): redstone dust recolours these while the power animates */
+    public boolean[] tinted;
     /** quad takes directional shade (BakedQuad.isShade) and was shaded (not emissive, not RT tint-only) */
     public boolean[] shaded;
     /** faces culled at rest (bit = Direction.get3DDataValue()): a quad with that cull face is not drawn at identity */
@@ -50,6 +52,38 @@ public final class AnimQuads {
         layer = grow(layer, c);
         part = grow(part, c);
         shaded = grow(shaded, c);
+        tinted = grow(tinted, c);
+    }
+
+    /** an empty set with the block-wide data of this one (base, shade table, emission, id, rest cull mask) */
+    public AnimQuads emptyLike(int capacity) {
+        AnimQuads q = new AnimQuads(capacity);
+        System.arraycopy(dirShade, 0, q.dirShade, 0, 6);
+        q.culledAtRest = culledAtRest;
+        q.emission = emission;
+        q.blockId = blockId;
+        q.baseX = baseX;
+        q.baseY = baseY;
+        q.baseZ = baseZ;
+        return q;
+    }
+
+    /** append quad k of {@code src} as part {@code part}; returns its index */
+    public int copyQuad(AnimQuads src, int k, int part) {
+        int i = add();
+        System.arraycopy(src.pos, k * 12, pos, i * 12, 12);
+        System.arraycopy(src.uv, k * 8, uv, i * 8, 8);
+        System.arraycopy(src.faceNormal, k * 3, faceNormal, i * 3, 3);
+        System.arraycopy(src.sprite, k * 4, sprite, i * 4, 4);
+        System.arraycopy(src.color, k * 4, color, i * 4, 4);
+        System.arraycopy(src.light, k * 4, light, i * 4, 4);
+        packedNormal[i] = src.packedNormal[k];
+        cull[i] = src.cull[k];
+        layer[i] = src.layer[k];
+        shaded[i] = src.shaded[k];
+        tinted[i] = src.tinted[k];
+        this.part[i] = (byte) part;
+        return i;
     }
 
     /** append one quad; returns its index */

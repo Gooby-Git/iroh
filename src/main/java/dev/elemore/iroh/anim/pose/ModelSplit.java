@@ -2,8 +2,8 @@ package dev.elemore.iroh.anim.pose;
 
 /**
  * FWA-2: slices the quads of a gate or lever model into the parts that move separately, by quad position only (the caller
- * passes each quad's four corners as 12 floats, block-local 0..1). Written fresh from the geometry; UNVERIFIED against the
- * real baked quads until FWA-3 runs it over the live model.
+ * passes each quad's four corners as 12 floats, block-local 0..1). Written fresh from the geometry; Checked against the vanilla gate
+ * and lever models by animReplayTest.
  */
 public final class ModelSplit {
     private ModelSplit() {}
@@ -30,6 +30,14 @@ public final class ModelSplit {
         double a = 2.0 / 16, b = 14.0 / 16;
         if (lo < a - EPS || hi > b + EPS) return GatePart.POST;
         if (hi - lo < EPS && (Math.abs(lo - a) < EPS || Math.abs(lo - b) < EPS)) return GatePart.POST;
+        if (hi - lo < EPS && Math.abs(lo - 0.5) < EPS) {
+            // the two leaf tips meet on the middle line (8/16): a flat face there belongs to the leaf it closes. The left leaf's
+            // tip faces +width (towards the right leaf), the right leaf's faces -width: the winding normal (counter-clockwise
+            // from outside) says which. Without this both tips were called RIGHT (RQ-FWA3-a, animReplayTest gate 8/16).
+            float ax = q[6] - q[0], ay = q[7] - q[1], az = q[8] - q[2], bx = q[9] - q[3], by = q[10] - q[4], bz = q[11] - q[5];
+            float nw = w == 0 ? ay * bz - az * by : ax * by - ay * bx;
+            return nw > 0 ? GatePart.LEFT : GatePart.RIGHT;
+        }
         return sum / 4 < 0.5 ? GatePart.LEFT : GatePart.RIGHT;
     }
 

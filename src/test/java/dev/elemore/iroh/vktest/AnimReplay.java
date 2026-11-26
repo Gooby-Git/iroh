@@ -82,6 +82,7 @@ public final class AnimReplay {
     /** baked quads of one model: corners (12 floats, block units) and face uv rect (u0,v0,u1,v1 in 0..16) */
     static final class Baked {
         final List<float[]> quads = new ArrayList<>(), uvs = new ArrayList<>();
+        final List<Boolean> tints = new ArrayList<>(); // the face has a tintindex (redstone dust line quads)
         final List<Integer> dirs = new ArrayList<>(); // face direction after rotation: 0 down 1 up 2 north 3 south 4 west 5 east
     }
 
@@ -114,9 +115,46 @@ public final class AnimReplay {
         throw new IllegalStateException("no variant of " + block + " for " + props);
     }
 
+    /** blockstate "when" of a multipart entry: AND / OR lists, else every key must equal one of its "a|b" alternatives */
+    static boolean when(JsonObject w, Map<String, String> props) {
+        if (w.has("OR")) {
+            for (JsonElement e : w.getAsJsonArray("OR")) if (when(e.getAsJsonObject(), props)) return true;
+            return false;
+        }
+        if (w.has("AND")) {
+            for (JsonElement e : w.getAsJsonArray("AND")) if (!when(e.getAsJsonObject(), props)) return false;
+            return true;
+        }
+        for (Map.Entry<String, JsonElement> e : w.entrySet()) {
+            boolean ok = false;
+            for (String alt : e.getValue().getAsString().split("\\|")) ok |= alt.equals(props.get(e.getKey()));
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    /** the models a blockstate applies for the properties: one for "variants", every matching entry for "multipart" */
+    static List<Object[]> variants(String block, Map<String, String> props) throws Exception {
+        JsonObject root = JsonParser.parseString(read("assets/minecraft/blockstates/" + block + ".json")).getAsJsonObject();
+        if (root.has("variants")) return List.of(variant(block, props));
+        List<Object[]> out = new ArrayList<>();
+        for (JsonElement pe : root.getAsJsonArray("multipart")) {
+            JsonObject po = pe.getAsJsonObject();
+            if (po.has("when") && !when(po.getAsJsonObject("when"), props)) continue;
+            JsonElement a = po.get("apply");
+            JsonObject vo = a.isJsonArray() ? a.getAsJsonArray().get(0).getAsJsonObject() : a.getAsJsonObject();
+            out.add(new Object[]{vo.get("model").getAsString(), vo.has("x") ? vo.get("x").getAsInt() : 0, vo.has("y") ? vo.get("y").getAsInt() : 0});
+        }
+        return out;
+    }
+
     static Baked bake(String block, Map<String, String> props) throws Exception {
-        Object[] v = variant(block, props);
         Baked b = new Baked();
+        for (Object[] v : variants(block, props)) bakeModel(b, v);
+        return b;
+    }
+
+    static void bakeModel(Baked b, Object[] v) throws Exception {
         int vx = (Integer) v[1], vy = (Integer) v[2];
         for (JsonElement el : elements((String) v[0])) {
             JsonObject e = el.getAsJsonObject();
@@ -134,9 +172,9 @@ public final class AnimReplay {
                 b.quads.add(c);
                 b.uvs.add(uv);
                 b.dirs.add(rotateDir(d, vx, vy));
+                b.tints.add(f.has("tintindex"));
             }
         }
-        return b;
     }
 
     static float[] floats(JsonArray a) {
@@ -210,6 +248,8 @@ public final class AnimReplay {
     static final float[] SHADE = {0.5f, 1f, 0.8f, 0.8f, 0.6f, 0.6f};
     static final int LIGHT = 3 << 4 | 12 << 20; // block 3, sky 12 (LightTexture.pack)
     static boolean flatTexel;
+    /** redstone power the tinted quads of the next capture are coloured for (-1: no tint applied) */
+    static int tintPower = -1;
 
     /** what AnimCapture records for this model at rest (the mesher's flat light, white tint x face shade) */
     static AnimQuads capture(Baked m, int bx, int by, int bz, int layer) {
@@ -219,6 +259,9 @@ public final class AnimReplay {
             System.arraycopy(m.quads.get(k), 0, q.pos, i * 12, 12);
             float[] uv = m.uvs.get(k);
             int col = rgba(SHADE[m.dirs.get(k)]);
+            boolean tinted = tintPower >= 0 && m.tints.get(k);
+            if (tinted) col = tinted(SHADE[m.dirs.get(k)], tintPower);
+            q.tinted[i] = tinted;
             for (int v = 0; v < 4; v++) {
                 q.color[i * 4 + v] = col;
                 q.light[i * 4 + v] = LIGHT;
@@ -239,6 +282,14 @@ public final class AnimReplay {
     /** the test atlas: the model's 0..16 uv on the opaque left half (u 0..0.5), or one flat texel */
     static float texU(float u16) { return flatTexel ? 1f / 32 : u16 / 16f * 0.5f; }
     static float texV(float v16) { return flatTexel ? 1f / 32 : v16 / 16f; }
+
+    /** shade x the redstone dust colour at a power, as RGBA (memory order) */
+    static int tinted(float shade, int power) {
+        double[] t = new double[3];
+        dev.elemore.iroh.anim.kinds.RedstoneTint.rgb(power, t);
+        int r = (int) Math.round(255 * shade * t[0]), g = (int) Math.round(255 * shade * t[1]), b = (int) Math.round(255 * shade * t[2]);
+        return 0xFF000000 | b << 16 | g << 8 | r;
+    }
 
     /** ColorHelper.multiplyRGB(0xFFFFFFFF, shade) as RGBA (memory order) */
     static int rgba(float shade) {
@@ -308,11 +359,12 @@ public final class AnimReplay {
         AnimParts parts = new AnimParts();
         if (!parts.set(k, state("minecraft:" + block, k, oldP), state("minecraft:" + block, k, newP)))
             throw new IllegalStateException("parts " + block + " " + newP);
-        float[] cor = new float[12];
-        for (int i = 0; i < q.count; i++) {
-            System.arraycopy(q.pos, i * 12, cor, 0, 12);
-            q.part[i] = (byte) parts.classify(cor);
-        }
+        q = parts.assemble(q, null);
+        return framesOf(q, parts);
+    }
+
+    /** hold frame (first) and the frame at progress 1.0 (last) of an overlay over {@code q} / {@code parts}, decoded */
+    static List<float[]>[] framesOf(AnimQuads q, AnimParts parts) {
         AnimSectionMask.clear();
         AnimOverlay o = new AnimOverlay(new VertexBuilder.CompressedVertexBuilder(), 16, false, NO_REMESH);
         o.start(0, 64, 0, q, parts, 10, AnimEasing.LINEAR, 0);
@@ -394,10 +446,224 @@ public final class AnimReplay {
         report("lever", lever);
         report("button", button);
         for (String m : MISMATCH) System.out.println("  mismatch: " + m);
+        MISMATCH.clear();
+        stateKinds();
+    }
+
+
+    // ------------------------------------------------------------------------------------------------ FWA-4 state kinds
+
+    /** old -> new of a state kind: the assembled overlay's first frame is the OLD model, its frame at progress 1.0 the NEW one */
+    static void stateCase(AnimKind k, String oldBlock, Map<String, String> oldP, String newBlock, Map<String, String> newP, int[] tally) throws Exception {
+        tally[0]++;
+        Baked nb = bake(newBlock, newP), ob = bake(oldBlock, oldP);
+        tintPower = -1;
+        AnimQuads nq = capture(nb, 0, 64, 0, 1), oq = capture(ob, 0, 64, 0, 1);
+        AnimParts parts = new AnimParts();
+        String what = k + " " + oldBlock + oldP + " -> " + newBlock + newP;
+        if (!parts.set(k, state("minecraft:" + oldBlock, k, oldP), state("minecraft:" + newBlock, k, newP))) {
+            if (MISMATCH.size() < 12) MISMATCH.add(what + " NO PARTS");
+            return;
+        }
+        AnimQuads q = parts.assemble(nq, oq);
+        if (q == null) {
+            if (MISMATCH.size() < 12) MISMATCH.add(what + " NO QUADS");
+            return;
+        }
+        List<float[]>[] fr = framesOf(q, parts);
+        boolean start = sameQuads(fr[0], ob.quads, TOL), end = sameQuads(fr[1], nb.quads, TOL);
+        if (start && end) tally[1]++;
+        else {
+            if (MISMATCH.size() < 12) MISMATCH.add(what + (start ? "" : " START") + (end ? "" : " END") + " (" + fr[0].size() + "/" + ob.quads.size() + " hold, " + fr[1].size() + "/" + nb.quads.size() + " rest)");
+            if (Boolean.getBoolean("anim.debug") && DUMPED.add(k.name())) {
+                System.out.println("  dump " + what);
+                for (float[] c : ob.quads) System.out.println("    old  " + box(c));
+                for (float[] c : fr[0]) System.out.println("    hold " + box(c));
+            }
+        }
+    }
+
+    /** a state change with nothing to move: the plan is refused (the renderer then leaves the static mesh alone) */
+    static void noPlan(AnimKind k, String block, Map<String, String> oldP, Map<String, String> newP, int[] tally) {
+        tally[0]++;
+        AnimParts parts = new AnimParts();
+        if (!parts.set(k, state("minecraft:" + block, k, oldP), state("minecraft:" + block, k, newP))) tally[1]++;
+        else if (MISMATCH.size() < 12) MISMATCH.add(k + " " + oldP + " -> " + newP + " should have no plan");
+    }
+
+    static String b(boolean v) { return Boolean.toString(v); }
+
+    static void stateKinds() throws Exception {
+        int[] cauldron = new int[2], composter = new int[2], dripleaf = new int[2], dust = new int[2], shelf = new int[2], campfire = new int[2],
+                eye = new int[2], repeater = new int[2], none = new int[2];
+        // cauldron: level 1..3 of water and powder snow (content = one up quad, frame identical), and filling / emptying
+        // through the plain cauldron block (the content exists in one model only) and lava (the level-3 geometry)
+        for (String id : new String[]{"water_cauldron", "powder_snow_cauldron"}) {
+            for (int a = 1; a <= 3; a++) {
+                for (int c = 1; c <= 3; c++) if (a != c) stateCase(AnimKind.CAULDRON, id, props("level", "" + a), id, props("level", "" + c), cauldron);
+                stateCase(AnimKind.CAULDRON, "cauldron", props(), id, props("level", "" + a), cauldron);
+                stateCase(AnimKind.CAULDRON, id, props("level", "" + a), "cauldron", props(), cauldron);
+            }
+        }
+        stateCase(AnimKind.CAULDRON, "cauldron", props(), "lava_cauldron", props(), cauldron);
+        stateCase(AnimKind.CAULDRON, "lava_cauldron", props(), "cauldron", props(), cauldron);
+        // composter: level 0..8 (contents1..7 and "ready"); 7 <-> 8 has the same geometry and is refused
+        int[][] cp = {{0, 1}, {1, 0}, {0, 4}, {4, 0}, {0, 7}, {7, 0}, {0, 8}, {8, 0}, {1, 2}, {2, 1}, {3, 6}, {6, 2}, {1, 7}, {8, 3}, {5, 8}};
+        for (int[] c : cp) stateCase(AnimKind.COMPOSTER, "composter", props("level", "" + c[0]), "composter", props("level", "" + c[1]), composter);
+        noPlan(AnimKind.COMPOSTER, "composter", props("level", "7"), props("level", "8"), none);
+        noPlan(AnimKind.COMPOSTER, "composter", props("level", "8"), props("level", "7"), none);
+        // big dripleaf: four facings, every tilt pair; none <-> unstable is the same model
+        String[][] tp = {{"none", "partial"}, {"none", "full"}, {"partial", "full"}, {"partial", "none"}, {"full", "none"}, {"full", "partial"}, {"unstable", "partial"}, {"partial", "unstable"}, {"unstable", "full"}, {"full", "unstable"}};
+        for (String f : FACINGS) {
+            for (String[] t : tp) stateCase(AnimKind.DRIPLEAF, "big_dripleaf", props("facing", f, "tilt", t[0], "waterlogged", "false"), "big_dripleaf", props("facing", f, "tilt", t[1], "waterlogged", "false"), dripleaf);
+            noPlan(AnimKind.DRIPLEAF, "big_dripleaf", props("facing", f, "tilt", "none"), props("facing", f, "tilt", "unstable"), none);
+            noPlan(AnimKind.DRIPLEAF, "big_dripleaf", props("facing", f, "tilt", "unstable"), props("facing", f, "tilt", "none"), none);
+        }
+        // redstone dust: the geometry never changes with the power (a dot, a line, a corner with an upward step)
+        String[][] conn = {{"none", "none", "none", "none"}, {"side", "none", "side", "none"}, {"side", "side", "none", "none"}, {"up", "none", "side", "side"}};
+        for (String[] c : conn)
+            for (int[] pw : new int[][]{{0, 15}, {15, 0}, {3, 4}, {9, 2}, {0, 1}, {14, 15}})
+                stateCase(AnimKind.REDSTONE_DUST, "redstone_wire", props("north", c[0], "east", c[1], "south", c[2], "west", c[3], "power", "" + pw[0]),
+                        "redstone_wire", props("north", c[0], "east", c[1], "south", c[2], "west", c[3], "power", "" + pw[1]), dust);
+        // chiseled bookshelf: every facing, every slot gained and lost over a few fill patterns, two changes at once (one gained,
+        // one lost: books of the new AND the old model are drawn), three at once; four at once is refused
+        for (String f : FACINGS) {
+            for (int pattern : new int[]{0, 0b101010, 0b111111, 0b010011}) {
+                for (int slot = 0; slot < 6; slot++) {
+                    int a = pattern, c = pattern ^ 1 << slot;
+                    stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, a), "chiseled_bookshelf", shelfProps(f, c), shelf);
+                    stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, c), "chiseled_bookshelf", shelfProps(f, a), shelf);
+                }
+            }
+            stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0b000011), "chiseled_bookshelf", shelfProps(f, 0b000110), shelf);
+            stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0b010101), "chiseled_bookshelf", shelfProps(f, 0b101010), shelf);
+            stateCase(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0), "chiseled_bookshelf", shelfProps(f, 0b001011), shelf);
+            noPlan(AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps(f, 0), shelfProps(f, 0b001111), none);
+        }
+        // campfire and end portal frame: the flames / the eye exist in the lit / filled model only
+        for (String f : FACINGS)
+            for (boolean lit : new boolean[]{false, true}) {
+                stateCase(AnimKind.CAMPFIRE, "campfire", props("facing", f, "lit", b(lit)), "campfire", props("facing", f, "lit", b(!lit)), campfire);
+                stateCase(AnimKind.CAMPFIRE, "soul_campfire", props("facing", f, "lit", b(lit)), "soul_campfire", props("facing", f, "lit", b(!lit)), campfire);
+                stateCase(AnimKind.END_FRAME, "end_portal_frame", props("facing", f, "eye", b(lit)), "end_portal_frame", props("facing", f, "eye", b(!lit)), eye);
+            }
+        // repeater: the sliding torch, every facing and delay pair, lit or not
+        for (String f : FACINGS)
+            for (int a = 1; a <= 4; a++)
+                for (int c = 1; c <= 4; c++)
+                    if (a != c)
+                        for (boolean on : new boolean[]{false, true})
+                            stateCase(AnimKind.REPEATER, "repeater", props("facing", f, "delay", "" + a, "locked", "false", "powered", b(on)),
+                                    "repeater", props("facing", f, "delay", "" + c, "locked", "false", "powered", b(on)), repeater);
+        report("cauldron (water, powder snow, empty, lava)", cauldron);
+        report("composter", composter);
+        report("big dripleaf", dripleaf);
+        report("redstone dust (geometry)", dust);
+        report("chiseled bookshelf", shelf);
+        report("campfire", campfire);
+        report("end portal frame eye", eye);
+        report("repeater", repeater);
+        check("state changes with the same geometry are refused (composter 7 <-> 8, dripleaf none <-> unstable, bookshelf with 4 changes): " + none[1] + "/" + none[0], none[0] > 0 && none[1] == none[0]);
+        for (String m : MISMATCH) System.out.println("  mismatch: " + m);
+        MISMATCH.clear();
+    }
+
+    static Map<String, String> shelfProps(String facing, int mask) {
+        Map<String, String> m = props("facing", facing);
+        for (int i = 0; i < 6; i++) m.put("slot_" + i + "_occupied", b((mask >> i & 1) != 0));
+        return m;
     }
 
     static void report(String what, int[] t) {
         check("poses vs vanilla models, " + what + ": first overlay frame = old model, last = new model (" + t[1] + "/" + t[0] + ")", t[0] > 0 && t[1] == t[0]);
+    }
+
+
+    // ------------------------------------------------------------------------------------------------ FWA-4 pixel scenes
+
+    /** one state change drawn on the lavapipe scene: block at (8, 65, 8), static meshes of both states, overlay of the change */
+    record Scene(String name, AnimKind kind, String oldBlock, Map<String, String> oldP, String newBlock, Map<String, String> newP, int tintOld, int tintNew, int tol) {}
+
+    static List<Scene> scenes() {
+        List<Scene> l = new ArrayList<>();
+        l.add(new Scene("cauldron level 1 -> 3", AnimKind.CAULDRON, "water_cauldron", props("level", "1"), "water_cauldron", props("level", "3"), -1, -1, 1));
+        l.add(new Scene("cauldron emptied (level 2 -> cauldron)", AnimKind.CAULDRON, "water_cauldron", props("level", "2"), "cauldron", props(), -1, -1, 1));
+        l.add(new Scene("composter level 5 -> 0 (content from the old model)", AnimKind.COMPOSTER, "composter", props("level", "5"), "composter", props("level", "0"), -1, -1, 1));
+        l.add(new Scene("big dripleaf partial -> full tilt", AnimKind.DRIPLEAF, "big_dripleaf", props("facing", "south", "tilt", "partial"), "big_dripleaf", props("facing", "south", "tilt", "full"), -1, -1, 1));
+        l.add(new Scene("redstone dust power 0 -> 15", AnimKind.REDSTONE_DUST, "redstone_wire", props("north", "side", "east", "none", "south", "side", "west", "none", "power", "0"),
+                "redstone_wire", props("north", "side", "east", "none", "south", "side", "west", "none", "power", "15"), 0, 15, 4));
+        l.add(new Scene("chiseled bookshelf: a book put in (slot 1)", AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps("south", 0b000001), "chiseled_bookshelf", shelfProps("south", 0b000011), -1, -1, 1));
+        l.add(new Scene("chiseled bookshelf: a book taken out (slot 4)", AnimKind.BOOKSHELF, "chiseled_bookshelf", shelfProps("south", 0b010010), "chiseled_bookshelf", shelfProps("south", 0b000010), -1, -1, 1));
+        l.add(new Scene("campfire lit", AnimKind.CAMPFIRE, "campfire", props("facing", "south", "lit", "false"), "campfire", props("facing", "south", "lit", "true"), -1, -1, 1));
+        l.add(new Scene("campfire put out (flames from the old model)", AnimKind.CAMPFIRE, "campfire", props("facing", "south", "lit", "true"), "campfire", props("facing", "south", "lit", "false"), -1, -1, 1));
+        l.add(new Scene("end portal frame eye", AnimKind.END_FRAME, "end_portal_frame", props("facing", "south", "eye", "false"), "end_portal_frame", props("facing", "south", "eye", "true"), -1, -1, 1));
+        l.add(new Scene("repeater delay 1 -> 3", AnimKind.REPEATER, "repeater", props("facing", "south", "delay", "1", "locked", "false", "powered", "false"),
+                "repeater", props("facing", "south", "delay", "3", "locked", "false", "powered", "false"), -1, -1, 1));
+        l.add(new Scene("repeater delay 4 -> 2", AnimKind.REPEATER, "repeater", props("facing", "west", "delay", "4", "locked", "false", "powered", "true"),
+                "repeater", props("facing", "west", "delay", "2", "locked", "false", "powered", "true"), -1, -1, 1));
+        return l;
+    }
+
+    static AnimParts sceneParts(Scene sc) {
+        AnimParts p = new AnimParts();
+        if (!p.set(sc.kind(), state("minecraft:" + sc.oldBlock(), sc.kind(), sc.oldP()), state("minecraft:" + sc.newBlock(), sc.kind(), sc.newP())))
+            throw new IllegalStateException("scene " + sc.name());
+        return p;
+    }
+
+    /** the scene's overlay: hold frame (hold = true), or advanced to progress 0..1 (>= 1: the frame that rests at the new state) */
+    static AnimOverlay sceneOverlay(Scene sc, double progress, boolean hold) throws Exception {
+        AnimSectionMask.clear();
+        tintPower = sc.tintNew();
+        AnimQuads nq = capture(bake(sc.newBlock(), sc.newP()), 8, 65, 8, 1);
+        tintPower = sc.tintOld();
+        AnimQuads oq = capture(bake(sc.oldBlock(), sc.oldP()), 8, 65, 8, 1);
+        tintPower = -1;
+        AnimParts p = sceneParts(sc);
+        AnimQuads q = p.assemble(nq, oq);
+        AnimOverlay o = new AnimOverlay(new VertexBuilder.CompressedVertexBuilder(), 16, false, NO_REMESH);
+        o.start(8, 65, 8, q, p, 10, AnimEasing.LINEAR, 0);
+        o.frame(0);
+        if (!hold) {
+            double dur = 10 * Math.abs(p.fNew - p.fOld);
+            o.onSectionBuilt(0, 64, 0, AnimSectionMask.bitsFor(0, 64, 0));
+            o.frame(1);
+            o.frame(1 + (progress >= 1 ? dur + 1 : dur * progress));
+        }
+        return o;
+    }
+
+    static void sceneChecks(MemoryStack s, TerrainWorldReplay.Dev d, boolean flat, Scene sc, List<float[]> fp, List<float[]> fu, List<Integer> fc,
+                            long[] floorOnly, byte[] floorImg) throws Exception {
+        List<float[]> op = new ArrayList<>(fp), ou = new ArrayList<>(fu), np = new ArrayList<>(fp), nu = new ArrayList<>(fu);
+        List<Integer> oc = new ArrayList<>(fc), nc = new ArrayList<>(fc);
+        tintPower = sc.tintOld();
+        staticModel(bake(sc.oldBlock(), sc.oldP()), 8, 65, 8, op, ou, oc);
+        tintPower = sc.tintNew();
+        staticModel(bake(sc.newBlock(), sc.newP()), 8, 65, 8, np, nu, nc);
+        tintPower = -1;
+        if (!flat) {
+            byte[] ref = image(s, d, mesh(s, d, np, nu, nc), null, 0, 0);
+            AnimOverlay rest = sceneOverlay(sc, 1.0, false);
+            byte[] ov = image(s, d, floorOnly, rest.batches[1], overlayBuffer(s, d, rest.batches[1]), 0);
+            int px = TerrainWorldReplay.diffPixels(ref, floorImg);
+            check("scene " + sc.name() + ": static new state (" + px + " px over the floor) == masked section + overlay at progress 1.0, SHA-identical ("
+                    + TerrainWorldReplay.diffPixels(ref, ov) + " px differ)", px > 0 && Arrays.equals(TerrainWorldReplay.sha(ref), TerrainWorldReplay.sha(ov)));
+            AnimOverlay mid = sceneOverlay(sc, 0.5, false);
+            byte[] mi = image(s, d, floorOnly, mid.batches[1], overlayBuffer(s, d, mid.batches[1]), 0);
+            byte[] refOld = image(s, d, mesh(s, d, op, ou, oc), null, 0, 0);
+            check("scene " + sc.name() + ": negative control, mid-way differs from both states (" + TerrainWorldReplay.diffPixels(ref, mi) + " / "
+                    + TerrainWorldReplay.diffPixels(refOld, mi) + " px)", TerrainWorldReplay.diffPixels(ref, mi) > 0 && TerrainWorldReplay.diffPixels(refOld, mi) > 0);
+            rest.free();
+            mid.free();
+        } else {
+            byte[] ref = image(s, d, mesh(s, d, op, ou, oc), null, 0, 0);
+            AnimOverlay hold = sceneOverlay(sc, 0, true);
+            byte[] ov = image(s, d, floorOnly, hold.batches[1], overlayBuffer(s, d, hold.batches[1]), 0);
+            int diff = maxChannelDiff(ref, ov);
+            check("scene " + sc.name() + " (flat texel): the old state == the overlay's first frame, max channel diff " + diff + " (<= " + sc.tol() + ")", diff <= sc.tol());
+            hold.free();
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ part 2: pixels
@@ -596,6 +862,7 @@ public final class AnimReplay {
                     hold.free();
                     rest.free();
                 }
+                for (Scene sc : scenes()) sceneChecks(s, d, flat, sc, fp, fu, fc, floorOnly, floorImg);
             }
             d.close();
             int errs = Float16Repro.ERRORS.size() - before;

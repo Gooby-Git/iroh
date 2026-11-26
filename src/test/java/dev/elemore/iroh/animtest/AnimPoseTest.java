@@ -102,7 +102,8 @@ public class AnimPoseTest {
 
         // ---- lever: the handle tip goes from the -45 tilt to the +45 tilt (about the base pivot) ----
         for (Mount m : Mount.values()) for (Facing f : Facing.values()) {
-            double[] u = m.up(f), t = m == Mount.WALL ? new double[]{0, 1, 0} : new double[]{f.dx, 0, f.dz};
+            // wall levers swing in the vertical plane with tangent DOWN (the floor model's facing tangent carried through x = 90; RQ-FWA3-a)
+            double[] u = m.up(f), t = m == Mount.WALL ? new double[]{0, -1, 0} : new double[]{f.dx, 0, f.dz};
             double[] base = {0.5 - u[0] * (0.5 - 1.0 / 16), 0.5 - u[1] * (0.5 - 1.0 / 16), 0.5 - u[2] * (0.5 - 1.0 / 16)};
             double L = 10.0 / 16, c = Math.sqrt(0.5);
             double[] off = new double[3], on = new double[3];
@@ -113,11 +114,26 @@ public class AnimPoseTest {
             check(ok, "lever " + m + " " + f + ": handle tip -45 -> +45");
         }
 
-        // ---- button: sinks 1/16 into the surface ----
-        for (Mount m : Mount.values()) {
-            double[] u = m.up(Facing.EAST), o = new double[3];
-            Poses.button(m, Facing.EAST, 1).apply(0.5, 0.5, 0.5, o);
-            check(Math.abs(o[0] - (0.5 - u[0] / 16)) < E && Math.abs(o[1] - (0.5 - u[1] / 16)) < E && Math.abs(o[2] - (0.5 - u[2] / 16)) < E, "button " + m + ": pressed sinks 1/16");
+        // ---- button: a scale of the thickness 2/16 -> 1.02/16 about the surface plane (RQ-FWA3-a), not a translation ----
+        for (Mount m : Mount.values()) for (Facing f : Facing.values()) {
+            Poses.Scale sc = Poses.button(m, f);
+            double[] u = m.up(f), o = new double[3];
+            double[] surf = {0.5 - 0.5 * u[0], 0.5 - 0.5 * u[1], 0.5 - 0.5 * u[2]};
+            double[] tip = new double[3];
+            for (int i2 = 0; i2 < 3; i2++) tip[i2] = surf[i2] + u[i2] * 2.0 / 16; // the released button's outer face
+            sc.apply(tip[0], tip[1], tip[2], 0, 1, o);
+            boolean ok = true;
+            for (int i2 = 0; i2 < 3; i2++) ok &= Math.abs(o[i2] - (surf[i2] + u[i2] * 1.02 / 16)) < E;
+            sc.apply(surf[0], surf[1], surf[2], 0, 1, o);
+            for (int i2 = 0; i2 < 3; i2++) ok &= Math.abs(o[i2] - surf[i2]) < E;
+            sc.apply(tip[0], tip[1], tip[2], 0, 0, o);
+            for (int i2 = 0; i2 < 3; i2++) ok &= Math.abs(o[i2] - tip[i2]) < E;
+            sc.apply(tip[0], tip[1], tip[2], 1, 0, o); // from the pressed model back: the pressed face (1.02/16) goes out to 2/16
+            double[] pressedFace = new double[3];
+            for (int i2 = 0; i2 < 3; i2++) pressedFace[i2] = surf[i2] + u[i2] * 1.02 / 16;
+            sc.apply(pressedFace[0], pressedFace[1], pressedFace[2], 1, 0, o);
+            for (int i2 = 0; i2 < 3; i2++) ok &= Math.abs(o[i2] - tip[i2]) < E;
+            check(ok, "button " + m + " " + f + ": scale about the surface, released 2/16 <-> pressed 1.02/16 (surface fixed)");
         }
 
         // ---- repeater torch: 2/16 per delay step along the facing axis, delay 1 = drawn default ----
@@ -161,6 +177,10 @@ public class AnimPoseTest {
         check(ModelSplit.gate(Facing.SOUTH, left) == ModelSplit.GatePart.LEFT && ModelSplit.gate(Facing.SOUTH, right) == ModelSplit.GatePart.RIGHT, "gate split: leaf quads go left / right");
         float[] zleft = quad(0.45f, 6f / 16, 3f / 16, 0.55f, 9f / 16, 7f / 16, 0);
         check(ModelSplit.gate(Facing.EAST, zleft) == ModelSplit.GatePart.LEFT, "gate split reads z as the width axis for east / west");
+        // the 8/16 tie (RQ-FWA3-a): the two leaf tips are flat faces on the middle line; the winding normal picks the leaf they close
+        float[] tipLeft = {0.5f, 0.6f, 0.55f, 0.5f, 0.4f, 0.55f, 0.5f, 0.4f, 0.45f, 0.5f, 0.6f, 0.45f}; // winding normal +x (towards the right leaf)
+        float[] tipRight = {0.5f, 0.6f, 0.45f, 0.5f, 0.4f, 0.45f, 0.5f, 0.4f, 0.55f, 0.5f, 0.6f, 0.55f}; // winding normal -x
+        check(ModelSplit.gate(Facing.SOUTH, tipLeft) == ModelSplit.GatePart.LEFT && ModelSplit.gate(Facing.SOUTH, tipRight) == ModelSplit.GatePart.RIGHT, "gate split: the tip faces on the 8/16 line go to the leaf they close");
         float[] base = quad(5f / 16, 0, 4f / 16, 11f / 16, 3f / 16, 12f / 16, 0);
         float[] handle = quad(7f / 16, 1f / 16, 7f / 16, 9f / 16, 11f / 16, 9f / 16, 0);
         check(ModelSplit.lever(Mount.FLOOR, Facing.NORTH, base) == ModelSplit.LeverPart.BASE && ModelSplit.lever(Mount.FLOOR, Facing.NORTH, handle) == ModelSplit.LeverPart.HANDLE, "lever split: base vs handle on the floor");

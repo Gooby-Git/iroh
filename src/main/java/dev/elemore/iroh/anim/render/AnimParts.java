@@ -2,6 +2,9 @@ package dev.elemore.iroh.anim.render;
 
 import dev.elemore.iroh.anim.AnimKind;
 import dev.elemore.iroh.anim.AnimState;
+import dev.elemore.iroh.anim.kinds.KindPlan;
+import dev.elemore.iroh.anim.kinds.RedstoneTint;
+import dev.elemore.iroh.anim.kinds.StateKinds;
 import dev.elemore.iroh.anim.pose.AnimPose;
 import dev.elemore.iroh.anim.pose.Facing;
 import dev.elemore.iroh.anim.pose.ModelSplit;
@@ -19,9 +22,16 @@ import dev.elemore.iroh.anim.pose.Poses;
  * the old state's model (animReplayTest checks this against the vanilla block models).
  *
  * <p>Part 0 is the static part of split models (gate posts, lever base) or the only part.
+ *
+ * <p>FWA-4 adds per-part kinds on the same footing: a part may SCALE along an axis about a plane (button thickness,
+ * campfire flames, the end portal eye), TINT (redstone dust colour), be hidden by its value g(f) (content that is absent at
+ * f = 0, a book that is not on the shelf yet), and take its quads from the OLD state's model ({@link #fRef}); see
+ * {@link KindPlan} and {@link #assemble}. Every part's pose is relative to {@code fRef[j]}: the f of the model whose quads it
+ * draws (the new state's f for all FWA-3 kinds).
  */
 public final class AnimParts {
-    public static final int MAX = 3;
+    public static final int MAX = KindPlan.MAX;
+    public static final int RIGID = KindPlan.RIGID, SCALE = KindPlan.SCALE, TINT = KindPlan.TINT;
 
     public int count;
     public final double[] pivot = new double[MAX * 3], axis = new double[MAX * 3], t1 = new double[MAX * 3], deg1 = new double[MAX];
@@ -32,25 +42,66 @@ public final class AnimParts {
     Facing facing;
     Mount mount;
 
-    /**
-     * Button (all parts): vanilla's pressed button is a THINNER model (1/16 against 2/16, same base on the surface), not the
-     * unpressed one moved in, so the button is scaled along the mount's up vector about its surface plane: thickness
-     * {@code (2 - f) / 16}. FWA-2's Poses.button translation would float the released button 1/16 off its wall for the
-     * first frames (animReplayTest against the vanilla models; retro-queue RQ-FWA3-a).
-     */
-    public boolean scaleUp;
-    public final double[] up = new double[3], plane = new double[3];
+    /** per part: transform type, size model of a SCALE part, f of the model the quads come from, visibility g = ga + gb f */
+    public final int[] type = new int[MAX], sizeKind = new int[MAX];
+    public final double[] fRef = new double[MAX], ga = new double[MAX], gb = new double[MAX];
+    public final boolean[] hideLow = new boolean[MAX], hideHigh = new boolean[MAX];
+    /** SCALE parts: unit vector the part grows along, and a point of the plane it grows from */
+    public final double[] up = new double[MAX * 3], plane = new double[MAX * 3];
+    /** f is an absolute coordinate of the state (a retarget keeps the current value) */
+    public boolean absolute = true;
+    private KindPlan plan;
 
-    /** button thickness at f, in blocks */
-    static double buttonThickness(double f) {
-        return (2 - 0.98 * f) / 16.0; // button.json 2/16, button_pressed.json 1.02/16
+    /** the animation value to start a retargeted track from: the current one, or this plan's own start when f is relative */
+    public double startValue(double current) {
+        return absolute ? current : fOld;
     }
 
-    /** The kinds FWA-3 draws. Others (repeater, state kinds of FWA-4) are left to the static mesh. */
+    /** any part draws its quads from the old model: {@link #assemble} needs the old state's capture */
+    public boolean usesOld() {
+        return plan != null && plan.usesOld;
+    }
+
+    /** the state-animated kinds of FWA-4 draw through {@link KindPlan} */
+    public boolean isState() {
+        return plan != null;
+    }
+
+    /** SCALE part j: size(f) / size(fRef) */
+    public double scaleAt(int j, double f) {
+        return size(j, f) / size(j, fRef[j]);
+    }
+
+    private double size(int j, double f) {
+        return sizeKind[j] == KindPlan.SIZE_BUTTON ? Poses.BUTTON_THICKNESS + (Poses.BUTTON_PRESSED_THICKNESS - Poses.BUTTON_THICKNESS) * f : f;
+    }
+
+    /** part j is hidden at f (g outside the open interval) */
+    public boolean hidden(int j, double f) {
+        double g = ga[j] + gb[j] * f;
+        return hideLow[j] && g <= 1e-3 || hideHigh[j] && g >= 1 - 1e-3;
+    }
+
+    /** TINT: the dust colour at f (rgb 0..1) */
+    public static void tintAt(double f, double[] out) {
+        RedstoneTint.rgb(RedstoneTint.powerOf(f), out);
+    }
+
+    /** SCALE part j: (x, y, z) scaled by {@code s} along its up vector about its plane, into out[o..o+2] */
+    void scale(int j, double s, double x, double y, double z, float[] out, int o) {
+        double ux = up[j * 3], uy = up[j * 3 + 1], uz = up[j * 3 + 2];
+        double d = (x - plane[j * 3]) * ux + (y - plane[j * 3 + 1]) * uy + (z - plane[j * 3 + 2]) * uz;
+        double k = (s - 1) * d;
+        out[o] = (float) (x + k * ux);
+        out[o + 1] = (float) (y + k * uy);
+        out[o + 2] = (float) (z + k * uz);
+    }
+
+    /** The kinds the overlay draws (FWA-3 and FWA-4). Others (vault, jukebox: no geometry to move) are left to the static mesh. */
     public static boolean drawable(AnimKind k) {
         return switch (k) {
             case DOOR, TRAPDOOR, FENCE_GATE, LEVER, BUTTON -> true;
-            default -> false;
+            default -> StateKinds.handles(k);
         };
     }
 
@@ -66,18 +117,21 @@ public final class AnimParts {
     public boolean set(AnimKind k, AnimState oldS, AnimState newS) {
         kind = k;
         count = 0;
-        scaleUp = false;
+        plan = null;
+        absolute = true;
         fOld = fOf(k, oldS);
         fNew = fOf(k, newS);
+        if (StateKinds.handles(k))
+            return setState(StateKinds.plan(k, oldS, newS));
         try {
             switch (k) {
                 case DOOR -> {
                     facing = facing(newS);
-                    one(Poses.door(facing, "right".equals(newS.get("hinge")), 1));
+                    add(Poses.door(facing, "right".equals(newS.get("hinge")), 1));
                 }
                 case TRAPDOOR -> {
                     facing = facing(newS);
-                    one(Poses.trapdoor(facing, "top".equals(newS.get("half")), 1));
+                    add(Poses.trapdoor(facing, "top".equals(newS.get("half")), 1));
                 }
                 case FENCE_GATE -> {
                     facing = facing(newS.bool("open") ? newS : oldS); // the open state's facing (FWA-2 Poses.gateLeaf)
@@ -90,21 +144,19 @@ public final class AnimParts {
                     mount = mount(newS);
                     add(AnimPose.IDENTITY);
                     add(Poses.lever(mount, facing, 1));
-                    // animReplayTest vs vanilla: FWA-2's wall lever tilts the wrong way (floor and ceiling are right).
-                    // RQ-FWA3-a: drop this flip in the same commit that fixes Poses.lever for WALL.
-                    if (mount == Mount.WALL)
-                        deg1[1] = -deg1[1];
                 }
                 case BUTTON -> {
                     facing = facing(newS);
                     mount = mount(newS);
-                    add(AnimPose.IDENTITY);
-                    double[] u = mount.up(facing);
+                    int j = count++; // one part, a scale along the mount's up vector about its surface (Poses.button)
+                    Poses.Scale sc = Poses.button(mount, facing);
+                    type[j] = SCALE;
+                    sizeKind[j] = KindPlan.SIZE_BUTTON;
+                    fRef[j] = fNew;
                     for (int a = 0; a < 3; a++) {
-                        up[a] = u[a];
-                        plane[a] = 0.5 - 0.5 * u[a]; // a point of the face the button sits on
+                        up[a] = sc.up()[a];
+                        plane[a] = sc.plane()[a];
                     }
-                    scaleUp = true;
                 }
                 default -> { return false; }
             }
@@ -114,24 +166,73 @@ public final class AnimParts {
         return true;
     }
 
-    private void one(AnimPose p) { add(p); }
 
-    /** button: the factor that maps the new model's thickness to the thickness at {@code f} */
-    public double scaleAt(double f) {
-        return buttonThickness(f) / buttonThickness(fNew);
+    /** FWA-4: take the parts from a state kind's plan; false when there is nothing to move */
+    private boolean setState(KindPlan p) {
+        if (p == null)
+            return false;
+        plan = p;
+        fOld = p.fOld;
+        fNew = p.fNew;
+        absolute = p.absolute;
+        count = p.count;
+        for (int j = 0; j < count; j++) {
+            type[j] = p.type[j];
+            sizeKind[j] = p.sizeKind[j];
+            fRef[j] = p.fRef[j];
+            ga[j] = p.ga[j];
+            gb[j] = p.gb[j];
+            hideLow[j] = p.hideLow[j];
+            hideHigh[j] = p.hideHigh[j];
+            deg1[j] = p.deg1[j];
+            for (int a = 0; a < 3; a++) {
+                pivot[j * 3 + a] = p.pivot[j * 3 + a];
+                axis[j * 3 + a] = p.axis[j * 3 + a];
+                t1[j * 3 + a] = p.t1[j * 3 + a];
+                up[j * 3 + a] = p.up[j * 3 + a];
+                plane[j * 3 + a] = p.plane[j * 3 + a];
+            }
+        }
+        return true;
     }
 
-    /** button: (x, y, z) scaled by {@code s} along {@link #up} about {@link #plane}, into out[o..o+2] */
-    void scale(double s, double x, double y, double z, float[] out, int o) {
-        double d = (x - plane[0]) * up[0] + (y - plane[1]) * up[1] + (z - plane[2]) * up[2];
-        double k = (s - 1) * d;
-        out[o] = (float) (x + k * up[0]);
-        out[o + 1] = (float) (y + k * up[1]);
-        out[o + 2] = (float) (z + k * up[2]);
+    /**
+     * The quads the overlay draws, with their parts set. FWA-3 kinds: the new model's quads classified by {@link #classify}.
+     * State kinds: the new model's quads plus, for parts that only the old model has, the old model's quads ({@code old} may
+     * be null when {@link #usesOld} is false); the plan's classifier picks the part of each quad of each model (-1 = dropped).
+     * Null when the old capture is needed and missing. The new capture is reused when nothing is added to it.
+     */
+    public AnimQuads assemble(AnimQuads nq, AnimQuads old) {
+        float[] c = new float[12];
+        if (plan == null) {
+            for (int k = 0; k < nq.count; k++) {
+                System.arraycopy(nq.pos, k * 12, c, 0, 12);
+                nq.part[k] = (byte) classify(c);
+            }
+            return nq;
+        }
+        if (plan.usesOld && old == null)
+            return null;
+        AnimQuads out = nq.emptyLike(nq.count + (old == null ? 0 : old.count));
+        for (int m = 0; m < 2; m++) {
+            AnimQuads src = m == 0 ? nq : old;
+            if (src == null)
+                continue;
+            for (int k = 0; k < src.count; k++) {
+                System.arraycopy(src.pos, k * 12, c, 0, 12);
+                int part = plan.classifier.part(c, m == 0);
+                if (part >= 0)
+                    out.copyQuad(src, k, part);
+            }
+        }
+        return out;
     }
 
     private void add(AnimPose p) {
         int j = count++;
+        type[j] = RIGID;
+        fRef[j] = fNew;
+        gb[j] = 1;
         pivot[j * 3] = p.px(); pivot[j * 3 + 1] = p.py(); pivot[j * 3 + 2] = p.pz();
         axis[j * 3] = p.kx(); axis[j * 3 + 1] = p.ky(); axis[j * 3 + 2] = p.kz();
         t1[j * 3] = p.tx(); t1[j * 3 + 1] = p.ty(); t1[j * 3 + 2] = p.tz();
@@ -173,28 +274,9 @@ public final class AnimParts {
         return 0;
     }
 
-    /**
-     * The leaves' tip faces lie exactly on the middle line (x or z = 8/16), where ModelSplit.gate's "centre below 0.5"
-     * rule calls both RIGHT; such a face belongs to the leaf whose inverse pose brought it there (tested in order).
-     */
+    /** the quad (already mapped back to the default model's frame) belongs to the left / right leaf: ModelSplit's rule, tie included */
     private boolean gateLeaf(float[] q, boolean left) {
-        ModelSplit.GatePart p = ModelSplit.gate(facing, q);
-        if (p == (left ? ModelSplit.GatePart.LEFT : ModelSplit.GatePart.RIGHT))
-            return true;
-        if (p == ModelSplit.GatePart.POST)
-            return false;
-        int w = facing.axisZ() ? 0 : 2;
-        double lo = 1, hi = 0;
-        for (int i = 0; i < 4; i++) {
-            lo = Math.min(lo, q[i * 3 + w]);
-            hi = Math.max(hi, q[i * 3 + w]);
-        }
-        if (hi - lo >= 1e-4 || Math.abs(lo - 0.5) >= 1e-3)
-            return false;
-        // a tip face: the left leaf's faces +w (towards the right one), the right leaf's -w (winding normal, CCW outside)
-        float ax = q[6] - q[0], ay = q[7] - q[1], az = q[8] - q[2], bx = q[9] - q[3], by = q[10] - q[4], bz = q[11] - q[5];
-        float nw = w == 0 ? ay * bz - az * by : ax * by - ay * bx;
-        return left == nw > 0;
+        return ModelSplit.gate(facing, q) == (left ? ModelSplit.GatePart.LEFT : ModelSplit.GatePart.RIGHT);
     }
 
     /**
