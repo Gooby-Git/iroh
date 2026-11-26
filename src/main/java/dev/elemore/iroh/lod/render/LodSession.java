@@ -205,8 +205,11 @@ public final class LodSession implements AutoCloseable {
         driver.renderer.scene = new LodScene(client.residency.pinsApply ? pins : List.of(), wx == null ? null : wx[0], wx == null ? null : wx[1],
                 cfg.weatherOnLods, cfg.weatherCurtains, cfg.farPlayers ? LodClientNet.FIGURES : null);
         LodClientNet.aim(new Matrix4f(raw).mul(ctx.viewMatrix()), cam.x(), cam.y(), cam.z());
+        // FIX-LODVIS: the far fog of this frame's terrain fog setup (equal to the captured state when Iroh draws the world;
+        // a pack drawing the world keeps vanilla's, so the composite after it takes it from here)
+        float[] far = LodFog.lodFog();
         LodView v = new LodView(cam.x(), cam.y(), cam.z(), proj, new Matrix4f(ctx.viewMatrix()), drawn,
-                fog.start(), fog.end(), fog.shape(), new float[]{fog.red(), fog.green(), fog.blue(), fog.alpha()}, rd,
+                far != null ? far[0] : fog.start(), far != null ? far[1] : fog.end(), fog.shape(), new float[]{fog.red(), fog.green(), fog.blue(), fog.alpha()}, rd,
                 (System.nanoTime() / 1_000_000L % 3_600_000L) / 1000f, cfg.occlusionCulling, PREFILL,
                 cfg.brightness / 100f, cfg.saturation / 100f, cfg.nightLights, cfg.motion);
         // VL-13: under the temporal upscaler's jitter the crossfade dither steps every frame (FSR integrates it); else screen-stable

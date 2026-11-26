@@ -76,10 +76,36 @@ public final class FogDecision {
     public static boolean removesFog(int option, Mode mode, Fluid fluid, Effect effect, boolean bossWorldFog,
                                      float distance, boolean thickFog, Fog current) {
         if (option != -1) return false;
+        return vanillaTerrainFog(mode, fluid, effect, bossWorldFog, distance, thickFog, current);
+    }
+
+    /**
+     * True when {@code current} is vanilla's own terrain distance fog for this distance (atmospheric, or the dimension's
+     * thick fog): no fluid, no blindness / darkness, no boss world fog, and no mod set its own fog earlier in setupFog.
+     */
+    public static boolean vanillaTerrainFog(Mode mode, Fluid fluid, Effect effect, boolean bossWorldFog, float distance,
+                                            boolean thickFog, Fog current) {
         if (mode != Mode.TERRAIN || fluid != Fluid.NONE || effect != Effect.NONE || bossWorldFog) return false;
-        // only vanilla's own distance fog (atmospheric, or the dimension's thick fog), not a mod's
         Fog v = vanilla(new Camera(Mode.TERRAIN, Fluid.NONE, false, false, Effect.NONE, 0, distance, thickFog, 0, false));
         return close(current.start, v.start) && close(current.end, v.end) && current.shape == v.shape;
+    }
+
+    /** "No fog end" for Distant Terrain's far fog at its maximum setting (a finite value: GPU fog maths stays sane). */
+    public static final float LOD_NO_FOG_END = 1e6F;
+
+    /**
+     * FIX-LODVIS: Distant Terrain's far fog. With LODs drawn, vanilla's terrain distance fog (end = render distance)
+     * would turn every LOD fragment into the fog colour: far terrain vanished into the horizon. The rule is the old Vista
+     * mod's (owner code, FogRendererMixin): only vanilla's plain atmospheric fog is moved ({@code vanillaTerrainFog} and
+     * not the thick fog of a foggy dimension), its end goes out to {@code lodDistance * fogPercent / 100} (never nearer
+     * than vanilla's end; {@code fogPercent >= fogPercentMax} = no fog end), its start and shape stay vanilla's so the
+     * real chunks look the same up to the old fog start. Null = leave the fog as it is.
+     */
+    public static Fog lodFar(Mode mode, Fluid fluid, Effect effect, boolean bossWorldFog, float distance, boolean thickFog,
+                             Fog current, int lodDistance, int fogPercent, int fogPercentMax) {
+        if (thickFog || !vanillaTerrainFog(mode, fluid, effect, bossWorldFog, distance, false, current)) return null;
+        float end = fogPercent >= fogPercentMax ? LOD_NO_FOG_END : Math.max(current.end, lodDistance * (fogPercent / 100.0F));
+        return new Fog(current.start, end, current.shape);
     }
 
     /** What the option leaves: OFF/OFF when it removes the fog, else {@code current} unchanged. */

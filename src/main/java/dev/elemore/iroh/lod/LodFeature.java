@@ -20,6 +20,7 @@ public final class LodFeature {
 
     /** Client side only (set by {@link #init}): installs / removes the renderer's frame hooks when {@link #active()} changes. */
     private static volatile java.util.function.Consumer<Boolean> clientHooks;
+    private static volatile Runnable packReload;
 
     /** Test seam: whether the Vista mod is loaded. */
     static BooleanSupplier vistaProbe = LodFeature::fabricHasVista;
@@ -36,6 +37,9 @@ public final class LodFeature {
                 if (on) dev.elemore.iroh.lod.render.LodHost.install();
                 else dev.elemore.iroh.lod.render.LodHost.uninstall();
             };
+            // FIX-LODVIS: a running shader pack chose its LOD programs and macros (DISTANT_HORIZONS / VISTA) at load from
+            // active(); a switch in game reloads it so they follow (a DH pack fogs with dhRenderDistance only with them)
+            packReload = dev.elemore.iroh.lod.render.LodHost::reloadRunningPack;
             refresh();
             LOGGER.info("Distant Terrain: {}", active ? "on" : "off (" + offReason + ")");
         } catch (Throwable t) {
@@ -63,6 +67,14 @@ public final class LodFeature {
                 active = false;
                 offReason = "renderer hooks failed: " + t;
                 LOGGER.warn("Distant Terrain: off ({})", offReason);
+            }
+        }
+        var reload = packReload;
+        if (reload != null && active != was) {
+            try {
+                reload.run();
+            } catch (Throwable t) { // the pack keeps its old LOD programs until the next reload; LODs themselves are unaffected
+                LOGGER.warn("Distant Terrain: shader pack reload after the switch failed: {}", t.toString());
             }
         }
     }

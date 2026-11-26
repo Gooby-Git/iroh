@@ -20,6 +20,14 @@ public final class FogDecisionTest {
         return new Camera(m, f, false, false, e, ev, d, thick, 1.0F, false);
     }
 
+    /** the LOD shader's fog factor (lod.fsh: smoothstep from start to end, 1 past the end) */
+    static double fogAt(Fog f, float d) {
+        if (d <= f.start()) return 0;
+        if (d >= f.end()) return 1;
+        double t = (d - f.start()) / (f.end() - f.start());
+        return t * t * (3 - 2 * t);
+    }
+
     static boolean eq(Fog a, float s, float e, Shape sh) {
         return Math.abs(a.start() - s) < 1e-3 && Math.abs(a.end() - e) < 1e-3 && a.shape() == sh;
     }
@@ -79,6 +87,32 @@ public final class FogDecisionTest {
         Fog atm = FogDecision.vanilla(cam(Mode.TERRAIN, Fluid.NONE, Effect.NONE, 0, rd, false));
         check("option 8 (unverified fixed distance, reads as vanilla): unchanged", FogDecision.apply(8, Mode.TERRAIN, Fluid.NONE, Effect.NONE, false, rd, false, atm).equals(atm));
         check("removed fog keeps the shape", FogDecision.apply(-1, Mode.TERRAIN, Fluid.NONE, Effect.NONE, false, rd, false, atm).shape() == Shape.CYLINDER);
+
+        // FIX-LODVIS: Distant Terrain's far fog (owner instance: render distance 32 = 512 blocks, LOD distance 4096, fog 300%;
+        // default fog 100%). Vanilla's end (512) made every LOD fragment the fog colour.
+        float rd32 = 512;
+        Fog atm32 = FogDecision.vanilla(cam(Mode.TERRAIN, Fluid.NONE, Effect.NONE, 0, rd32, false));
+        Fog far = FogDecision.lodFar(Mode.TERRAIN, Fluid.NONE, Effect.NONE, false, rd32, false, atm32, 4096, 100, 300);
+        check("LOD far fog 100%: start stays vanilla's, end = LOD distance 4096, shape kept (got " + far + ")",
+                far != null && eq(far, atm32.start(), 4096, Shape.CYLINDER));
+        Fog far300 = FogDecision.lodFar(Mode.TERRAIN, Fluid.NONE, Effect.NONE, false, rd32, false, atm32, 4096, 300, 300);
+        check("LOD far fog 300% (maximum): no fog end (" + far300 + ")", far300 != null && far300.end() == FogDecision.LOD_NO_FOG_END);
+        Fog far50 = FogDecision.lodFar(Mode.TERRAIN, Fluid.NONE, Effect.NONE, false, rd32, false, atm32, 600, 50, 300);
+        check("LOD far fog never nearer than vanilla's end (600 x 50% < 512: " + far50 + ")", far50 != null && far50.end() == 512);
+        // a LOD 1000 blocks out is not fully fogged any more (the LOD shader's smoothstep), it was before
+        check("a LOD at 1000 blocks: vanilla fog 1.0, far fog < 0.2", fogAt(atm32, 1000) == 1.0 && fogAt(far, 1000) < 0.2);
+        check("the hand-over at 512: far fog stays light (" + fogAt(far, 512) + ")", fogAt(far, 512) < 0.01);
+        for (Object[] r : new Object[][]{{"water", Fluid.WATER, Effect.NONE, false, false}, {"blindness", Fluid.NONE, Effect.BLINDNESS, false, false},
+                {"darkness", Fluid.NONE, Effect.DARKNESS, false, false}, {"boss world fog", Fluid.NONE, Effect.NONE, true, false},
+                {"thick (Nether) fog", Fluid.NONE, Effect.NONE, false, true}}) {
+            boolean thick = (Boolean) r[4];
+            Fog cur = FogDecision.vanilla(cam(Mode.TERRAIN, (Fluid) r[1], (Effect) r[2], 0.5F, rd32, thick || (Boolean) r[3]));
+            check("LOD far fog leaves " + r[0] + " alone", FogDecision.lodFar(Mode.TERRAIN, (Fluid) r[1], (Effect) r[2], (Boolean) r[3], rd32,
+                    thick || (Boolean) r[3], cur, 4096, 100, 300) == null);
+        }
+        check("LOD far fog leaves a mod's fog alone", FogDecision.lodFar(Mode.TERRAIN, Fluid.NONE, Effect.NONE, false, rd32, false, modFog, 4096, 100, 300) == null);
+        check("LOD far fog leaves the sky fog alone", FogDecision.lodFar(Mode.SKY, Fluid.NONE, Effect.NONE, false, rd32, false,
+                FogDecision.vanilla(cam(Mode.SKY, Fluid.NONE, Effect.NONE, 0, rd32, false)), 4096, 100, 300) == null);
 
         System.out.println("# fogdecision " + (fail == 0 ? "PASS " : "FAIL ") + pass + "/" + (pass + fail));
         System.exit(fail == 0 ? 0 : 1);
