@@ -81,12 +81,15 @@ public final class TemporalRuntime {
 
     /** GameRenderer.render HEAD */
     public static void onRenderHead() {
-        if (!TemporalFrame.ACTIVE && !UpscaleSwitches.modeSet) // INT-2: one volatile read when off
+        boolean packNow = dev.elemore.iroh.shaderpack.runtime.PackRuntime.active();
+        if (packNow != UpscaleSettings.appliedPack) // RC-FIX1: a pack started / stopped: its render scale (or FSR's mode) takes the switch
+            UpscaleSettings.packStateChanged(packNow, dev.elemore.iroh.config.IrohOptions.config());
+        if (!TemporalFrame.ACTIVE && !UpscaleSwitches.modeSet) // INT-2: one volatile read when off (+ the pack state, RC-FIX1)
             return;
         // P4-8 (owner rescope 2026-11-25): a shader pack never gets FSR, jitter or motion vectors; it renders its whole
         // chain at render size and the picture (pack output + whatever raster drew over it) is scaled to display size by
         // the bicubic pass before the hand and the GUI. Render scale 1.0 (native) means no world phase at all (as before).
-        boolean pack = dev.elemore.iroh.shaderpack.runtime.PackRuntime.active();
+        boolean pack = packNow;
         if (pack && !warnedPack) {
             Initializer.LOGGER.info("Iroh upscale: a shader pack is on: basic bicubic upscaling after the pack (no FSR, no jitter: true FSR is for "
                     + "Iroh's own rendering only); render scale 1.0 = no upscale");

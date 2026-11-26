@@ -60,11 +60,20 @@ public final class UpscaleSettings {
         return parse(c.upscaler) == Upscaler.FSR3;
     }
 
-    /** iroh.json -> switches. Off: mode off. FSR 3.1: the quality mode + upscaler fsr + sharpness. */
+    /**
+     * iroh.json -> switches. A shader pack running: its render scale ({@link #packScale}; native = mode off, no pass), never FSR.
+     * Else Off: mode off. FSR 3.1: the quality mode + upscaler fsr + sharpness.
+     */
     public static void apply(Config c) {
         if (System.getProperty(UpscaleSwitches.MODE) != null)
             return; // a launch property owns the switches
         UpscaleSwitches.registerAll();
+        appliedPack = dev.elemore.iroh.shaderpack.runtime.PackRuntime.active();
+        if (appliedPack) { // RC-FIX1: render scale drives the pack's bicubic pass; the FSR rows are Iroh's rendering only
+            Quality q = packScale(c);
+            DebugSwitches.set(UpscaleSwitches.MODE, q == Quality.NATIVE_AA ? "off" : q.mode.key);
+            return;
+        }
         Upscaler u = parse(c.upscaler);
         if (u != Upscaler.FSR3) {
             DebugSwitches.set(UpscaleSwitches.MODE, "off");
@@ -89,6 +98,25 @@ public final class UpscaleSettings {
         DebugSwitches.set(UpscaleSwitches.MODE, q.mode.key);
     }
 
+    /** RC-FIX1: the pack state {@link #apply} last used; TemporalRuntime re-applies when the pack goes on or off. */
+    static volatile boolean appliedPack;
+
+    /** RC-FIX1: a shader pack started or stopped since the last apply: the mode switch follows (one volatile compare per frame). */
+    public static void packStateChanged(boolean packNow, Config c) {
+        if (packNow != appliedPack && c != null)
+            apply(c);
+        appliedPack = packNow;
+    }
+
+    /** RC-FIX1: the shader-pack render scale (Native = no upscale). */
+    public static Quality packScale(Config c) {
+        try {
+            return Quality.valueOf(c.packRenderScale);
+        } catch (RuntimeException e) {
+            return Quality.NATIVE_AA;
+        }
+    }
+
     static Upscaler parse(String s) {
         try {
             return Upscaler.valueOf(s);
@@ -101,6 +129,21 @@ public final class UpscaleSettings {
     public static Component upscalerReason(Upscaler u) {
         if (packWins()) // P4-8: under a shader pack only Off and the basic (bicubic) upscale are offered; never FSR
             return u == Upscaler.OFF || u == Upscaler.FSR3 ? null : Component.translatable("iroh.reason.packBasic");
+        return ownReason(u);
+    }
+
+    /**
+     * RC-FIX1: the row's choice rule. Under a shader pack the row is a statement, not a switch: it reads "Basic upscaling
+     * (shader packs)" whatever is saved, every other choice is greyed with the reason (no arrow), and the render scale row
+     * below drives the bicubic pass. The saved choice is kept for Iroh's own rendering when the pack is switched off.
+     */
+    public static Component upscalerReason(Upscaler u, Config c) {
+        if (packWins())
+            return u == parse(c.upscaler) ? null : Component.translatable("iroh.reason.packBasic");
+        return ownReason(u);
+    }
+
+    private static Component ownReason(Upscaler u) {
         return switch (u) {
             case OFF -> null;
             case FSR3 -> {
@@ -119,7 +162,7 @@ public final class UpscaleSettings {
      * value stays FSR3, so FSR 3.1 is back on Iroh's own rendering when the pack is switched off.
      */
     public static Component upscalerLabel(Upscaler u) {
-        if (u == Upscaler.FSR3 && packWins())
+        if (packWins()) // RC-FIX1: what applies under a pack, whatever the saved choice (Off included): render scale + bicubic
             return Component.translatable("iroh.options.upscaler.packBasic");
         return Component.translatable("iroh.options.upscaler." + u.name().toLowerCase(Locale.ROOT));
     }
@@ -137,12 +180,36 @@ public final class UpscaleSettings {
     }
 
     public static Component qualityReason(Config c) {
+        if (packWins())
+            return null; // RC-FIX1: the pack's render scale, live whatever the FSR choice
         return parse(c.upscaler) == Upscaler.OFF ? Component.translatable("iroh.reason.upscalerOff") : null;
     }
 
+    /** RC-FIX1: the quality row shows and stores the pack's render scale while a pack is on, FSR's quality otherwise. */
+    public static Quality qualityRow(Config c) {
+        if (packWins())
+            return packScale(c);
+        try {
+            return Quality.valueOf(c.upscaleQuality);
+        } catch (RuntimeException e) {
+            return Quality.QUALITY;
+        }
+    }
+
+    public static void setQualityRow(Config c, Quality q) {
+        if (packWins()) c.packRenderScale = q.name();
+        else c.upscaleQuality = q.name();
+    }
+
+    public static Component qualityLabel(Quality q) {
+        if (q == Quality.NATIVE_AA && packWins())
+            return Component.translatable("iroh.options.upscaleQuality.packNative");
+        return Component.translatable("iroh.options.upscaleQuality." + q.name().toLowerCase(Locale.ROOT));
+    }
+
     public static Component sharpnessReason(Config c) {
-        if (parse(c.upscaler) == Upscaler.FSR3 && packWins())
-            return Component.translatable("iroh.reason.packBasic"); // P4-8: FSR-only rows (sharpening, mip bias, masks)
+        if (packWins())
+            return Component.translatable("iroh.reason.packBasic"); // P4-8 / RC-FIX1: FSR-only rows (sharpening, mip bias, masks), any saved choice
         return parse(c.upscaler) != Upscaler.FSR3 ? Component.translatable("iroh.reason.fsrOnly") : null;
     }
 

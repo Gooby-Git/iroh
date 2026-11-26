@@ -91,6 +91,8 @@ public class Config {
     public String renderTier = "";
     /** P4-1b: NATIVE_AA / QUALITY / BALANCED / PERFORMANCE / ULTRA_PERFORMANCE */
     public String upscaleQuality = "QUALITY";
+    /** RC-FIX1: render scale of a GLSL shader pack (bicubic upscale, never FSR): NATIVE_AA = 1.0 = no pass (default), QUALITY .. ULTRA_PERFORMANCE */
+    public String packRenderScale = "NATIVE_AA";
     /** P4-1b / FSR-Q4: RCAS strength: below 0 = Auto (per mode, Rcas.forRatio), 0 = off, 10..100 = percent. Missing from an old iroh.json = Auto. */
     public int upscaleSharpness = -10;
     /** FSR-Q5: PIXEL_ART (default) | FORMULA | MANUAL | OFF: how the world texture LOD bias is derived */

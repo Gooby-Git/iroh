@@ -720,6 +720,18 @@ tasks.register('upscaleDefaultOffTest', JavaExec) {
 	workingDir = projectDir
 }
 
+// RC-FIX1: the Upscaler row under a shader pack ("Basic upscaling (shader packs)", no arrow, render scale row = pack scale, default
+// Native) and the mode switch following the pack. ./gradlew upscaleRowTest ; last line "# upscalerow PASS n/n"
+tasks.register('upscaleRowTest', JavaExec) {
+	group = 'verification'
+	description = 'Upscaler / render scale rows under a shader pack and the pack render-scale switch'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.temporal.UpscaleRowTest'
+	jvmArgs '-Djava.awt.headless=true'
+	workingDir = projectDir
+}
+
 // VL-6a (RQ-VDES-a): api-4 main depth path (LOD-style composite joining the main target + mainDepthCopy) with every main depth
 // format the game can pick (D24S8 on NVIDIA/Intel, D32F on AMD) on lavapipe, sync validation on. ./gradlew mainDepthRepro ;
 // last line "# maindepth PASS|FAIL n/n"; "# maindepth-format <fmt>" = the format Iroh's own pick gives on this (profiled) device.
@@ -1792,6 +1804,20 @@ tasks.register('imageSyncRepro', JavaExec) {
 	ext.syncval = true
 	ext.syncHeuristic = true
 	doFirst { useLavapipe(it) }
+}
+
+// RC-FIX1: game textures sampled by api 4 pipelines (Distant Terrain: lightmap, Tempest maps) with a DynamicTexture upload pending in the
+// upload buffer, 3 frames in flight, LOD up mid-run. ./gradlew externalLayoutRepro ; last line "# extlayout PASS|FAIL n/n" (validation clean).
+// -Plegacy: the pre-fix resolve under its own vkval label: FAILS with the pack clone's VUIDs (descriptor TRANSFER_DST, submit layout mismatch).
+tasks.register('externalLayoutRepro', JavaExec) {
+	group = 'verification'
+	description = 'api 4 external texture layout: transition rule for pending DynamicTexture uploads on lavapipe with validation'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.vktest.ExternalLayoutRepro'
+	jvmArgs '-Xmx1g', '-Djava.awt.headless=true'
+	if (project.hasProperty('legacy')) jvmArgs '-Dextlayout.legacy=true'
+	doFirst { useLavapipe(it, project.hasProperty('legacy') ? 'externalLayoutRepro-legacy' : null) }
 }
 
 // P2-12 (L9): the narrowed upload wait (Synchronization.UPLOAD_WAIT_STAGES) with binary and timeline semaphores, sync validation + shader heuristic.

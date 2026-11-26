@@ -143,9 +143,42 @@ public final class IrohGpuDevice extends VkGpuDevice {
         var gl = tex == null ? null : net.vulkanmod.gl.VkGlTexture.getTexture(tex.getId());
         VulkanImage vi = gl == null ? null : gl.getVulkanImage();
         if (vi == null) return null;
-        int layout = vi.getCurrentLayout() == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : vi.getCurrentLayout();
+        int layout = readyForSampling(vi);
         return new VkImg(vi.getId(), vi.getImageView(), vi.format, vi.width, vi.height, VK_IMAGE_ASPECT_COLOR_BIT, vi.mipLevels,
                 key.equals("iroh:lightmap") || key.equals(dev.elemore.iroh.lod.render.LodWeather.KEY_GROUND), layout, vi);
+    }
+
+    private static boolean loggedCannot;
+
+    /**
+     * RC-FIX1: puts a game texture into SHADER_READ_ONLY (tracked, in the command buffer {@link ExternalSampling#plan} names)
+     * and marks the frame use, so the descriptor's layout is the one the image has when the frame executes, and a later
+     * upload this frame goes in-frame after this sample (GL order). Was: the tracked layout as it stood, no transition
+     * (TRANSFER_DST of a pending DynamicTexture upload in the descriptor: pack clone validation errors at LOD start).
+     */
+    private int readyForSampling(VulkanImage vi) {
+        boolean rendererPass = Renderer.getInstance().getBoundRenderPass() != null;
+        if (vi.hasInFramePending() && !inRendering)
+            VulkanImage.flushInFrame(); // queued in-frame copies land before this sample (VTextureSelector does the same before a bind)
+        switch (ExternalSampling.plan(vi.getCurrentLayout(), vi.isUploadOwned(), vi.usedThisFrame(), inRendering, rendererPass)) {
+            case NONE -> vi.markFrameUse();
+            case UPLOAD_BUFFER -> {
+                try (MemoryStack s = stackPush()) {
+                    vi.readOnlyLayout(s, net.vulkanmod.render.texture.ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle());
+                }
+                vi.markFrameUse();
+            }
+            case FRAME_OUTSIDE_PASS, RENDERER_RULES -> vi.readOnlyLayout(); // frame buffer outside the pass / the renderer's pass rules
+            case CANNOT -> {
+                if (!loggedCannot) {
+                    loggedCannot = true;
+                    net.vulkanmod.Initializer.LOGGER.warn("Iroh api4: {} sampled inside a device pass after this frame changed its layout ({}); sampled as is (logged once)",
+                            vi.name, vi.getCurrentLayout());
+                }
+            }
+        }
+        int layout = vi.getCurrentLayout();
+        return layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : layout;
     }
 
     @Override

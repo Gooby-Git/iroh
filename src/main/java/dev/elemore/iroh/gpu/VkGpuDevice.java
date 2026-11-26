@@ -345,8 +345,15 @@ public abstract class VkGpuDevice implements GpuDevice {
         }
     }
 
+    private VkImg[] texScratch = new VkImg[8];
+
     private void bind(MemoryStack s, Pipe p, Object[] buffers, Object[] textures, ByteBuffer push, int bindPoint, int pushStages) {
         VkCommandBuffer c = cmd();
+        // RC-FIX1: textures first: resolving a game texture may record its layout change (in-game device), which must not
+        // land between this pipeline bind and the draw
+        if (texScratch.length < p.textures) texScratch = new VkImg[p.textures];
+        VkImg[] tex = texScratch; // no per-bind allocation (packPerfTest bytes/frame)
+        for (int i = 0; i < p.textures; i++) tex[i] = texture(textures[i]);
         vkCmdBindPipeline(c, bindPoint, p.pipeline);
         if (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
             graphicsPipelineBound();
@@ -360,7 +367,7 @@ public abstract class VkGpuDevice implements GpuDevice {
                         .pBufferInfo(VkDescriptorBufferInfo.calloc(1, s).buffer(b.buffer()).offset(0).range(VK_WHOLE_SIZE));
             }
             for (int i = 0; i < p.textures; i++) {
-                VkImg t = texture(textures[i]);
+                VkImg t = tex[i];
                 w.get(p.storage + i).sType$Default().dstSet(set).dstBinding(p.storage + i).descriptorCount(1)
                         .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                         .pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler((t.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? depthSampler() : sampler(t.linear))

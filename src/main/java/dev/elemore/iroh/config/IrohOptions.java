@@ -529,21 +529,21 @@ public final class IrohOptions {
                 c -> parse(dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.class, c.upscaler, dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.OFF),
                 (c, v) -> c.upscaler = v.name());
         UPSCALER.name("iroh.options.upscaler").tooltip("iroh.options.upscaler.tooltip")
-                .label(dev.elemore.iroh.temporal.UpscaleSettings::upscalerLabel) // P4-8: "Basic upscaling (shader packs)" under a pack
-                .choiceUnavailable(dev.elemore.iroh.temporal.UpscaleSettings::upscalerReason);
+                .label(dev.elemore.iroh.temporal.UpscaleSettings::upscalerLabel) // P4-8 / RC-FIX1: "Basic upscaling (shader packs)" under a pack
+                .choiceUnavailable(u -> dev.elemore.iroh.temporal.UpscaleSettings.upscalerReason(u, config)); // RC-FIX1: no other choice under a pack
         UPSCALER.applier = v -> {
             config.upscaler = v.name();
             dev.elemore.iroh.temporal.UpscaleSettings.apply(config);
         };
         UPSCALE_QUALITY = enumOpt("upscaleQuality", Category.SHADERS, dev.elemore.iroh.temporal.UpscaleSettings.Quality.class,
                 dev.elemore.iroh.temporal.UpscaleSettings.Quality.QUALITY,
-                c -> parse(dev.elemore.iroh.temporal.UpscaleSettings.Quality.class, c.upscaleQuality, dev.elemore.iroh.temporal.UpscaleSettings.Quality.QUALITY),
-                (c, v) -> c.upscaleQuality = v.name());
+                dev.elemore.iroh.temporal.UpscaleSettings::qualityRow, // RC-FIX1: under a shader pack this row is the pack's render scale
+                dev.elemore.iroh.temporal.UpscaleSettings::setQualityRow);
         UPSCALE_QUALITY.name("iroh.options.upscaleQuality").tooltip("iroh.options.upscaleQuality.tooltip")
-                .label(v -> Component.translatable("iroh.options.upscaleQuality." + v.name().toLowerCase()))
+                .label(dev.elemore.iroh.temporal.UpscaleSettings::qualityLabel)
                 .unavailable(() -> dev.elemore.iroh.temporal.UpscaleSettings.qualityReason(config));
         UPSCALE_QUALITY.applier = v -> {
-            config.upscaleQuality = v.name();
+            dev.elemore.iroh.temporal.UpscaleSettings.setQualityRow(config, v);
             dev.elemore.iroh.temporal.UpscaleSettings.apply(config);
         };
         UPSCALE_SHARPNESS = integer("upscaleSharpness", Category.SHADERS, -10, c -> c.upscaleSharpness, (c, v) -> c.upscaleSharpness = v);
