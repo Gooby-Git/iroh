@@ -87,7 +87,7 @@ public class BuildTask extends ChunkTask {
         ThreadBuilderPack bufferBuilders = builderResources.builderPack;
         setupBufferBuilders(bufferBuilders);
 
-        this.region.loadBlockStates();
+        this.region.loadBlockStates(builderResources.regionBlocks);
         this.region.initTintCache(builderResources.tintCache);
 
         builderResources.update(this.region, this.section);

@@ -42,7 +42,7 @@ public class RenderRegionBuilder {
         DataLayer[][] lightData = new DataLayer[RenderRegion.SIZE][2 /* Light types */];
 
         long biomeZoomSeed = BiomeManagerExtended.of(level.getBiomeManager()).getBiomeZoomSeed();
-        BiomeData biomeData = new BiomeData(biomeZoomSeed, minSecX, minSecY, minSecZ);
+        BiomeData biomeData = new BiomeData(biomeZoomSeed, minSecX, minSecY, minSecZ, plains(level));
 
         final int minHeightSec = level.getMinBuildHeight() >> 4;
         for (int x = minSecX; x <= maxSecX; ++x) {
@@ -66,12 +66,25 @@ public class RenderRegionBuilder {
 
                     lightData[idx] = dataLayers;
 
-                    biomeData.getBiomeData(level, section, relX, relY, relZ);
+                    biomeData.setSource(section, relX, relY, relZ); // HITCH-1: resolved on the builder thread
                 }
             }
         }
 
         return new RenderRegion(level, secX, secY, secZ, blockData, lightData, biomeData, blockEntityMap);
+    }
+
+    /** HITCH-1: the plains biome, looked up once per level instead of once per section (registry lookups). */
+    private Level plainsLevel;
+    private net.minecraft.world.level.biome.Biome plains;
+
+    private net.minecraft.world.level.biome.Biome plains(Level level) {
+        if (level != this.plainsLevel) {
+            this.plains = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME)
+                    .getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS).value();
+            this.plainsLevel = level;
+        }
+        return this.plains;
     }
 
     private DataLayer[] getSectionDataLayers(Level level, SectionPos pos) {
@@ -124,6 +137,8 @@ public class RenderRegionBuilder {
     public void clear() {
         this.levelChunkCache.clear();
         this.clones.clear();
+        this.plainsLevel = null;
+        this.plains = null;
     }
 
     /**
@@ -131,7 +146,7 @@ public class RenderRegionBuilder {
      * sections around its section (27 PalettedContainer copies); neighbouring rebuilds copied the same sections again, up
      * to 27 times (block 6: 300-500 rebuilds pending, 17-36 MB allocated in a slow frame). A copy is read-only for the
      * builders, so one copy per section per batch is shared. The cache lives for one scheduling batch
-     * ({@link #beginBatch}) and is dropped whenever a block changes ({@link #remove}). On: -Diroh.graph.cloneCache=true (default off).
+     * ({@link #beginBatch}) and is dropped whenever a block changes ({@link #remove}). Default ON since HITCH-1 (-Diroh.graph.cloneCache=false turns it off).
      */
     /** Runtime switch (PerfSwitches iroh.graph.cloneCache), read once per batch. */
     private boolean cloneCacheOn;

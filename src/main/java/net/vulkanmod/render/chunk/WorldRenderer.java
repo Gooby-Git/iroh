@@ -183,6 +183,7 @@ public class WorldRenderer {
             this.lastCameraSectionX = sectionX;
             this.lastCameraSectionY = sectionY;
             this.lastCameraSectionZ = sectionZ;
+            if (dev.elemore.iroh.diag.FillProbe.ON) dev.elemore.iroh.diag.FillProbe.cameraSection(sectionX, sectionZ);
             this.sectionGrid.repositionCamera(cameraX, cameraZ);
         }
         profiler.pop();
@@ -324,6 +325,9 @@ public class WorldRenderer {
         profiler.pop();
 
         this.minecraft.getProfiler().pop();
+        if (dev.elemore.iroh.diag.FillProbe.ON && this.sectionGraph != null)
+            dev.elemore.iroh.diag.FillProbe.sample(this.sectionGraph.getProbeUnbuilt(), this.taskDispatcher.pendingTaskCount(),
+                    this.taskDispatcher.pendingResultCount(), this.taskDispatcher.busyBuilders());
     }
 
     public boolean isSectionCompiled(BlockPos blockPos) {
@@ -1391,8 +1395,14 @@ public class WorldRenderer {
      * no compile result waiting for upload, and no reachable section that can be built but has no compiled result.
      */
     public boolean hasRenderedAllSections() {
-        return this.sectionGraph != null && !this.graphNeedsUpdate && this.taskDispatcher.isIdle()
-                && this.sectionGraph.getUnbuiltSections() == 0;
+        if (this.sectionGraph == null || this.graphNeedsUpdate || !this.taskDispatcher.isIdle())
+            return false;
+        int unbuilt = this.sectionGraph.getUnbuiltSections();
+        if (unbuilt < 0) { // HITCH-1: the last walk ran while builders were busy and did not count; walk again now
+            this.graphNeedsUpdate = true;
+            return false;
+        }
+        return unbuilt == 0;
     }
 
     public boolean graphNeedsUpdate() {

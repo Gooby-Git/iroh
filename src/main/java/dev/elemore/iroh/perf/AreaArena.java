@@ -23,7 +23,7 @@ import static org.lwjgl.vulkan.VK10.*;
 /**
  * Iroh (P2-4, perf/streaming): pooled device buffers for the terrain area buffers (AreaBuffer), so section intake on the
  * render thread does not create device buffers (VMA, sometimes a fresh vkAllocateMemory) while streaming. Switch
- * {@code iroh.area.arena} (runtime, default off; PerfSwitches).
+ * {@code iroh.area.arena} (runtime, default ON since HITCH-1; PerfSwitches).
  * <ul>
  *   <li>Sizes come in half-octave classes (256 KiB, 384 KiB, 512 KiB, 768 KiB, 1 MiB, ...): a buffer freed by one area
  *       (grown past it, or the area moved away) fits the next area that needs that class.</li>

@@ -39,7 +39,7 @@ public final class AnimRegistry {
                 case "LeverBlock" -> AnimKind.LEVER;
                 case "ButtonBlock" -> AnimKind.BUTTON;
                 case "RepeaterBlock" -> AnimKind.REPEATER;
-                case "LayeredCauldronBlock" -> AnimKind.CAULDRON;
+                case "LayeredCauldronBlock", "CauldronBlock", "LavaCauldronBlock" -> AnimKind.CAULDRON;
                 case "ComposterBlock" -> AnimKind.COMPOSTER;
                 case "BigDripleafBlock" -> AnimKind.DRIPLEAF;
                 case "RedStoneWireBlock" -> AnimKind.REDSTONE_DUST;

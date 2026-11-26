@@ -315,9 +315,10 @@ public class AnimRenderTest {
             for (Mount m : Mount.values()) {
                 n += 2;
                 if (!linear(Poses.lever(m, f, 1), x -> Poses.lever(m, f, x))) bad++;
-                if (!linear(Poses.button(m, f, 1), x -> Poses.button(m, f, x))) bad++;
+                Poses.Scale sc = Poses.button(m, f); // a scale now (RQ-FWA3-a): the thickness is linear in f
+                if (Math.abs(sc.thickness(0.5) * 2 - sc.thickness(0) - sc.thickness(1)) > 1e-12 || Math.abs(sc.thickness(0) - 2.0 / 16) > 1e-12 || Math.abs(sc.thickness(1) - 1.02 / 16) > 1e-12) bad++;
             }
         }
-        check(bad == 0, "every drawn pose is linear in f with a fixed pivot/axis and never rotates AND translates (" + n + " poses, " + bad + " not)");
+        check(bad == 0, "every rigid pose is linear in f with a fixed pivot/axis and never rotates AND translates, the button thickness is linear (" + n + " poses, " + bad + " not)");
     }
 }

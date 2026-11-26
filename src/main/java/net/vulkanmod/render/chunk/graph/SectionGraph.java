@@ -199,7 +199,8 @@ public class SectionGraph {
      * without loading the section.
      */
     private void filterAsync(VisibilityWalk.Result r) {
-        this.unbuiltSections = 0;
+        this.countThisWalk = this.taskDispatcher.isIdle(); // HITCH-1: as initUpdate
+        this.unbuiltSections = this.countThisWalk ? 0 : -1; this.probeUnbuilt = 0;
         ChunkAreaManager areas = this.sectionGrid.getChunkAreaManager();
         areas.resetQueues();
         this.chunkAreaQueue.clear();
@@ -331,7 +332,8 @@ public class SectionGraph {
 
     /** Frustum pass over the cached visited list (perf/hitches). */
     private void filterCached(boolean smartCull) {
-        this.unbuiltSections = 0;
+        this.countThisWalk = this.taskDispatcher.isIdle(); // HITCH-1: as initUpdate
+        this.unbuiltSections = this.countThisWalk ? 0 : -1; this.probeUnbuilt = 0;
         this.chunkAreaQueue.clear();
         this.sectionGrid.getChunkAreaManager().resetQueues();
         this.blockEntitiesSections.clear();
@@ -464,7 +466,27 @@ public class SectionGraph {
         return this.unbuiltSections;
     }
 
+    /**
+     * HITCH-1: unbuilt sections are only counted in walks that start with the builders idle. The count is only read by
+     * {@link net.vulkanmod.render.chunk.WorldRenderer#hasRenderedAllSections}, which needs an idle dispatcher anyway, and the
+     * re-dirty below needs it too. Nothing adds build tasks during a walk (scheduling runs after it, on this thread), so
+     * "idle at the start" is "idle for the whole walk". While builders are busy (every frame of a flight through new
+     * terrain) this skips one chunk-status hash lookup per visible uncompiled section (ID run: 9% of the render thread).
+     */
+    private boolean countThisWalk;
+    private int probeUnbuilt;
+
+    /** HITCH-2 diagnostic: unbuilt sections of the last walk whether or not builders were busy */
+    public int getProbeUnbuilt() {
+        return this.countThisWalk ? Math.max(0, this.unbuiltSections) : this.probeUnbuilt;
+    }
+
     private void countUnbuilt(RenderSection renderSection) {
+        if (!this.countThisWalk) {
+            if (dev.elemore.iroh.diag.FillProbe.ON && !renderSection.isCompiled() && renderSection.isChunkRenderReady())
+                this.probeUnbuilt++; // HITCH-2: diagnostic count while builders are busy (no re-dirty)
+            return;
+        }
         if (renderSection.isCompiled() || !renderSection.isChunkRenderReady())
             return;
 
@@ -472,7 +494,7 @@ public class SectionGraph {
 
         // Ready, never compiled, not queued and nothing in flight: it would never be built (the chunk became ready after
         // the section was last marked clean). Queue it again so the count can reach zero.
-        if (!renderSection.isDirty() && this.taskDispatcher.isIdle())
+        if (!renderSection.isDirty())
             renderSection.setDirty(false);
     }
 
@@ -485,7 +507,8 @@ public class SectionGraph {
     }
 
     private void initUpdate() {
-        this.unbuiltSections = 0;
+        this.countThisWalk = this.taskDispatcher.isIdle();
+        this.unbuiltSections = this.countThisWalk ? 0 : -1; this.probeUnbuilt = 0; // -1: not counted (builders busy)
         this.resetUpdateQueues();
 
         this.lastFrame++;
@@ -560,10 +583,19 @@ public class SectionGraph {
      * rebuild copies its 3x3x3 block data on the render thread NOW, so scheduling hundreds ahead of the builders cost
      * render-thread time and memory for copies that are often re-dirtied before a builder reaches them. Sections not
      * scheduled stay dirty and are picked up by the next update (nearest first: the queue is in graph order). Important
-     * (waited-for) rebuilds are never limited. On: -Diroh.graph.rebuildBudget=true (default off).
+     * (waited-for) rebuilds are never limited. Default off: HITCH-1 tried it on and its count cap delayed fill-in after a teleport at 60 fps (holes gate).
      */
     static boolean rebuildBudget() {
         return dev.elemore.iroh.perf.PerfSwitches.rebuildBudgetOn; // INT-2: one volatile read
+    }
+
+    /** HITCH-1: render-thread time one update may spend scheduling async rebuilds (block copies), {@code -Diroh.graph.rebuildBudgetUs}. */
+    static final long REBUILD_SCHEDULE_NS = Long.getLong("iroh.graph.rebuildBudgetUs", 1500L) * 1000L;
+    static final int REBUILD_MIN_PER_UPDATE = 4;
+
+    /** Pure rule (tested): with the rebuild budget on, scheduling continues while this is true. */
+    public static boolean rebuildTimeLeft(long elapsedNs, int scheduled) {
+        return scheduled < REBUILD_MIN_PER_UPDATE || elapsedNs <= REBUILD_SCHEDULE_NS;
     }
 
     /** Pure rule (tested): how many more async rebuilds to schedule this update. */
@@ -589,7 +621,9 @@ public class SectionGraph {
         boolean nearbyRule = mode != DeferMode.ALWAYS
                 && this.minecraft.options.prioritizeChunkUpdates().get() == PrioritizeChunkUpdates.NEARBY;
         this.renderRegionCache.beginBatch(); // perf/hitches: block copies shared within this batch
-        int asyncLeft = rebuildBudget()
+        boolean budgetOn = rebuildBudget();
+        long t0 = budgetOn ? System.nanoTime() : 0;
+        int asyncLeft = budgetOn
                 ? rebuildAllowance(this.taskDispatcher.pendingTaskCount(), this.taskDispatcher.activeBuilderLimit())
                 : Integer.MAX_VALUE;
         int asyncScheduled = 0;
@@ -620,7 +654,8 @@ public class SectionGraph {
                     scheduled = section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache);
                 }
             } else {
-                if (asyncScheduled >= asyncLeft && !retry) {
+                if (!retry && (asyncScheduled >= asyncLeft
+                        || (budgetOn && !rebuildTimeLeft(System.nanoTime() - t0, asyncScheduled)))) {
                     skippedForBudget = true;
                     continue; // perf/hitches: stays dirty; the next update (requested below) schedules it
                 }

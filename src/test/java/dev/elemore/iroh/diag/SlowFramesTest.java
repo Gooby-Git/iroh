@@ -12,7 +12,7 @@ import java.util.List;
  */
 public final class SlowFramesTest {
     private static int pass, fail;
-    private static long t, cpu, alloc;
+    private static long t, cpu, alloc, gcMs;
     private static final List<String> out = new ArrayList<>();
 
     private static void check(String what, boolean ok) {
@@ -41,6 +41,8 @@ public final class SlowFramesTest {
         SlowFrames.CPU = () -> cpu;
         SlowFrames.ALLOC = () -> alloc;
         SlowFrames.SINK = out::add;
+        SlowFrames.GC_MS = () -> gcMs;
+        SlowFrames.workEveryNs = 0; // HITCH-1 work lines are tested on their own in 6c
         SlowFrames.reset();
         SlowFrames.testThresholdNs = 12_000_000L;
         t = 1_000_000_000L;
@@ -171,6 +173,44 @@ public final class SlowFramesTest {
         SlowFrames.frameEnd();
         check("a frame with only a pre-warmed creation has no pipelines counter", !last().contains("pipelines="));
         dev.elemore.iroh.perf.PipelineStats.reset();
+
+        // 6c. HITCH-1: work window. 100 light frames (1 ms cpu), 2 cpu-heavy frames (6 ms cpu, 6 ms wall), one slow frame
+        //     that is a 15 ms GC pause (wall 20 ms, cpu 1 ms), then the 10 s window closes.
+        SlowFrames.workEveryNs = 10_000_000_000L;
+        SlowFrames.resetWork(t);
+        int lines0 = out.size();
+        for (int i = 0; i < 100; i++) {
+            SlowFrames.frameStart();
+            SlowFrames.enter(Phase.SCHEDULE_REBUILDS); ms(1); cpu += 1_000_000L; SlowFrames.exit(Phase.SCHEDULE_REBUILDS);
+            SlowFrames.enter(Phase.LIMITER); ms(3); SlowFrames.exit(Phase.LIMITER);
+            alloc += 10_000;
+            SlowFrames.frameEnd();
+        }
+        for (int i = 0; i < 2; i++) {
+            SlowFrames.frameStart();
+            SlowFrames.enter(Phase.GRAPH_UPDATE); ms(6); cpu += 6_000_000L; SlowFrames.exit(Phase.GRAPH_UPDATE);
+            SlowFrames.frameEnd();
+        }
+        SlowFrames.frameStart();
+        SlowFrames.enter(Phase.RENDER); ms(20); cpu += 1_000_000L; gcMs += 15; SlowFrames.exit(Phase.RENDER);
+        SlowFrames.frameEnd();
+        String gcLine = last();
+        System.out.println("     " + gcLine);
+        check("slow frame that held a GC pause says gcPause=15ms", gcLine.startsWith("[iroh-slow] frame") && gcLine.contains("gcPause=15ms"));
+        check("no work line before the window closes", out.size() == lines0 + 1);
+        t += 10_000_000_000L;
+        SlowFrames.frameStart(); ms(1); SlowFrames.frameEnd();
+        String w = last();
+        System.out.println("     " + w);
+        check("work line: 104 frames, 2 over the 4 ms cpu line, cpu max 6.0", w.startsWith("[iroh-work] ") && w.contains(" 104 frames;")
+                && w.contains("over 4.0 ms 2;") && w.contains(" max 6.0 ms"));
+        check("work line: cpu p99 from the histogram (6.1 = the 6 ms bucket), p99.9 the same", w.contains(" p99 6.1 p99.9 6.1 "));
+        check("work line: 1 slow frame, held a GC pause; gc 15 ms in the window", w.contains("slow 1 (with gc 1); gc 15 ms"));
+        check("work line: phases in ms/s over the 10.4 s window, waits (limiter) left out, largest first (schedule 100 ms > render 20 > graph 12)",
+                !w.contains("fps limiter") && w.contains("work ms/s: schedule rebuilds 9.6 render other 1.9 visibility graph 1.2"));
+        SlowFrames.frameStart(); ms(1); SlowFrames.frameEnd();
+        check("window restarts after the line (no second line 1 ms later)", last().equals(w));
+        SlowFrames.workEveryNs = 0;
 
         // 7. hitches3: the stack sampler. A "render" thread is blocked 60 ms on a monitor owned by another thread; the
         //    sampler is stepped by hand with a fake clock.
