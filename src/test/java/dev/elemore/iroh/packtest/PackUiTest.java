@@ -189,6 +189,17 @@ public final class PackUiTest {
                         && !Files.exists(Path.of("src/main/java/dev/elemore/iroh/ui/packs/RtAdvancedScreen.java")));
         check("Shader Settings is UI-PACKS' ShaderPackScreen; Advanced Options stays TIER-0's placeholder",
                 ts.contains("new dev.elemore.iroh.ui.packs.ShaderPackScreen(parent)") && ts.contains("ADVANCED_SECTIONS") && ts.contains("Placeholder(Component.translatable(\"iroh.shaders.advancedOptions\")"));
+        // FIX-MENUBLUR: 1.21.1 Screen.render calls renderBackground (blur) itself; a second explicit call blurred the title/list
+        for (String f : new String[]{"ShaderPackScreen", "PackOptionsScreen"}) {
+            String src = Files.readString(Path.of("src/main/java/dev/elemore/iroh/ui/packs/" + f + ".java"));
+            int r = src.indexOf("public void render(");
+            String body = src.substring(r, src.indexOf("\n    }\n", r));
+            int sup = body.indexOf("super.render(");
+            int draw = Math.min(body.indexOf("drawCenteredString") < 0 ? Integer.MAX_VALUE : body.indexOf("drawCenteredString"),
+                    body.indexOf("grid.render") < 0 ? Integer.MAX_VALUE : body.indexOf("grid.render"));
+            check("menu blur order: " + f + " has no own renderBackground and calls super.render (blur) before drawing title/list",
+                    !body.contains("renderBackground(") && sup >= 0 && sup < draw);
+        }
         check("a tier switch to / from GLSL drives the pack path through PackSelection.apply (the selected pack, not a bare enable)",
                 io.contains("PackSelection.apply(config,") && !io.contains("PackRuntime.setEnabled(on)"));
         // apply: the runtime switches. Off pushes "off" (the offline answer is ok: no pack runtime exists), the path switch is untouched
