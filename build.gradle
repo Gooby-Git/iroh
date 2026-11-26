@@ -450,6 +450,33 @@ mainClass = 'dev.elemore.iroh.animtest.AnimPoseTest'
 jvmArgs '-ea'
 }
 
+// FWA-3: block-animation overlay life cycle (remesh counter 2 per interaction, hand-over without hole or double on random
+// timelines), 0 B/frame steady state, pose linearity. ./gradlew animRenderTest ; last line "# animrender PASS n/n".
+tasks.register('animRenderTest', JavaExec) {
+group = 'verification'
+description = 'Block-animation overlay: hand-over, remesh counter, allocation, pose linearity (headless)'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimRenderTest'
+jvmArgs '-ea'
+if (project.hasProperty('anim.debug')) systemProperty 'anim.debug', 'true'
+}
+
+// FWA-3: overlay poses against the vanilla door / trapdoor / gate / lever / button models, then on lavapipe + validation a
+// static open door == masked section + overlay at progress 1.0 (SHA), hold pose == static closed door, negative controls.
+// ./gradlew animReplayTest [-Pvalidate=gpuav] ; last line "# animreplay PASS|FAIL|SKIP n/n"
+tasks.register('animReplayTest', JavaExec) {
+	group = 'verification'
+	description = 'FWA-3: block-animation overlay vs static mesh on lavapipe (pixel parity, poses vs vanilla models, validation)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.vktest.AnimReplay'
+	jvmArgs '-Xmx2g', '-Djava.awt.headless=true'
+	if (project.hasProperty('anim.debug')) systemProperty 'anim.debug', 'true'
+	ext.syncval = true
+	doFirst { useLavapipe(it) }
+}
+
 // Headless test of config/iroh.json and the pack migration (P1-6). ./gradlew irohConfigTest [-Pconfig=dir]; last line "# configtest PASS n/n"
 tasks.register('irohConfigTest', JavaExec) {
 	group = 'verification'

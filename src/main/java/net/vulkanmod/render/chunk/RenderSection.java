@@ -297,7 +297,11 @@ public class RenderSection {
     public void setNotDirty() {
         this.dirty = false;
         this.playerChanged = false;
+        this.animRemesh = false;
     }
+
+    /** FWA-3: dirty because a block animation hid or showed a block here: always an important rebuild (SectionGraph) */
+    public boolean animRemesh;
 
     public boolean isDirty() {
         return this.dirty;
