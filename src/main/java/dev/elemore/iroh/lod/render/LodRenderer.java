@@ -86,6 +86,13 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     IndirectPipelineHandle lod, lodEarly, water, depthFill, composite, figure;
     /** VL-8: figures, pins and weather of the next frames (the session sets it once a frame; render thread). */
     public volatile LodScene scene = LodScene.NONE;
+    /**
+     * VL-13: the crossfade dither's frame step (lod.fsh {@code ditherFrame}). 0 = screen-stable (no temporal upscaler: Vista's
+     * look, goldens unchanged); the frame index while the upscaler jitters, so FSR integrates the level / hand-over crossfades.
+     */
+    public volatile int ditherFrame;
+    /** VL-13: texture LOD bias of the LOD sprites (texture.glsl): log2(render / display) under the upscaler, 0 = Vista's sampling. */
+    public volatile float mipBias;
     /** Figures drawn in the last frame (checks, F3). */
     public int figuresDrawn;
     private IrohTargets.Format compositeColor, compositeDepth;
@@ -921,7 +928,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
             w.mat4("viewProj", f.viewProj.get(new float[16])).f("vtime", v.timeSeconds() % 3600f).f("motion", v.motion() ? 1f : 0f)
                     .f("brightness", v.brightness()).f("saturation", v.saturation()).i("nightLights", v.nightLights() ? 1 : 0)
                     .f("fogStart", v.fogStart()).f("fogEnd", v.fogEnd()).f("fogColor", v.fogColor()).i("fogShape", v.fogShape())
-                    .f("alpha", alpha).i("tempestOn", scene.weather() && scene.weatherLive() ? 1 : 0)
+                    .f("alpha", alpha).i("ditherFrame", ditherFrame).f("mipBias", mipBias).i("tempestOn", scene.weather() && scene.weatherLive() ? 1 : 0)
                     .i("tempestCamBlock", f.bx, f.by, f.bz).f("tempestCamFrac", f.fx, f.fy, f.fz);
         });
     }

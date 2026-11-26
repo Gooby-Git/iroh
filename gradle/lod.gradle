@@ -269,3 +269,34 @@ tasks.register('lodCoverageTest', Test) {
 		}
 	}
 }
+
+// VL-13: far terrain as FSR input (FSR-Q2 style) on lavapipe: Iroh's LOD renderer (Vista's seed batch) + near stand-in at
+// render size with the Halton jitter -> Iroh's velocity pass -> FSR 3.1, vs a 4x4-supersampled display-size truth, per
+// pixel class (near / fading / LOD / seam), camera static / pan / dolly; variants shipped / legacy dither / LOD unjittered.
+// ./gradlew fsrLodMetrics [-Pdump=dir] [-Psweep] [-Plodbatch=file] ; last line "# fsrlod PASS|FAIL n/n" (SKIP without the batch)
+tasks.register('fsrLodMetrics', JavaExec) {
+group = 'verification'
+description = 'VL-13: LOD far terrain under FSR 3.1 (edge RMSE / shimmer per pixel class) on lavapipe'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.upscaletest.FsrLodMetrics'
+jvmArgs '-Xmx4g', '-Djava.awt.headless=true', '-Diroh.headless.validation=true', '--enable-native-access=ALL-UNNAMED'
+workingDir = projectDir
+if (project.hasProperty('dump')) args "--dump=${project.property('dump')}"
+if (project.hasProperty('sweep')) systemProperty 'fsrlod.sweep', 'true'
+doFirst {
+def fsr = file('iroh-native/natives/linux-x64/libiroh_fsr.so')
+if (!fsr.exists()) throw new GradleException('libiroh_fsr.so missing: run ./gradlew fsrNative')
+systemProperty 'iroh.fsr.lib', fsr.absolutePath
+project.useLavapipe(it)
+// same GPU-AV exception as the LOD GPU harnesses above (llvmpipe crash on Vista's load-bounded loops)
+def vs = file("${buildDir}/vkval/fsrLodMetrics/vk_layer_settings.txt")
+if (project.findProperty('validate')?.toString() == 'gpuav' && vs.exists() && !project.hasProperty('vkvalSet.gpuav_descriptor_checks')) {
+vs.text = vs.text.replace('khronos_validation.gpuav_descriptor_checks = true', 'khronos_validation.gpuav_descriptor_checks = false')
+logger.lifecycle("fsrLodMetrics: GPU-AV descriptor checks off (llvmpipe crash on load-bounded loops, see lod.gradle)")
+}
+def lib = file('iroh-native/natives/linux-x64/libiroh_lod.so')
+if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
+if (project.hasProperty('lodbatch')) systemProperty 'iroh.lod.batch', project.property('lodbatch')
+}
+}

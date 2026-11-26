@@ -210,6 +210,9 @@ public final class PackLodTest {
                 warnable(name + ": LODs change the picture (" + diff + " of " + (W * H) + " px)", diff > W * H / 100);
                 ex3.close();
             }
+            boolean cut = frame.passes.stream().anyMatch(p -> p.id.equals("composite5")) && frame.passes.stream().anyMatch(p -> p.id.equals("composite6"));
+            if (want != StandardMacros.LodPath.NONE && cut) // VL-13: the upscale seam (Navidson's cut) with a moving camera
+                seam(name, data, plan, folder, gpu, withLod, problems);
             for (String p : problems)
                 System.out.println("  problem: " + p);
             warnable(name + ": executor problems 0 (" + problems.size() + ")", problems.isEmpty());
@@ -229,5 +232,114 @@ public final class PackLodTest {
             check(name + ": validation errors naming LOD objects 0 (" + lodVk + ")", lodVk == 0);
             warnable(name + ": validation errors 0 (" + gpu.validationErrors.size() + ")", gpu.validationErrors.isEmpty());
         }
+    }
+
+    /**
+     * VL-13: LOD pixels at the pack's upscale seam (Navidson cut: after composite5, colortex3, composite6 replaced). The
+     * camera moved 16 blocks since the previous frame. Expected: the upscaler gets the merged depth (engine:depth), which is
+     * depthtex0 where the pack drew near geometry and the LOD's distance in the pack's projection (below 1) where only a
+     * LOD is (depthtex0 sky, lod:depth0 not); the motion vectors of LOD pixels are the camera reprojection at the LOD's
+     * distance (dhProjectionInverse), equal to the CPU twin, and differ from what a sky pixel would get.
+     */
+    static void seam(String name, PackData data, PackPlan plan, String folder, HeadlessVkBackend gpu, PackFrameInputs base, List<String> problems) {
+        java.util.Map<String, double[]> u = new java.util.HashMap<>(base.uniforms());
+        double[] cam = u.get("cameraPosition");
+        u.put("previousCameraPosition", new double[]{cam[0] - 16, cam[1], cam[2] - 12});
+        PackFrameInputs in = new PackFrameInputs() {
+            public int width() { return base.width(); }
+            public int height() { return base.height(); }
+            public java.util.Map<String, double[]> uniforms() { return u; }
+            public java.util.Set<String> suppliedImages() { return base.suppliedImages(); }
+            public float[] image(String n) { return base.image(n); }
+            public int[] extent(String n) { return base.extent(n); }
+            public String startStage() { return base.startStage(); }
+            public double frameSeconds() { return base.frameSeconds(); }
+            public List<Geometry> geometry() { return base.geometry(); }
+            public long geometryVersion() { return base.geometryVersion(); }
+            public java.util.Set<String> geometryTextures() { return base.geometryTextures(); }
+            public dev.elemore.iroh.shaderpack.runtime.PackLod lod() { return base.lod(); }
+        };
+        int[] seen = {-1, -1};
+        dev.elemore.iroh.shaderpack.runtime.PackUpscaler rec = new dev.elemore.iroh.shaderpack.runtime.PackUpscaler() {
+            @Override
+            public void dispatch(dev.elemore.iroh.shaderpack.runtime.GpuBackend g, int colour, int depth, int motion, int output, int rw, int rh, int dw, int dh) {
+                seen[0] = depth;
+                seen[1] = motion;
+                g.blit(colour, output);
+            }
+
+            @Override
+            public String name() { return "seam-recorder"; }
+        };
+        FrameExecutor ex = new FrameExecutor(data, plan, folder, gpu, FrameExecutor.cap(1L << 30));
+        ex.upscale = new FrameExecutor.Upscale("composite5", "colortex3", java.util.Set.of("composite6"), W * 3 / 2, H * 3 / 2, rec);
+        ex.expectLod(true);
+        ex.prepare(in);
+        ex.frame(in);
+        ex.frame(in);
+        problems.addAll(ex.problems);
+        Integer merged = ex.images.get("engine:depth");
+        if (seen[0] == -1 && seen[1] == -1) { // the Navidson cut does not fit this pack (its composite6 does not write colortex3)
+            System.out.println("  seam: Navidson's cut (composite5 / colortex3 / composite6) moves nothing in this pack: no upscale, skipped");
+            ex.close();
+            return;
+        }
+        check(name + ": seam: the upscaler reads the merged depth (engine:depth " + merged + ", got " + seen[0] + ")", merged != null && seen[0] == merged);
+        if (merged == null || seen[1] < 0) {
+            ex.close();
+            return;
+        }
+        float[] d0 = gpu.readback(ex.images.get("depthtex0")), ld = gpu.readback(ex.images.get("lod:depth0")), md = gpu.readback(merged), mv = gpu.readback(seen[1]);
+        double[] projInv = u.get("gbufferProjectionInverse"), lodInv = u.get("dhProjectionInverse"), viewInv = u.get("gbufferModelViewInverse");
+        double[] prevView = u.get("gbufferPreviousModelView"), prevProj = u.get("gbufferPreviousProjection");
+        double[] delta = {16, 0, 12};
+        long lodPx = 0, lodMerged = 0, nearPx = 0, nearSame = 0, lodMvOk = 0, nearMvOk = 0, lodMoved = 0, nearBad = 0;
+        double worst = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int i = (y * W + x) * 4;
+                double ux = (x + 0.5) / W, uy = (y + 0.5) / H;
+                if (d0[i] < 1f) {
+                    nearPx++;
+                    if (md[i] == d0[i]) nearSame++;
+                    double[] e = motion(ux, uy, d0[i], projInv, viewInv, prevView, prevProj, delta);
+                    if (Math.abs(e[0] - mv[i]) < 2e-3 + 2e-3 * Math.abs(e[0]) && Math.abs(e[1] - mv[i + 1]) < 2e-3 + 2e-3 * Math.abs(e[1])) nearMvOk++; // RG16F
+                    else if (nearBad++ < 4) System.out.printf(java.util.Locale.ROOT, "  seam: near mismatch at %d,%d depth %.7f: cpu %.5f %.5f gpu %.5f %.5f%n", x, y, d0[i], e[0], e[1], mv[i], mv[i + 1]);
+                } else if (ld[i] < 1f) {
+                    lodPx++;
+                    if (md[i] < 1f) lodMerged++;
+                    double[] e = motion(ux, uy, ld[i], lodInv, viewInv, prevView, prevProj, delta);
+                    double err = Math.max(Math.abs(e[0] - mv[i]), Math.abs(e[1] - mv[i + 1]));
+                    worst = Math.max(worst, err);
+                    if (err < 2e-3) lodMvOk++;
+                    double[] sky = motion(ux, uy, 1.0, projInv, viewInv, prevView, prevProj, delta);
+                    if (Math.max(Math.abs(sky[0] - e[0]), Math.abs(sky[1] - e[1])) > 1e-3) lodMoved++;
+                }
+            }
+        System.out.printf(java.util.Locale.ROOT, "  seam: near px %d (merged == depthtex0 %d, mv ok %d), LOD px %d (merged < 1 %d, mv ok %d, worst %.5f, parallax vs sky %d)%n",
+                nearPx, nearSame, nearMvOk, lodPx, lodMerged, lodMvOk, worst, lodMoved);
+        check(name + ": seam: LOD pixels present behind sky depth (" + lodPx + ")", lodPx > W * H / 50);
+        check(name + ": seam: merged depth = depthtex0 on near pixels (" + nearSame + "/" + nearPx + ")", nearSame == nearPx);
+        check(name + ": seam: merged depth below 1 on every LOD pixel (" + lodMerged + "/" + lodPx + ")", lodMerged == lodPx);
+        check(name + ": seam: near motion = the camera reprojection (" + nearMvOk + "/" + nearPx + ")", nearMvOk >= nearPx * 99 / 100);
+        check(name + ": seam: LOD motion = the reprojection at the LOD's distance (" + lodMvOk + "/" + lodPx + ")", lodMvOk >= lodPx * 99 / 100);
+        check(name + ": seam: LOD motion differs from a sky pixel's (" + lodMoved + "/" + lodPx + " with parallax)", lodMoved > lodPx / 4);
+        ex.close();
+    }
+
+    /** CPU twin of the seam's motion pass: uv (0..1, GL rows) and GL window depth -> prevNdc - ndc, x 0.5 */
+    static double[] motion(double ux, double uy, double depth, double[] projInv, double[] viewInv, double[] prevView, double[] prevProj, double[] delta) {
+        double[] ndc = {ux * 2 - 1, uy * 2 - 1, depth * 2 - 1, 1};
+        double[] v = mul(projInv, ndc);
+        for (int k = 0; k < 4; k++) v[k] /= v[3] == 0 ? 1 : v[3];
+        double[] w = mul(viewInv, new double[]{v[0], v[1], v[2], 1});
+        double[] pc = mul(prevProj, mul(prevView, new double[]{w[0] + delta[0], w[1] + delta[1], w[2] + delta[2], 1}));
+        return new double[]{(pc[0] / pc[3] - ndc[0]) * 0.5, (pc[1] / pc[3] - ndc[1]) * 0.5};
+    }
+
+    static double[] mul(double[] m, double[] v) {
+        double[] o = new double[4];
+        for (int r = 0; r < 4; r++) o[r] = m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * v[3];
+        return o;
     }
 }

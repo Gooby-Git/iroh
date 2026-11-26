@@ -299,6 +299,9 @@ public final class FsrReplay {
         }
     }
 
+    /** VL-13: context flags added to every run (fsrLodMetrics: DEPTH_INFINITE, the game's depth convention) */
+    static int extraFlags;
+
     /** FSR-Q67: set by the reactive harness (its runs are many); other callers keep the original keep-everything behaviour */
     static boolean releaseRuns;
 
@@ -308,7 +311,7 @@ public final class FsrReplay {
         Img mvI = image(VK_FORMAT_R16G16_SFLOAT, rw, rh, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (mvHook != null ? VK_IMAGE_USAGE_STORAGE_BIT : 0), VK_IMAGE_ASPECT_COLOR_BIT);
         Img out = image(VK_FORMAT_R16G16B16A16_SFLOAT, dw, dh, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
         Buf bc = buffer((long) rw * rh * 8), bd = buffer((long) rw * rh * 4), bm = buffer((long) rw * rh * 4), bo = buffer((long) dw * dh * 8);
-        int flags = FsrUpscaler.AUTO_EXPOSURE | FsrUpscaler.DEBUG_CHECKING | (hdr ? FsrUpscaler.HDR : 0);
+        int flags = FsrUpscaler.AUTO_EXPOSURE | FsrUpscaler.DEBUG_CHECKING | (hdr ? FsrUpscaler.HDR : 0) | extraFlags;
         int shim = want16 ? 0 : FsrUpscaler.NO_FP16;
         try (FsrUpscaler up = FsrUpscaler.create(instance.address(), phys.address(), device.address(), 0L, flags, shim, rw, rh, dw, dh)) {
             if (tuning != null) up.apply(tuning);
