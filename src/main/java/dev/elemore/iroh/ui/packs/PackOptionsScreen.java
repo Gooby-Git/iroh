@@ -182,16 +182,16 @@ public final class PackOptionsScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float dt) {
-        this.renderBackground(g, mx, my, dt);
+        // Screen.render already runs renderBackground (blur): call super first (FIX-MENUBLUR)
+        back.active = path.size() > 1;
+        super.render(g, mx, my, dt);
         Component title = path.size() > 1 && model != null ? Component.literal(model.screenLabel(path.peek())) : this.title;
         g.drawCenteredString(this.font, title, this.width / 2, 14, 0xFFFFFF);
-        back.active = path.size() > 1;
         if (error != null)
             g.drawCenteredString(this.font, Component.translatable("iroh.packs.optionsFailed", error), this.width / 2, 60, 0xFF6060);
         else if (model != null && !model.hasOptions())
             g.drawCenteredString(this.font, Component.translatable("iroh.packs.noOptions"), this.width / 2, 60, 0xA0A0A0);
         grid.render(g, mx, my);
-        super.render(g, mx, my, dt);
         List<Component> tip = grid.tooltipAt(mx, my);
         if (!tip.isEmpty())
             g.renderComponentTooltip(this.font, tip, mx, my);

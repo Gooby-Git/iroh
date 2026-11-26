@@ -198,9 +198,11 @@ public final class ShaderPackScreen extends Screen {
     public void render(GuiGraphics g, int mx, int my, float dt) {
         if (shown != entries)
             rebuild();
-        this.renderBackground(g, mx, my, dt);
-        g.drawCenteredString(this.font, this.title, this.width / 2, 14, 0xFFFFFF);
+        // Screen.render (1.21.1) itself calls renderBackground (menu blur) before the widgets: call it FIRST and draw
+        // everything else after, or a second blur runs over the title and list (FIX-MENUBLUR)
         optionsButton.active = pending != null;
+        super.render(g, mx, my, dt);
+        g.drawCenteredString(this.font, this.title, this.width / 2, 14, 0xFFFFFF);
         grid.render(g, mx, my);
         if (entries.isEmpty() && !scanning)
             g.drawCenteredString(this.font, Component.translatable("iroh.packs.empty"), this.width / 2, 70, 0xA0A0A0);
@@ -208,7 +210,6 @@ public final class ShaderPackScreen extends Screen {
             g.drawCenteredString(this.font, Component.translatable("iroh.packs.scanning"), this.width / 2, 24, 0xA0A0A0);
         if (!notice.isEmpty())
             g.drawCenteredString(this.font, notice, this.width / 2, this.height - 12, 0xA0A0A0);
-        super.render(g, mx, my, dt);
         List<Component> tip = grid.tooltipAt(mx, my);
         if (!tip.isEmpty())
             g.renderComponentTooltip(this.font, tip, mx, my);
