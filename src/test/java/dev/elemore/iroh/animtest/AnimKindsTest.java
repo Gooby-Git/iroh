@@ -510,7 +510,8 @@ public class AnimKindsTest {
         AnimState fire0 = st("minecraft:campfire", AnimKind.CAMPFIRE, "lit", "false", "facing", "north"), fire1 = st("minecraft:campfire", AnimKind.CAMPFIRE, "lit", "true", "facing", "north");
         AnimParts pf = new AnimParts();
         pf.set(AnimKind.CAMPFIRE, fire0, fire1);
-        o.start(X, Y, Z, pf.assemble(quadsOf(new float[][]{wall(0, 3 * s, 1, 7 * s, 0.2), wall(0.05, s, 0.95, 17 * s, 0.5)}, new int[]{-1, -1}), null), pf, 400, AnimEasing.LINEAR, 0);
+        o.start(X, Y, Z, pf.assemble(quadsOf(new float[][]{wall(0, 3 * s, 1, 7 * s, 0.2), wall(0.05, s, 0.95, 17 * s, 0.5)}, new int[]{-1, -1}),
+                quadsOf(new float[][]{wall(0, 3 * s, 1, 7 * s, 0.2)}, new int[]{-1})), pf, 400, AnimEasing.LINEAR, 0);
         AnimParts pd = new AnimParts();
         pd.set(AnimKind.REDSTONE_DUST, dust(0), dust(15));
         o.start(X + 1, Y, Z, pd.assemble(quadsOf(new float[][]{flat(0, s, 0, 1, 1)}, new int[]{0xFF8080FF}), null), pd, 400, AnimEasing.LINEAR, 0);
