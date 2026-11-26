@@ -69,6 +69,7 @@ public final class UpscaleSettings {
             return; // a launch property owns the switches
         UpscaleSwitches.registerAll();
         appliedPack = dev.elemore.iroh.shaderpack.runtime.PackRuntime.active();
+        packWatch = appliedPack || packScale(c) != Quality.NATIVE_AA;
         if (appliedPack) { // RC-FIX1: render scale drives the pack's bicubic pass; the FSR rows are Iroh's rendering only
             Quality q = packScale(c);
             DebugSwitches.set(UpscaleSwitches.MODE, q == Quality.NATIVE_AA ? "off" : q.mode.key);
@@ -101,11 +102,27 @@ public final class UpscaleSettings {
     /** RC-FIX1: the pack state {@link #apply} last used; TemporalRuntime re-applies when the pack goes on or off. */
     static volatile boolean appliedPack;
 
-    /** RC-FIX1: a shader pack started or stopped since the last apply: the mode switch follows (one volatile compare per frame). */
+    /**
+     * RC-FIX1: TemporalRuntime must look at the pack state on the off path: a pack render scale is chosen (a pack starting turns
+     * the mode on) or a pack's scale is applied (the pack stopping hands the switch back to FSR's rows). False = nothing to do
+     * when a pack starts or stops (both sides off), and the off path stays one read.
+     */
+    public static volatile boolean packWatch;
+
+    /** RC-FIX1: reads the pack state, re-applies when it changed since the last apply; returns it. */
+    public static boolean packCheck() {
+        boolean packNow = dev.elemore.iroh.shaderpack.runtime.PackRuntime.active();
+        if (packNow != appliedPack)
+            packStateChanged(packNow, dev.elemore.iroh.config.IrohOptions.config());
+        return packNow;
+    }
+
+    /** RC-FIX1: a shader pack started or stopped since the last apply: the mode switch follows. */
     public static void packStateChanged(boolean packNow, Config c) {
         if (packNow != appliedPack && c != null)
             apply(c);
         appliedPack = packNow;
+        if (c != null) packWatch = packNow || packScale(c) != Quality.NATIVE_AA;
     }
 
     /** RC-FIX1: the shader-pack render scale (Native = no upscale). */

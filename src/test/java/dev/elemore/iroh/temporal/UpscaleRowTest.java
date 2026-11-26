@@ -90,6 +90,24 @@ public final class UpscaleRowTest {
         check("no change: no re-apply", UpscaleSwitches.mode() == ScaleMode.BALANCED);
         c.packRenderScale = "WARP";
         check("bad saved scale reads Native", UpscaleSettings.packScale(c) == Quality.NATIVE_AA);
+        // off path stays one read: the pack state is only watched when a pack scale is chosen or applied
+        setPackActive(false);
+        c.upscaler = "OFF";
+        c.packRenderScale = "NATIVE_AA";
+        UpscaleSettings.apply(c);
+        check("Off + pack scale Native, no pack: nothing to watch (off path one read)", !UpscaleSettings.packWatch && !UpscaleSwitches.modeSet);
+        c.packRenderScale = "QUALITY";
+        UpscaleSettings.apply(c);
+        check("pack scale chosen: the off path watches for a pack start", UpscaleSettings.packWatch && !UpscaleSwitches.modeSet);
+        Config g = dev.elemore.iroh.config.IrohOptions.config(); // packCheck (TemporalRuntime) applies the game's config
+        g.upscaler = "OFF";
+        g.packRenderScale = "QUALITY";
+        UpscaleSettings.apply(g);
+        setPackActive(true);
+        check("pack starts: packCheck turns the mode on", UpscaleSettings.packCheck() && UpscaleSwitches.mode() == ScaleMode.QUALITY);
+        setPackActive(false);
+        check("pack stops: packCheck hands the switch back (Off: mode off)", !UpscaleSettings.packCheck() && UpscaleSwitches.mode() == ScaleMode.OFF
+                && UpscaleSettings.packWatch);
         setPackActive(false);
         System.clearProperty(dev.elemore.iroh.shaderpack.runtime.PackSwitches.ENABLED);
 
