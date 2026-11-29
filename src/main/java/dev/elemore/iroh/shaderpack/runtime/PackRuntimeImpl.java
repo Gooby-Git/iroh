@@ -174,6 +174,8 @@ final class PackRuntimeImpl {
     }
 
     private Object itemIdsFor;
+    /** IRIS-2 switches this on with the shadow-pass renderStage fix (see shadowWrites) */
+    static final boolean VOXEL_SHADOW_EVERY_FRAME = Boolean.getBoolean("iroh.pack.voxelShadowEveryFrame");
     private final Map<String, Boolean> shadowWrites = new java.util.HashMap<>();
     private Object shadowWritesFor;
 
@@ -335,7 +337,10 @@ final class PackRuntimeImpl {
                 maxStale = Integer.parseInt(DebugSwitches.getOr(PackSwitches.FULL_SHADOW_REUSE, "3").trim());
             } catch (NumberFormatException ignored) {
             }
-            if (shadowWrites(folder)) // IRIS-1: the shadow pass voxelises (image / SSBO stores): it must run every frame, as in Iris
+            // IRIS-1/IRIS-2: a voxelising shadow pass (image / SSBO stores, cleared each frame) must run every frame as in
+            // Iris (shadowWrites); switched on together with the shadow-pass renderStage fix in IRIS-2: until the voxel
+            // path works it only cost CPU (2.1 -> 9.1 ms/frame in game, jar c) without any visible gain
+            if (VOXEL_SHADOW_EVERY_FRAME && shadowWrites(folder))
                 maxStale = 0;
             boolean reuse = false;
             if (shadow) {
