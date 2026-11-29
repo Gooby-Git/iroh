@@ -3,8 +3,11 @@
 
 package dev.elemore.iroh.lod.net;
 
+import dev.elemore.iroh.lod.client.Levels;
+
 /**
- * Where each level draws (docs/VISTA-IN-IROH.md; Vista DESIGN.md section 6). Pure maths shared by the server's offer planner (NetServer)
+ * Where each level draws (docs/VISTA-IN-IROH.md; Vista DESIGN.md section 6). LOD-GAPS: the windows come from
+ * {@link Levels#of} (one function for every consumer); this record stays for the server's offer planner. Pure maths shared by the server's offer planner (NetServer)
  * and the client residency (VL-5 may move or reuse it): level 0 from the real chunks out to 800 blocks (or just past the
  * render distance when that is farther), then each level twice as far as the last, the last one ending at the
  * Vista distance. Immutable; the render thread swaps in a new one when settings change.
@@ -12,23 +15,10 @@ package dev.elemore.iroh.lod.net;
 public record LevelWindows(float[] start, float[] end, int count, float band, int distance, int rd, int detail, int blend) {
     public static final int MARGIN = 64, KEEP = 256;
 
-    /** @param detail full-detail distance; @param blend crossfade width in blocks, 0 for a clean switch */
+    /** @param detail full-detail distance; @param blend crossfade width in blocks, 0 for a clean switch (LOD-GAPS: {@link Levels#of}, one function) */
     public static LevelWindows of(int distance, int renderDistanceBlocks, int detail, int blend) {
-        int max = dev.elemore.iroh.lod.data.Section.MAX_LEVEL + 1;
-        float[] s = new float[max], e = new float[max];
-        float edge = Math.max(detail, renderDistanceBlocks + 64f);
-        int n = 0;
-        float from = 0;
-        while (n < max) {
-            s[n] = from;
-            e[n] = n == max - 1 ? distance : Math.min(distance, edge);
-            n++;
-            if (e[n - 1] >= distance) break;
-            from = edge;
-            edge *= 2;
-        }
-        for (int i = n; i < max; i++) s[i] = e[i] = distance;
-        return new LevelWindows(s, e, n, Math.max(0.001f, blend), distance, renderDistanceBlocks, detail, blend); // band a hair over 0: shaders divide by it
+        Levels l = Levels.of(distance, renderDistanceBlocks, detail, blend);
+        return new LevelWindows(l.start(), l.end(), l.count(), l.band(), distance, renderDistanceBlocks, detail, blend);
     }
 
     /**

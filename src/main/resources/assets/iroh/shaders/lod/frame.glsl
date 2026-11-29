@@ -9,6 +9,7 @@ uniform float levelStart[5];
 uniform float levelEnd[5];
 uniform int levelCount;
 uniform float band;
+uniform int lodFallback; // LOD-GAPS: 1 = a level whose column is incomplete hands it to another (coverage.glsl lodChoose)
 
 uint sectionSpan(uint level) { return 32u << level; }
 

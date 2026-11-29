@@ -306,6 +306,10 @@ public final class LodFeatureCheck {
             Levels l8 = new Levels(new float[]{0, 1024, 2048, 2600, 4096}, new float[]{1024, 2048, 2600, 4096, 4096}, 4, 400f, 4096, RD, DETAIL, 400);
             LodView v8 = lv(c, l8, false, false);
             int cx = (int) Math.floor(c.x()), cz = (int) Math.floor(c.z());
+            // LOD-GAPS: the empty 4th window is exactly a hole the fallback fills (level 2 is complete there): with the
+            // fallback the plain shot keeps that terrain; the pin checks below run without it (pin semantics alone)
+            Run gapsOn = shot(lods, batch, c, v8, LodScene.NONE);
+            lods.fallbackEnabled = false;
             Run b8 = shot(lods, batch, c, v8, LodScene.NONE);
             LodScene pinScene = new LodScene(List.<int[]>of(new int[]{cx - 6000, cz - 6000, cx + 6000, cz + 6000}), null, null, false, false, null);
             Run pin = shot(lods, batch, c, v8, pinScene);
@@ -331,6 +335,10 @@ public final class LodFeatureCheck {
             System.out.printf(Locale.ROOT, "     pins: levelCount %d, %d LOD pixels changed; reference cull P1 %d -> %d, P2 %d -> %d%n", l8.count(), (int) dp[0], refs[0], refs[1], refs[2], refs[3]);
             check("pins: a landmark square keeps level-2 sections the 4th window would drop (reference cull " + refs[0] + " -> " + refs[1] + " at P1, " + refs[2] + " -> " + refs[3] + " at P2)",
                     l8.count() > 3 && (refs[1] > refs[0] || refs[3] > refs[2]));
+            lods.fallbackEnabled = LodRenderer.FALLBACK;
+            System.out.printf(Locale.ROOT, "     LOD-GAPS: LOD pixels with an empty 4th window: windows only %d, fallback %d, pin %d%n", b8.lodPixels(), gapsOn.lodPixels(), pin.lodPixels());
+            check("LOD-GAPS: an empty window is filled by the complete level next to it (" + b8.lodPixels() + " -> " + gapsOn.lodPixels() + " LOD pixels, pinned " + pin.lodPixels() + ")",
+                    !LodRenderer.FALLBACK || gapsOn.lodPixels() > b8.lodPixels() && gapsOn.lodPixels() >= pin.lodPixels() * 0.99);
             check("pins: with 3 or fewer levels they are ignored (levelCount " + l4.count() + ", frame identical)",
                     l4.count() <= 3 && Arrays.equals(shot(lods, batch, c, plainView, new LodScene(List.<int[]>of(new int[]{cx - 6000, cz - 6000, cx + 6000, cz + 6000}), null, null, false, false, null)).composite(), base.composite()));
             ArrayList<int[]> many = new ArrayList<>();

@@ -101,17 +101,37 @@ void main() {
     if (phase == 0u && (vis & V_VISIBLE) == 0u) return;
 
     uint level = sections[base + 3u];
-    bool candidate = int(level) < levelCount;
+    bool candidate = int(level) < levelCount || lodFallback != 0; // past levelCount: old terrain, a fallback only
     float span = float(sectionSpan(level));
     vec3 lo = sectionRelMin(slot), hi = lo + vec3(span);
+    bool unsure = false; // LOD-GAPS: some fragments may belong to another level (an incomplete column nearby)
     if (candidate) {
         vec2 near2 = max(max(lo.xz, -hi.xz), vec2(0.0));
         float dmin = length(near2);
         float dmax = length(max(abs(lo.xz), abs(hi.xz)));
         float from = level == 0u ? 0.0 : levelStart[level] - band * 0.5;
         float to = int(level) == levelCount - 1 ? levelEnd[level] : levelEnd[level] + band * 0.5;
-        if (level == 2u && levelCount > 3 && boxTouchesPin(lo.xz, hi.xz)) to = levelEnd[levelCount - 1]; // landmark
-        candidate = (debugMode & 2u) != 0u || !(dmax < from || dmin > to);
+        bool pinTouch = levelCount > 3 && boxTouchesPin(lo.xz, hi.xz);
+        if (level == 2u && pinTouch) to = levelEnd[levelCount - 1]; // landmark
+        bool inWindow = int(level) < levelCount && !(dmax < from || dmin > to);
+        // LOD-GAPS (CPU twin: LevelChoice.cull): a section may also draw where a level the windows want over its footprint
+        // has an incomplete column there (lodChoose hands that column to the nearest complete level)
+        bool fallbackDraw = false;
+        if (lodFallback != 0) {
+            int sx = int(sections[base]), sz = int(sections[base + 2u]);
+            for (int m = 0; m < levelCount; m++) {
+                float mf = m == 0 ? 0.0 : levelStart[m] - band * 0.5;
+                float mt = m == levelCount - 1 ? levelEnd[m] : levelEnd[m] + band * 0.5;
+                if (m == 2 && pinTouch) mt = levelEnd[levelCount - 1];
+                if (dmax < mf || dmin > mt) continue;
+                if (!lodFootprintComplete(m, int(level), sx, sz)) {
+                    unsure = true;
+                    if (m != int(level)) fallbackDraw = true;
+                }
+            }
+            if (lodColumnState(int(level), ivec2(sx, sz)) != 2) unsure = true;
+        }
+        candidate = (debugMode & 2u) != 0u || inWindow || fallbackDraw;
     }
     if (candidate && level == 0u && (debugMode & 4u) == 0u
             && fullyCovered(lo, hi, int(sections[base]) * 2, int(sections[base + 2u]) * 2, int(sections[base + 1u]))) candidate = false;
@@ -140,15 +160,18 @@ void main() {
     // Can any fragment of this section be discarded? Near a level boundary (dither) or, for level 0, near the real chunks.
     vec2 n2 = max(max(lo.xz, -hi.xz), vec2(0.0));
     float dn = length(n2), df = length(max(abs(lo.xz), abs(hi.xz)));
-    bool discards = level == 0u && dn < realRadius + 2.0;
+    bool discards = (level == 0u || lodFallback != 0) && dn < realRadius + 2.0;
+    if (unsure) discards = true;
     if (int(level) + 1 < levelCount && df > levelEnd[level] - band * 0.5) discards = true;
     if (level > 0u && dn < levelStart[level] + band * 0.5) discards = true;
     if (level >= 2u && boxTouchesPin(lo.xz, hi.xz)) discards = true; // landmark edges: level 2 and 3 split per fragment
 
     // front-to-back region: the level, then how far into its window the section's nearest point is
-    float from0 = level == 0u ? 0.0 : levelStart[level];
-    float t = (length(max(max(lo, -hi), vec3(0.0))) - from0) / max(levelEnd[level] - from0, 1.0);
-    uint region = min(level, 4u) * BUCKETS + uint(clamp(t * float(BUCKETS), 0.0, float(BUCKETS - 1u)));
+    // (a fallback section of a level past levelCount goes with the last level: only levelCount levels' regions are drawn)
+    uint lr = min(level, uint(max(levelCount - 1, 0)));
+    float from0 = lr == 0u ? 0.0 : levelStart[lr];
+    float t = (length(max(max(lo, -hi), vec3(0.0))) - from0) / max(levelEnd[lr] - from0, 1.0);
+    uint region = min(lr, 4u) * BUCKETS + uint(clamp(t * float(BUCKETS), 0.0, float(BUCKETS - 1u)));
     bvec3 below = lessThan(lo, vec3(0.0)), above = greaterThan(hi, vec3(0.0));
     for (uint d = 0u; d < 6u; d++) {
         uint a = d >> 1u;

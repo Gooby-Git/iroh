@@ -47,6 +47,15 @@ public final class LodGpuCheck {
             + "b24faa99fd9e8e8e5d869808981582a43a514f2d135fd3ffcba665c1b8c28798,"
             + "e879a3a752bff7aa726708ea729c44e4e7dd11a1f981022db099783605d68a57,"
             + "b2ca0e9724ef23a9f4a618feaffb0a4f0916e925ab9fdc7d4203bab1b93224e9";
+    /**
+     * LOD-GAPS: the same frames with the column fallback on (the default). P1 is unchanged; at P2 the fallback fills holes
+     * Vista's image had (2048: 388 px sky -> terrain, 4096: 820 px; 0 px terrain -> sky; the rest is terrain drawn by the
+     * complete neighbour level instead of a partial one). With -PlodFallback=off Vista's goldens hold bit for bit.
+     */
+    static final String GAPS_GOLDENS = "721766f93617f245a8dee4eec1502123c47660c4ddc2e9ac487663ae757623e5,"
+            + "65f01fbadbc15315f9d256ddec3394d5bd6b5c12a6fd046b33bfd11c4b628b35,"
+            + "e879a3a752bff7aa726708ea729c44e4e7dd11a1f981022db099783605d68a57,"
+            + "c5e0954fdbfc919aa0deccfd92011f889dd6979b74168917c0640c027f58b16c";
     static Path out;
 
     static void check(String what, boolean ok) {
@@ -343,6 +352,12 @@ public final class LodGpuCheck {
 
     /** cull.comp's candidate + occlusion tests in Java floats; returns {visible, borderline} per slot. */
     static int[] cpuVisible(int[] sec, int slot, Cam c, LodView v, Levels lv, int[] mask, float[] hiz, int[][] dims, int minY, boolean[] border) {
+        return cpuVisible(sec, slot, c, v, lv, mask, hiz, dims, minY, border, null);
+    }
+
+    /** @param st LOD-GAPS: the renderer's column table as the GPU holds it (LevelChoice.cull's fallback part), null = off */
+    static int[] cpuVisible(int[] sec, int slot, Cam c, LodView v, Levels lv, int[] mask, float[] hiz, int[][] dims, int minY, boolean[] border,
+                            LevelChoice.States st) {
         int base = slot * 24;
         int flags = sec[base + 5];
         if ((flags & 3) != 3) return null;
@@ -353,7 +368,7 @@ public final class LodGpuCheck {
         int si = 32 << level;
         float[] lo = {(sec[base] * si - bx) - fx, (minY + sec[base + 1] * si - by) - fy, (sec[base + 2] * si - bz) - fz};
         float[] hi = {lo[0] + span, lo[1] + span, lo[2] + span};
-        boolean cand = level < lv.count();
+        boolean cand = level < lv.count() || st != null;
         boolean edge = false;
         if (cand) {
             float nx = Math.max(Math.max(lo[0], -hi[0]), 0), nz = Math.max(Math.max(lo[2], -hi[2]), 0);
@@ -362,8 +377,9 @@ public final class LodGpuCheck {
             float dmax = (float) Math.sqrt(ax * ax + az * az);
             float from = level == 0 ? 0 : lv.start()[level] - lv.band() * 0.5f;
             float to = level == lv.count() - 1 ? lv.end()[level] : lv.end()[level] + lv.band() * 0.5f;
-            cand = !(dmax < from || dmin > to);
+            cand = level < lv.count() && !(dmax < from || dmin > to);
             if (Math.abs(dmax - from) < 0.01f || Math.abs(dmin - to) < 0.01f) edge = true;
+            if (st != null) cand |= LevelChoice.cull(lv, level, sec[base], sec[base + 2], dmin, dmax, false, st, true)[1];
         }
         if (cand && level == 0) {
             float ax = Math.max(Math.abs(lo[0]), Math.abs(hi[0])) + 1, ay = Math.max(Math.abs(lo[1]), Math.abs(hi[1])) + 1, az = Math.max(Math.abs(lo[2]), Math.abs(hi[2])) + 1;
@@ -616,10 +632,11 @@ public final class LodGpuCheck {
         }
 
         // Vista iroh-port's recorded goldens for the v3 batch (IROH-PORT.md 9 / 11.5): P1@2048, P2@2048, P1@4096, P2@4096
-        String golden = System.getProperty("golden", "").isEmpty() ? VISTA_GOLDENS : System.getProperty("golden");
+        String golden = System.getProperty("golden", "").isEmpty() ? (LodRenderer.FALLBACK ? GAPS_GOLDENS : VISTA_GOLDENS) : System.getProperty("golden");
         if (!golden.isEmpty()) {
             String[] g = golden.split(",");
-            for (int i = 0; i < Math.min(g.length, hashes.size()); i++) check("golden " + (i + 1) + " equals Vista iroh-port's " + g[i].substring(0, 12), g[i].equals(hashes.get(i)));
+            String whose = LodRenderer.FALLBACK ? "LOD-GAPS (Vista's + filled holes)" : "Vista iroh-port's";
+            for (int i = 0; i < Math.min(g.length, hashes.size()); i++) check("golden " + (i + 1) + " equals " + whose + " " + g[i].substring(0, 12), g[i].equals(hashes.get(i)));
         }
         System.out.println("     goldens (P1@2048, P2@2048, P1@4096, P2@4096): " + String.join(",", hashes));
         check("validation layer " + (HeadlessGpuDevice.VALIDATION ? "on" : "OFF") + ": " + vkErrors + " errors", HeadlessGpuDevice.VALIDATION && vkErrors == 0);
@@ -699,7 +716,7 @@ public final class LodGpuCheck {
         int same = 0, hard = 0, borderline = 0, visible = 0, candidates = 0, expectedPushes = 0;
         boolean[] border = new boolean[1];
         for (int s = 0; s < high; s++) {
-            int[] r = cpuVisible(sec, s, c, v, lv, mask, hiz, dims, b.minY, border);
+            int[] r = cpuVisible(sec, s, c, v, lv, mask, hiz, dims, b.minY, border, lods.fallbackOn() ? lods.columns::state : null);
             if (r == null) continue;
             int gpu = sec[s * 24 + 21] & 1;
             if (r[1] == 1) {

@@ -58,7 +58,7 @@ class ResidencySimTest {
         final ResidencySlices slices;
         final Residency mine;
         final VistaResidencyRef ref;
-        long contentChecks, contentMismatches;
+        long contentChecks, contentMismatches, fallbackSeen;
 
         Pair(LodStore store, int ringBytes) {
             this.store = store;
@@ -98,14 +98,28 @@ class ResidencySimTest {
                 if (mine.candidates == 0 && mine.ready.isEmpty()) break;
             }
             assertEquals(0, slices.used(), what + ": every slice released");
+            // LOD-GAPS: Iroh also loads fallback columns (a drawn column with nothing of its own level stored gets the
+            // nearest level that has terrain there); every other section is Vista's set exactly
             Set<SectionKey> a = new HashSet<>(mine.known), b = new HashSet<>(ref.known);
+            Set<SectionKey> extra = new HashSet<>(a);
+            extra.removeAll(b);
+            // a fallback section of an earlier plan stays while inside its own level's keep band (Vista's eviction rule)
+            for (SectionKey k : extra) {
+                double[] r = Residency.range(k, x, z);
+                boolean kept = k.level() < lv.count() && r[1] >= lv.loadFrom(k.level()) - Levels.KEEP && r[0] <= lv.loadTo(k.level()) + Levels.KEEP;
+                assertTrue(mine.fallback.contains(k) || kept, what + ": " + k + " is loaded only by Iroh and is no fallback section");
+            }
+            a.removeAll(extra);
+            fallbackSeen += extra.size();
             if (!a.equals(b)) {
                 Set<SectionKey> onlyMine = new HashSet<>(a), onlyRef = new HashSet<>(b);
                 onlyMine.removeAll(b);
                 onlyRef.removeAll(a);
                 fail(what + ": resident sets differ: " + a.size() + " vs Vista " + b.size() + ", only new " + first(onlyMine) + ", only Vista " + first(onlyRef));
             }
-            assertEquals(new HashSet<>(ref.lastWanted), new HashSet<>(mine.lastWanted), what + ": wanted sets differ");
+            Set<SectionKey> wantedMine = new HashSet<>(mine.lastWanted);
+            wantedMine.removeAll(mine.fallback);
+            assertEquals(new HashSet<>(ref.lastWanted), wantedMine, what + ": wanted sets differ (fallback sections aside)");
             assertEquals(0, contentMismatches, what + ": slice bytes differ from Vista's byte[]");
             return a.size();
         }
@@ -119,7 +133,7 @@ class ResidencySimTest {
     void standGlideTeleport() {
         Pair p = new Pair(ow, 64 << 20);
         int stand = p.settle("stand (0,0)", 0, 0, LV, true);
-        System.out.println("stand: " + stand + " resident, " + p.contentChecks + " slices byte-identical to Vista's byte[]");
+        System.out.println("stand: " + stand + " resident, " + p.contentChecks + " slices byte-identical to Vista's byte[], " + p.fallbackSeen + " fallback sections (LOD-GAPS)");
         assertTrue(stand > 1000, "the store copy should hold thousands of sections around spawn, got " + stand);
         assertTrue(p.contentChecks >= stand, "every section's bytes checked");
         int steps = 0, minR = Integer.MAX_VALUE, maxR = 0;
@@ -180,8 +194,11 @@ class ResidencySimTest {
             c.residency.plan(LV);
             c.frame(0, 0, LV, Long.MAX_VALUE, f * 16L);
         }
-        assertEquals(new HashSet<>(refOw.ref.known), new HashSet<>(heap.placements().keySet()), "client resident = Vista's set");
-        assertEquals(want, sinkLive[0], "the renderer saw every section once");
+        Set<SectionKey> held = new HashSet<>(heap.placements().keySet());
+        int all = held.size();
+        held.removeAll(c.residency.fallback); // LOD-GAPS: plus the fallback columns
+        assertEquals(new HashSet<>(refOw.ref.known), held, "client resident = Vista's set (fallback sections aside)");
+        assertEquals(want + (all - held.size()), sinkLive[0], "the renderer saw every section once");
         System.out.println("overworld client: " + c.stats());
         c.close();
         assertEquals(0, heap.heldBytes(), "dimension change: every chunk freed");

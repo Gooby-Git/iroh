@@ -114,6 +114,7 @@ public final class LodDriver implements AutoCloseable {
         if (frameIndex == lastFrame) return false;
         lastFrame = frameIndex;
         aim(v.camX(), v.camZ(), base);
+        renderer.zoomed = v.levels() != base; // LOD-GAPS: magnified windows draw strictly (Zoom waits until all are in)
         renderer.coverageClock((int) (nowMs & 0xFFFF), coverage.transitionMs());
         if (!renderer.holding())
             renderer.coverageWrites(coverage.takeMaskPairs(LodRenderer.COVERAGE_PAIRS), coverage.takeFadePairs(LodRenderer.COVERAGE_PAIRS));

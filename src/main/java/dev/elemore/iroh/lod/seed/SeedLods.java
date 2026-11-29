@@ -2,7 +2,7 @@ package dev.elemore.iroh.lod.seed;
 
 
 import dev.elemore.iroh.lod.data.Cell;
-import dev.elemore.iroh.lod.net.LevelWindows;
+import dev.elemore.iroh.lod.client.Levels;
 import dev.elemore.iroh.lod.data.IdTable;
 import dev.elemore.iroh.lod.data.Section;
 import dev.elemore.iroh.lod.data.SectionKey;
@@ -73,7 +73,9 @@ public final class SeedLods implements AutoCloseable {
     private final int[][] blockMap = {new int[0]}, biomeMap = {new int[0]};
     private volatile boolean closed;
     private volatile double camX = Double.NaN, camZ = Double.NaN;
-    private volatile int distance = 4096, detail = 800, renderBlocks = 128;
+    private volatile int distance = 4096;
+    /** LOD-GAPS: the windows the renderer draws ({@code LodRenderer.effective}: rung, memory-pressure step), not the raw config. */
+    private volatile Levels windows = Levels.of(4096, 128, 800, 48);
     /** Landmark squares {minX, minZ, maxX, maxZ} kept at level 2 or finer (the client's pins); set by the client half. */
     private volatile java.util.function.Supplier<java.util.List<int[]>> pins = java.util.List::of;
 
@@ -182,11 +184,19 @@ public final class SeedLods implements AutoCloseable {
 
     /** Client tick: where the camera is and the windows to fill. */
     public void aim(double x, double z, int distance, int detail, int renderBlocks) {
+        aim(x, z, Levels.of(distance, renderBlocks, detail, 48));
+    }
+
+    /**
+     * Client tick (LOD-GAPS): the camera and the windows the renderer DRAWS this frame. A smaller memory rung or the
+     * pressure step moves every ring in; generating for the configured windows instead left the rings between them empty.
+     */
+    public void aim(double x, double z, Levels drawn) {
         this.camX = x;
         this.camZ = z;
-        this.distance = distance;
-        this.detail = detail;
-        this.renderBlocks = renderBlocks;
+        if (drawn == null) return;
+        this.distance = drawn.distance();
+        this.windows = drawn;
     }
 
     /**
@@ -295,16 +305,21 @@ public final class SeedLods implements AutoCloseable {
     private int plannedStage = 1;
     private double plannedFx = 1, plannedFz;
 
+    /** LOD-GAPS: where the generator fills, for the drawn windows: the same rings, with a crossfade of at least 48 blocks. */
+    public static Levels loadWindows(Levels drawn) {
+        return drawn.widened(48);
+    }
+
     /** Columns still to generate, every level inside its load window, ordered by distance in that level's own cells. */
     private List<long[]> plan(double x, double z) {
-        LevelWindows lv = LevelWindows.of(distance, renderBlocks, detail, 48);
+        Levels lv = loadWindows(windows);
         List<long[]> out = new ArrayList<>();
         // Spyglass: each zoom stage's finer windows inside the view cone, lowest stage first, ahead of everything else.
         int zs = zoomStage;
         double fx0 = zoomFx, fz0 = zoomFz;
         float half = zoomHalf;
         for (int st = 2, si = 0; st <= zs; st *= 2, si++) {
-            LevelWindows lz = lv.zoomed(st);
+            Levels lz = lv.zoomed(st);
             for (int level = 0; level < lz.count(); level++) {
                 float from = level < lv.count() ? lv.loadTo(level) : 0, to = lz.loadTo(level);
                 if (to <= from + 1) continue; // no further than unzoomed: already planned

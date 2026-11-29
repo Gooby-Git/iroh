@@ -99,6 +99,8 @@ class ZoomTest {
             SectionKey near = new SectionKey(0, 0, 4, 0), ahead = new SectionKey(0, 12, 4, 0), behind = new SectionKey(0, -12, 4, 0),
                     aside = new SectionKey(0, 0, 4, 12);
             for (SectionKey k : List.of(near, ahead, behind, aside)) store.put(k, solid(stone));
+            // LOD-GAPS: level 1 over them too, as a real store has (else the planner's fallback loads the level-0 ones there)
+            for (SectionKey k : List.of(ahead, behind, aside)) store.put(k.parent(), solid(stone));
             ResidencySlices sl = new ResidencySlices(ByteBuffer.allocateDirect(64 << 20));
             Residency res = new Residency(store, sl, java.util.concurrent.ConcurrentHashMap.newKeySet());
             res.camX = 16;

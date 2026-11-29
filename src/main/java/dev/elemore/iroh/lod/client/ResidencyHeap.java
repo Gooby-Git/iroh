@@ -187,6 +187,11 @@ public final class ResidencyHeap {
         return false;
     }
 
+    /** Freed spans still waiting out the reuse delay (LOD-GAPS: room that comes back in a frame or two). */
+    public int delayedFrees() {
+        return delayed.size();
+    }
+
     public Span span(SectionKey key) {
         return where.get(key);
     }

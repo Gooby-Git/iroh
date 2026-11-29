@@ -29,16 +29,25 @@ final class BatchFeed implements LodDriver.Feed {
     private final ArrayDeque<Object[]> retiring = new ArrayDeque<>(); // {Long frame, Slice}
     private long frame;
     long dropped, uploaded;
+    /** LOD-GAPS: the batch's sections per column, the planner's drawable count in the game (LodColumns: complete once all are meshed). */
+    private final java.util.Map<Long, Integer> perColumn = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<SectionKey> offered = new java.util.HashSet<>();
 
     BatchFeed(LodRenderer r) {
         this.r = r;
         this.slices = new ResidencySlices(r.slicesMemory());
         this.heap = new ResidencyHeap(r.chunkBytes, r.maxChunks(), r.frames, r, ALLOW);
+        r.expectFrom((l, x, z) -> perColumn.getOrDefault(dev.elemore.iroh.lod.client.Residency.column(l, x, z), -1));
     }
 
     /** Sections of levels the rung does not draw are not uploaded (Vista: VkLods.offer). */
     void offer(SectionKey key, byte[] packed, boolean update) {
         if (key.level() >= r.rung.levels()) return;
+        if (offered.add(key)) { // distinct keys, like the store (a churned section offered again is the same section)
+            long col = dev.elemore.iroh.lod.client.Residency.column(key.level(), key.x(), key.z());
+            perColumn.merge(col, 1, Integer::sum);
+            r.expectChanged(col);
+        }
         queue.addLast(new Object[]{key, packed, update});
     }
 

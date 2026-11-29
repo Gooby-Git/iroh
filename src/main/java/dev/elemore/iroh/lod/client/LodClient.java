@@ -45,6 +45,25 @@ public final class LodClient implements AutoCloseable {
             return true;
         }
 
+        /** LOD-GAPS: where the drawable count of each column comes from (the planner), for the renderer's column table. */
+        default void expectFrom(Residency.Expect expect) {}
+
+        /** LOD-GAPS: the planner's count for a column changed ({@link Residency#column} key). */
+        default void expectChanged(long column) {}
+
+        /**
+         * LOD-GAPS: whether a section the planner no longer wants may go now without a hole: wherever it could still be
+         * drawn, the level that replaces it is complete. true = evict at once (the pre-LOD-GAPS behaviour).
+         */
+        default boolean replaced(SectionKey key, Levels levels, double camX, double camZ) {
+            return true;
+        }
+
+        /** LOD-GAPS: slots freed this frame come back next frame (a refusal now is not a full renderer). */
+        default boolean roomComing() {
+            return false;
+        }
+
         Sink NONE = new Sink() {
             @Override public void upload(ResidencySlices.Slice slice, ResidencyHeap.Span span) {}
             @Override public void evict(SectionKey key, ResidencyHeap.Span span) {}
@@ -88,7 +107,20 @@ public final class LodClient implements AutoCloseable {
     private int effDiv;
     private long frame;
     private boolean closed;
-    public long uploaded, uploadedBytes, evicted, dropped, skipped, shedEvicted, relocated, sheds;
+    public long uploaded, uploadedBytes, evicted, dropped, skipped, shedEvicted, relocated, sheds, leftLate, leaveTimeouts;
+    /**
+     * LOD-GAPS: sections the planner let go of, still resident (and drawable) until the level that replaces them is complete
+     * where they could be drawn ({@link Sink#replaced}), {@link #LEAVE_MAX_MS} passed, or room is needed. Insertion order =
+     * oldest first. Old terrain never disappears before its replacement shows (a settings change used to open rings).
+     */
+    private final java.util.LinkedHashMap<SectionKey, Long> leaving = new java.util.LinkedHashMap<>();
+    public static final long LEAVE_MAX_MS = 30_000;
+    /** Refusals per {@link #SHED_COOLDOWN_MS} that wait for room coming back instead of capping the planner. */
+    static final int SOFT_DROPS = 2048;
+    private int softDrops;
+    private long softSince = Long.MIN_VALUE / 2;
+    /** Leaving sections checked per frame (round robin from the oldest). */
+    static final int LEAVE_CHECKS = 4096;
 
     /**
      * @param memory         the guard's budget (game: {@link MemoryGuard#BUDGET})
@@ -107,6 +139,7 @@ public final class LodClient implements AutoCloseable {
         this.userBudgetMiB = userBudgetMiB;
         this.framesInFlight = Math.max(1, framesInFlight);
         this.residency = new Residency(store, slices, java.util.concurrent.ConcurrentHashMap.newKeySet());
+        this.sink.expectFrom(residency::expectedOf);
         this.listener = (excess, b) -> requestShed(excess);
         this.registered = listenToGuard;
         if (listenToGuard) MemoryGuard.addPressureListener(listener);
@@ -170,7 +203,9 @@ public final class LodClient implements AutoCloseable {
         if (relocateTo < 0 && held() > limit && heap.resident() > 0) shedTo(limit, camX, camZ);
         budget.relax(nowMs);
 
-        for (SectionKey k; (k = residency.evict.poll()) != null; ) evictOne(k);
+        for (Long col; (col = residency.expectChanged.poll()) != null; ) sink.expectChanged(col);
+        for (SectionKey k; (k = residency.evict.poll()) != null; ) if (heap.holds(k)) leaving.putIfAbsent(k, nowMs);
+        leave(levels, camX, camZ, nowMs);
 
         long heapLimit = Math.max(0, limit - fixed);
         long sent = 0;
@@ -189,17 +224,32 @@ public final class LodClient implements AutoCloseable {
                 dropped++;
                 slices.release(sl);
                 if (old != null) sink.evict(k, old); // an update lost its old span too
+                leaving.remove(k);
                 residency.known.remove(k);
+                // LOD-GAPS: room held by leaving sections, or freed in the last frames, comes back after the reuse delay: read it
+                // again at the next plan instead of capping its level (a cap there was a ring until the camera moved 256 blocks)
+                if (nowMs - softSince > SHED_COOLDOWN_MS) {
+                    softSince = nowMs;
+                    softDrops = 0;
+                }
+                if ((!leaving.isEmpty() || heap.delayedFrees() > 0 || sink.roomComing()) && softDrops++ < SOFT_DROPS) {
+                    relocating.remove(k);
+                    for (int i = 0; i < 256 && !leaving.isEmpty(); i++) evictOne(leaving.keySet().iterator().next());
+                    residency.replan = true;
+                    continue;
+                }
                 // nextDown: Vista capped AT the distance, so the sections at exactly that distance (the camera's own column at
                 // dmin 0) were read and dropped again at every plan; VL-5 caps just below it
                 if (!relocating.remove(k)) {
                     // a section only a zoom wants must never cap the ordinary windows: the zoom stops loading instead (VL-8)
-                    if (inBaseWindows(k)) residency.cap(k.level(), Math.nextDown(Residency.range(k, camX, camZ)[0]));
+                    // a fallback section that does not fit caps its level too: the next coarser one fills in (LOD-GAPS)
+                    if (inBaseWindows(k) || residency.fallback.contains(k)) residency.cap(k.level(), Math.nextDown(Residency.range(k, camX, camZ)[0]));
                     else residency.zoomBudgetFull = true;
                 }
                 continue;
             }
             relocating.remove(k);
+            leaving.remove(k);
             sink.upload(sl, span);
             retiring.addLast(new Object[]{frame, sl});
             uploaded++;
@@ -216,7 +266,39 @@ public final class LodClient implements AutoCloseable {
         return r[1] >= lv.loadFrom(k.level()) - Levels.KEEP && r[0] <= lv.loadTo(k.level()) + Levels.KEEP;
     }
 
+    /** LOD-GAPS: leaving sections go once replaced (or wanted again, or too old). */
+    private void leave(Levels levels, double camX, double camZ, long nowMs) {
+        if (leaving.isEmpty()) return;
+        int n = 0;
+        List<SectionKey> go = new ArrayList<>(), stay = new ArrayList<>();
+        for (var it = leaving.entrySet().iterator(); it.hasNext() && n < LEAVE_CHECKS; n++) {
+            var e = it.next();
+            SectionKey k = e.getKey();
+            if (!heap.holds(k) || residency.known.contains(k)) { // gone already, or the planner wants it again
+                it.remove();
+                continue;
+            }
+            if (nowMs - e.getValue() >= LEAVE_MAX_MS) {
+                leaveTimeouts++;
+                go.add(k);
+            } else if (sink.replaced(k, levels, camX, camZ)) go.add(k);
+            else stay.add(k);
+        }
+        for (SectionKey k : go) {
+            evictOne(k);
+            leftLate++;
+        }
+        // round robin: the ones checked and kept go to the back, so the next frame checks the rest first
+        if (leaving.size() > LEAVE_CHECKS) for (SectionKey k : stay) leaving.put(k, leaving.remove(k));
+    }
+
+    /** Sections still resident after the planner let them go (LOD-GAPS). */
+    public int leaving() {
+        return leaving.size();
+    }
+
     private void evictOne(SectionKey k) {
+        leaving.remove(k);
         ResidencyHeap.Span sp = heap.free(k);
         if (sp != null) sink.evict(k, sp);
         evicted++;
@@ -331,10 +413,10 @@ public final class LodClient implements AutoCloseable {
     }
 
     public String stats() {
-        return String.format("lod: held %d / limit %d MiB%s; %d uploaded (%d MiB), %d evicted, %d dropped, %d skipped, %d shed + %d relocated in %d episodes; %s; %s; residency plan %d ms, %d candidates, %d ready",
+        return String.format("lod: held %d / limit %d MiB%s; %d uploaded (%d MiB), %d evicted, %d dropped, %d skipped, %d shed + %d relocated in %d episodes; %d leaving (%d left once replaced, %d timed out), %d fallback columns; %s; %s; residency plan %d ms, %d candidates, %d ready",
                 held() >> 20, limit() >> 20, budget.shrunk() ? " (elastic " + (budget.elastic() >> 20) + ")" : "",
-                uploaded, uploadedBytes >> 20, evicted, dropped, skipped, shedEvicted, relocated, sheds, heap.stats(), slices.stats(),
-                residency.lastPlanMs, residency.candidates, residency.ready.size());
+                uploaded, uploadedBytes >> 20, evicted, dropped, skipped, shedEvicted, relocated, sheds, leaving.size(), leftLate, leaveTimeouts,
+                residency.fallbackColumns, heap.stats(), slices.stats(), residency.lastPlanMs, residency.candidates, residency.ready.size());
     }
 
     /**
@@ -377,6 +459,7 @@ public final class LodClient implements AutoCloseable {
         }
         heap.clear();
         relocating.clear();
+        leaving.clear();
         retiring.clear();
         residency.ready.clear();
         residency.known.clear();
