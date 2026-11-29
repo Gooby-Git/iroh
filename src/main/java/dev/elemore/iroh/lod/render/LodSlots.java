@@ -32,6 +32,13 @@ public final class LodSlots {
 
     public enum Result { OK, DROPPED }
 
+    /** LOD-GAPS: told when a section first has a mesh (true) and when a meshed section leaves (false); {@link LodColumns}. */
+    public interface MeshListener {
+        void meshed(SectionKey k, boolean on);
+    }
+
+    public MeshListener listener;
+
     public LodSlots(int maxSlots) {
         this.maxSlots = maxSlots;
         keyOf = new SectionKey[maxSlots];
@@ -46,6 +53,8 @@ public final class LodSlots {
     }
 
     public int highSlot() { return highSlot; }
+    /** Slots freed this frame (reusable from the next one). */
+    public boolean freeing() { return !freedThisFrame.isEmpty(); }
     public int resident() { return slotOf.size(); }
     public int remeshQueued() { return remesh.size(); }
     public Integer slot(SectionKey k) { return slotOf.get(k); }
@@ -109,6 +118,8 @@ public final class LodSlots {
         Integer slot = slotOf.remove(k);
         if (slot == null) return false;
         remesh.remove(slot);
+        if (everMeshed[slot] && listener != null) listener.meshed(k, false);
+        everMeshed[slot] = false;
         keyOf[slot] = null;
         secWrite((long) slot * WORDS + 5, 0);
         for (int d = 0; d < 6; d++) {
@@ -141,6 +152,7 @@ public final class LodSlots {
         var it = remesh.iterator();
         for (int i = 0; i < nj; i++) {
             j[1 + i] = it.next();
+            if (!everMeshed[j[1 + i]] && listener != null) listener.meshed(keyOf[j[1 + i]], true);
             everMeshed[j[1 + i]] = true;
             it.remove();
         }

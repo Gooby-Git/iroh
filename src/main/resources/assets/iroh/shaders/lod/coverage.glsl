@@ -40,3 +40,55 @@ float realCoverage(vec3 rel) {
     if (!sectionDrawn(sec.x, sy, sec.z)) return 0.0;
     return sectionTakeover(sec.x, sy, sec.z);
 }
+
+// LOD-GAPS: which level draws a column. LodColumns writes per level and column (x & 255, z & 255) a word: the state in
+// bits 0-1 (0 none, 1 partial, 2 complete: every drawable section of the column has a mesh) and the column's x >> 8 and
+// z >> 8 (15 bits each) as a tag, so a column sharing an entry with another reads as none. CPU twin: LevelChoice.
+uint lodColumnTag(ivec2 c) { return (uint((c.x >> 8) & 0x7FFF) << 2) | (uint((c.y >> 8) & 0x7FFF) << 17); }
+
+// c: column coordinates at that level (a level-L column is 32 << L blocks wide)
+int lodColumnState(int level, ivec2 c) {
+    uint w = lodColumnWord(level * 65536 + (c.y & 255) * 256 + (c.x & 255));
+    return (w & ~3u) == lodColumnTag(c) ? int(w & 3u) : 0;
+}
+
+// The level the windows give distance d with dither n (inside landmark squares at most level 2): before LOD-GAPS this
+// was the whole fragment test (level l kept the fragment where this is l).
+int lodIdeal(float d, float n, bool pin) {
+    int ideal = 0;
+    for (int i = 0; i + 1 < levelCount; i++)
+        if (n < clamp((d - (levelEnd[i] - band * 0.5)) / band, 0.0, 1.0)) ideal = i + 1;
+    return pin && ideal > 2 ? 2 : ideal;
+}
+
+// w: world block column. The ideal level when its column is complete; else the nearest complete level (finer first on a
+// tie), else the nearest partial one, else the ideal level. One level per fragment: nothing is drawn twice.
+int lodChoose(float d, float n, bool pin, ivec2 w) {
+    int ideal = lodIdeal(d, n, pin);
+    if (lodFallback == 0) return ideal;
+    int s0 = lodColumnState(ideal, w >> (5 + ideal));
+    if (s0 == 2) return ideal;
+    int part = s0 == 1 ? ideal : -1;
+    for (int s = 1; s < 5; s++)
+        for (int k = 0; k < 2; k++) {
+            int m = k == 0 ? ideal - s : ideal + s;
+            if (m < 0 || m > 4) continue; // a level past levelCount may still hold old terrain (after a settings change)
+            int sm = lodColumnState(m, w >> (5 + m));
+            if (sm == 2) return m;
+            if (sm == 1 && part < 0) part = m;
+        }
+    return part >= 0 ? part : ideal;
+}
+
+// Every column of level m over the footprint of section column (sx, sz) of `level` is complete (more than two levels
+// finer: not checked, false).
+bool lodFootprintComplete(int m, int level, int sx, int sz) {
+    if (m >= level) return lodColumnState(m, ivec2(sx, sz) >> (m - level)) == 2;
+    int k = level - m;
+    if (k > 2) return false;
+    int n = 1 << k;
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < n; j++)
+            if (lodColumnState(m, ivec2((sx << k) + i, (sz << k) + j)) != 2) return false;
+    return true;
+}

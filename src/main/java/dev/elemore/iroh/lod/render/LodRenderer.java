@@ -50,6 +50,8 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     static final int BUCKETS = 8, REGIONS = 40;
     static final float LOD_NEAR = 4f, V_NEAR = 0.05f, V_FAR = 1e30f; // Iroh's main depth: 1 - near / distance (infinite far)
     static final int PAIR_BYTES = 1 << 20;
+    /** The coverage mask (256 x 256 uvec2) and, after it, LOD-GAPS' column table ({@link LodColumns}: 5 x 256 x 256 u32). */
+    static final long LOADED_BYTES = 256L * 256 * 8 + LodColumns.WORDS * 4L;
     /** Coverage (mask + fade) word writes per frame at most; the rest wait a frame. */
     public static final int COVERAGE_PAIRS = 16384;
     static final int VK_COMPARE_OP_GREATER = 4, VK_COMPARE_OP_ALWAYS = 7;
@@ -68,6 +70,12 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     public final String refusals;
     public final long chunkBytes;
     final LodSlots slots;
+    /** LOD-GAPS: per LOD column, how complete it is on the GPU (read by cull.comp and lod.fsh to hand a hole to another level). */
+    public final LodColumns columns = new LodColumns();
+    /** LOD-GAPS bisect switch: -Diroh.lod.fallback=off draws strictly by the windows (the pre-LOD-GAPS image). */
+    public static final boolean FALLBACK = !"off".equals(System.getProperty("iroh.lod.fallback"));
+    /** The view is magnified (VL-8): Zoom draws the magnified windows only once all their sections are in, no fallback then. */
+    public volatile boolean zoomed;
     final int minY;
     final int frames;
     final Map<String, LodShaderSource.Program> progs;
@@ -181,6 +189,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         this.refusals = why.toString();
         this.chunkBytes = chunkSize(chosen);
         this.slots = new LodSlots(chosen.slots());
+        this.slots.listener = columns;
         this.progs = pr[0];
         try {
             buildPipelines();
@@ -207,7 +216,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         long lb = REGIONS * 4L + (long) REGIONS * r.region() * 20;
         long b = r.quadBytes() + (long) r.slots() * LodSlots.WORDS * 4 + (long) r.slots() * PAGES_PER_SECTION * 4 + 16 + r.quadBytes() / PAGE_BYTES * 4
                 + (long) r.jobs() * 6 * SCRATCH_QUADS * 8 + (long) r.jobs() * 6 * 16 + (long) materialSlots * 16 + (long) materialSlots * 6 * 8 * 4
-                + 256L * 16 + 6 * lb + 2 * (16 + (long) r.slots() * 20) + (long) r.slots() * 4 + 256L * 256 * 8 + 256L * 256 * 64 * 2
+                + 256L * 16 + 6 * lb + 2 * (16 + (long) r.slots() * 20) + (long) r.slots() * 4 + LOADED_BYTES + 256L * 256 * 64 * 2
                 + (long) PAGES_PER_SECTION * PAGE_QUADS * 6 * 4 + 16
                 + frames * (4L + r.jobs() * 4L + 4L + MAX_RELEASES * 4L + PAIR_BYTES + COVERAGE_PAIRS * 2L * 4 * 2 + (long) LodScene.FigureSource.MAX * LodScene.FigureSource.STRIDE);
         return b + staging + px * 12 + px * 4 * 4 / 3 + (64L << 10); // three targets, the Hi-Z pyramid, uniform blocks
@@ -259,7 +268,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         trans = buf("translucent", 16 + (long) r.slots() * 20, S | I);
         transSorted = buf("translucent sorted", 16 + (long) r.slots() * 20, S | I);
         transKeys = buf("translucent keys", (long) r.slots() * 4, S);
-        loaded = buf("loaded chunks", 256L * 256 * 8, S);
+        loaded = buf("loaded chunks + LOD columns", LOADED_BYTES, S);
         fade = buf("section fade", 256L * 256 * 64 * 2, S);
         int maxQuads = PAGES_PER_SECTION * PAGE_QUADS;
         index = buf("index", (long) maxQuads * 6 * 4, GpuCore.INDEX);
@@ -436,6 +445,36 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
         slots.evict(key);
     }
 
+    /** LodClient.Sink (LOD-GAPS): the planner's drawable counts feed the column table. */
+    @Override
+    public void expectFrom(dev.elemore.iroh.lod.client.Residency.Expect expect) {
+        columns.expect = expect;
+    }
+
+    @Override
+    public void expectChanged(long column) {
+        columns.expectChanged(column);
+    }
+
+    /** LodClient.Sink (LOD-GAPS): a leaving section goes once what replaces it is complete on the GPU. */
+    @Override
+    public boolean replaced(SectionKey key, Levels levels, double camX, double camZ) {
+        return !fallbackOn() || columns.replaced(key, levels, camX, camZ);
+    }
+
+    @Override
+    public boolean roomComing() {
+        return slots.freeing();
+    }
+
+    /** Checks: the fallback per renderer (default {@link #FALLBACK}). */
+    public volatile boolean fallbackEnabled = FALLBACK;
+
+    /** Whether this frame's cull and draw hand incomplete columns to another level. */
+    public boolean fallbackOn() {
+        return fallbackEnabled && !zoomed;
+    }
+
     /** LodClient.Sink: device bytes of everything but the voxel chunks. */
     @Override
     public long fixedBytes() {
@@ -497,6 +536,13 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     }
 
     private void applyCoverage() {
+        columns.update();
+        if (columns.pending() > 0 && maskPairs.length / 2 < COVERAGE_PAIRS) { // LOD-GAPS: column words share the mask's pairs
+            int[] cp = columns.takePairs(COVERAGE_PAIRS - maskPairs.length / 2);
+            int[] m = Arrays.copyOf(maskPairs, maskPairs.length + cp.length);
+            System.arraycopy(cp, 0, m, maskPairs.length, cp.length);
+            maskPairs = m;
+        }
         int nm = maskPairs.length / 2, nf = fadePairs.length / 2;
         if (nm + nf == 0) return;
         if (nm > COVERAGE_PAIRS || nf > COVERAGE_PAIRS) throw new IllegalStateException("coverage: more than " + COVERAGE_PAIRS + " writes of one kind in a frame");
@@ -682,14 +728,17 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
      * the pressure step ({@link #pressureDiv}). The residency planner gets the same windows, so draw and residency agree.
      */
     public Levels effective(Levels lv) {
-        Levels l = lv;
-        if (rung.detailDiv() > 1)
-            l = Levels.of(l.distance(), l.rd(), Math.max(l.rd() + 64, l.detail() / rung.detailDiv()), l.blend());
-        if (pressureDiv > 1) l = l.withDetailDiv(pressureDiv);
-        if (l.count() > rung.levels())
-            l = Levels.of((int) l.end()[rung.levels() - 1], l.rd(), l.detail(), l.blend());
+        int p = pressureDiv;
+        Levels[] memo = effMemo;
+        if (memo != null && memo[0] == lv && effDiv == p) return memo[1]; // one instance per input: the planner replans on identity
+        Levels l = Levels.drawn(lv, rung.detailDiv(), rung.levels(), p); // LOD-GAPS: the one shared windows function
+        effMemo = new Levels[]{lv, l};
+        effDiv = p;
         return l;
     }
+
+    private volatile Levels[] effMemo;
+    private volatile int effDiv;
 
     /** Window-sized targets (Iroh refits them to the phase: render size in the world phase); the Hi-Z buffer follows their size. */
     private void ensureTargets() {
@@ -897,7 +946,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     private void frameUniforms(LodShaderSource.Writer w, Frame f) {
         w.i("camBlock", f.bx, f.by, f.bz).f("camFrac", f.fx, f.fy, f.fz).i("minY", minY);
         for (int i = 0; i < f.lv.start().length; i++) w.fAt("levelStart", i, f.lv.start()[i]).fAt("levelEnd", i, f.lv.end()[i]);
-        w.i("levelCount", f.lv.count()).f("band", f.lv.band());
+        w.i("levelCount", f.lv.count()).f("band", f.lv.band()).i("lodFallback", fallbackOn() ? 1 : 0);
         // landmark squares, camera-relative (docs section 14); only meaningful when level 3 exists
         List<int[]> pins = f.lv.count() > 3 ? scene.pins() : List.of();
         int n = Math.min(pins.size(), LodScene.MAX_PINS);
@@ -1064,9 +1113,9 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     }
 
     public String stats() {
-        return String.format("renderer: rung %s, %d resident (%d slots), %d meshed, %d uploaded (%d MiB copied, %d in-stream), %d dropped, %d MiB fixed + %d MiB voxel chunks",
+        return String.format("renderer: rung %s, %d resident (%d slots), %d meshed, %d uploaded (%d MiB copied, %d in-stream), %d dropped, %d MiB fixed + %d MiB voxel chunks, fallback %s (%d column changes, %d pending)",
                 rung.name(), slots.resident(), rung.slots(), meshedTotal, uploadedTotal, copiedBytes >> 20, copiedInStream, droppedTotal,
-                fixedBytes() >> 20, chunkBytesLive >> 20);
+                fixedBytes() >> 20, chunkBytesLive >> 20, fallbackOn() ? "on" : "off", columns.changes, columns.pending());
     }
 
     /** Frees every fixed object (the residency heap frees its chunks through {@link #free}) and the account reservation. */

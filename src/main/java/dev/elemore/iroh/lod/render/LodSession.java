@@ -196,7 +196,7 @@ public final class LodSession implements AutoCloseable {
         client.residency.pinsApply = overworld && cfg.landmarks;
         client.residency.pinRects = pins;
         if (seed != null) {
-            seed.aim(cam.x(), cam.z(), cfg.distance, cfg.detailDistance, rd);
+            seed.aim(cam.x(), cam.z(), driver.renderer.effective(levels)); // LOD-GAPS: the windows drawn, not the config's
             seed.setPins(() -> client.residency.pinsApply ? pins : List.of());
             seed.aimZoom(zoomNow, look.x, look.z, diag * 2 + 0.01f);
         }

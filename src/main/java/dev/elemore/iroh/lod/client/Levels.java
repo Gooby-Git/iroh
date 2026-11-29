@@ -48,6 +48,34 @@ public record Levels(float[] start, float[] end, int count, float band, int dist
         return of(distance, rd, Math.max(rd + 64, detail / div), blend);
     }
 
+    /**
+     * LOD-GAPS: THE drawn windows. Every consumer of level boundaries calls this one function with the same inputs: the
+     * renderer's draw and cull ({@code LodRenderer.effective}), the residency planner (it gets the renderer's result), the
+     * seed generator ({@code SeedLods.aim} gets the same instance) and the offline checks. A rung's full-detail divisor
+     * first, then the memory-pressure step ({@link #withDetailDiv}), then the rung's level count (the horizon ends where the
+     * last allowed level ends). The Rust crate has no level maths (store, codec, cascade only), so nothing to keep in step.
+     */
+    public static Levels drawn(Levels base, int rungDetailDiv, int rungLevels, int pressureDiv) {
+        Levels l = base;
+        if (l == null) return null;
+        if (rungDetailDiv > 1) l = of(l.distance, l.rd, Math.max(l.rd + 64, l.detail / rungDetailDiv), l.blend);
+        if (pressureDiv > 1) l = l.withDetailDiv(pressureDiv);
+        if (l.count > rungLevels) l = of((int) l.end[Math.max(1, rungLevels) - 1], l.rd, l.detail, l.blend);
+        return l;
+    }
+
+    /** The same windows with a crossfade of at least {@code minBlend} blocks (load windows that reach a little further). */
+    public Levels widened(int minBlend) {
+        return blend >= minBlend ? this : of(distance, rd, detail, minBlend);
+    }
+
+    /** Whether level {@code level}'s drawn window, crossfade included, overlaps the horizontal distance range [dmin, dmax]. */
+    public boolean drawnIn(int level, double dmin, double dmax) {
+        if (level < 0 || level >= count) return false;
+        double from = level == 0 ? 0 : start[level] - band * 0.5, to = level == count - 1 ? end[level] : end[level] + band * 0.5;
+        return dmax >= from && dmin <= to;
+    }
+
     /** Same windows (records compare arrays by reference, so equals() would always say no). */
     public boolean same(Levels o) {
         return o != null && distance == o.distance && count == o.count && band == o.band

@@ -100,6 +100,40 @@ public final class Residency implements Runnable {
     /** Reads that found the slice ring full (the candidate is planned again once it drains). */
     public volatile long ringFull;
 
+    /** LOD-GAPS: how many drawable sections a column holds in the store (-1: not known; the planner has not looked). */
+    public interface Expect {
+        int expected(int level, int x, int z);
+    }
+
+    /** Drawable stored sections per column seen by the last plan, key {@link #column}. Planner writes, render thread reads. */
+    private final ConcurrentHashMap<Long, Integer> expected = new ConcurrentHashMap<>();
+    /** Columns whose {@link #expectedOf} changed; the render thread drains it into its column table (LodColumns). */
+    public final ConcurrentLinkedQueue<Long> expectChanged = new ConcurrentLinkedQueue<>();
+    /**
+     * LOD-GAPS: sections loaded only to fill a column the windows want from another level that has nothing there (not
+     * stored, or past that level's budget cap): the coarser level's column (or, at the outermost level, the finer one's).
+     * Never evicted by range while needed. Planner thread writes, others read.
+     */
+    public volatile Set<SectionKey> fallback = Set.of();
+    public volatile int fallbackColumns;
+    private Levels capLevels;
+
+    public static long column(int level, int x, int z) {
+        return new SectionKey(level, x, 0, z).pack();
+    }
+
+    /** Drawable stored sections of column (level, x, z), -1 when the last plan did not look at it. Any thread. */
+    public int expectedOf(int level, int x, int z) {
+        Integer v = expected.get(column(level, x, z));
+        return v == null ? -1 : v;
+    }
+
+    private void setExpected(long col, int n, Set<Long> seen) {
+        seen.add(col);
+        Integer old = expected.put(col, n);
+        if (old == null || old != n) expectChanged.add(col);
+    }
+
     private static double[] filled(int n) {
         double[] a = new double[n];
         java.util.Arrays.fill(a, Double.MAX_VALUE);
@@ -119,6 +153,17 @@ public final class Residency implements Runnable {
         cap[level] = Math.min(cap[level], distance);
         capX = camX;
         capZ = camZ;
+    }
+
+    /** LOD-GAPS: caps belong to the windows they were set under; new windows start without them. */
+    private synchronized void capsFor(Levels lv) {
+        if (lv.same(capLevels)) return;
+        if (capLevels != null) {
+            java.util.Arrays.fill(cap, Double.MAX_VALUE);
+            capX = capZ = Double.NaN;
+            zoomBudgetFull = false;
+        }
+        capLevels = lv;
     }
 
     private synchronized double capFor(int level) {
@@ -186,6 +231,7 @@ public final class Residency implements Runnable {
     public void plan(Levels lv) {
         long t0 = System.nanoTime();
         replan = false;
+        capsFor(lv);
         double cx = camX, cz = camZ;
         plannedX = cx;
         plannedZ = cz;
@@ -207,6 +253,7 @@ public final class Residency implements Runnable {
         }
 
         for (SectionKey k; (k = changed.poll()) != null; ) {
+            recount(k);
             if (!known.contains(k)) continue;
             reload(k);
         }
@@ -229,28 +276,16 @@ public final class Residency implements Runnable {
         }
         pinned.retainAll(pinNow);
 
-        // Evict what is past its range plus KEEP.
-        for (SectionKey k : known) {
-            if (pinned.contains(k) || zoomKeep.contains(k)) continue;
-            if (k.level() >= lv.count()) {
-                evict.add(k);
-                known.remove(k);
-                continue;
-            }
-            double[] r = range(k, cx, cz);
-            if (r[1] < lv.loadFrom(k.level()) - Levels.KEEP || r[0] > lv.loadTo(k.level()) + Levels.KEEP) {
-                evict.add(k);
-                known.remove(k);
-            }
-        }
-
-        // Candidates in range, nearest first.
-        List<long[]> cand = new ArrayList<>();
-        for (int level = 0; level < lv.count(); level++) columns(level, lv.loadFrom(level), lv.loadTo(level), cx, cz, capFor(level), cand);
+        // Candidates in range, nearest first (LOD-GAPS: columns past a level's cap are kept aside for the fallback).
+        List<long[]> cand = new ArrayList<>(), over = new ArrayList<>();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet base = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (int level = 0; level < lv.count(); level++) columns(level, lv.loadFrom(level), lv.loadTo(level), cx, cz, capFor(level), cand, over);
+        for (long[] c : cand) base.add(column((int) c[1], (int) c[2], (int) c[3]));
         cand.sort((a, b) -> Long.compare(a[0], b[0]));
         for (int[] p : pinCand) cand.add(0, new long[]{-1, 2, p[0], p[1]}); // landmarks first
         pending = 0;
         List<SectionKey> wanted = new ArrayList<>();
+        Set<Long> seen = new java.util.HashSet<>();
 
         // Zoom stages first, lowest stage first: each needs its windows' sections inside the cone.
         List<List<SectionKey>> stageKeys = new ArrayList<>();
@@ -291,24 +326,67 @@ public final class Residency implements Runnable {
 
         // Surface first: every column's sky-lit layer, nearest first, then everything underground.
         List<SectionKey> below = new ArrayList<>();
+        List<long[]> need = new ArrayList<>(); // drawn columns with nothing of their own level to draw
+        for (long[] c : over) if (drawnColumn(lv, (int) c[1], (int) c[2], (int) c[3], cx, cz)) need.add(c);
         for (long[] c : cand) {
             int level = (int) c[1], x = (int) c[2], z = (int) c[3];
             if (c[0] < 0) {
-                for (int y = PackFile.HEIGHT - 1; y >= 0; y--) consider(new SectionKey(level, x, y, z), true, wanted);
+                int n = 0;
+                for (int y = PackFile.HEIGHT - 1; y >= 0; y--) if (consider(new SectionKey(level, x, y, z), true, wanted)) n++;
+                setExpected(column(level, x, z), n, seen);
                 continue;
             }
             if (slices.nearlyFull()) { // the ring is full: the rest is planned again once it drains
                 pending++;
+                Integer was = expected.get(column(level, x, z));
+                if (was != null) seen.add(column(level, x, z));
                 continue;
             }
-            store.surfaceSplit(level, x, z, k -> consider(k, false, wanted), below::add);
+            int[] n = {0};
+            store.surfaceSplit(level, x, z, k -> {
+                if (drawable(k)) n[0]++;
+                consider(k, false, wanted);
+            }, k -> {
+                if (drawable(k)) n[0]++;
+                below.add(k);
+            });
+            setExpected(column(level, x, z), n[0], seen);
+            if (n[0] == 0 && drawnColumn(lv, level, x, z, cx, cz)) need.add(c);
         }
+        // LOD-GAPS fallback: a drawn column with nothing of its own level gets the nearest level that has terrain there
+        Set<SectionKey> fb = new java.util.HashSet<>();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet fbCols = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (long[] c : need) fallbackFor(lv, (int) c[1], (int) c[2], (int) c[3], cx, cz, base, fbCols, fb, wanted, seen);
+        fallback = fb;
+        fallbackColumns = fbCols.size();
         for (SectionKey k : below) {
             if (slices.nearlyFull() && !known.contains(k)) {
                 pending++;
                 continue;
             }
             consider(k, false, wanted);
+        }
+
+        // Evict what is past its range plus KEEP (fallback sections stay while they fill a column).
+        for (SectionKey k : known) {
+            if (pinned.contains(k) || zoomKeep.contains(k) || fb.contains(k)) continue;
+            if (k.level() >= lv.count()) {
+                evict.add(k);
+                known.remove(k);
+                continue;
+            }
+            double[] r = range(k, cx, cz);
+            if (r[1] < lv.loadFrom(k.level()) - Levels.KEEP || r[0] > lv.loadTo(k.level()) + Levels.KEEP) {
+                evict.add(k);
+                known.remove(k);
+            }
+        }
+        for (var it = expected.keySet().iterator(); it.hasNext(); ) {
+            Long col = it.next();
+            if (!seen.contains(col)) {
+                it.remove();
+                expectChanged.add(col);
+            }
         }
         candidates = pending;
         lastWanted = wanted;
@@ -321,6 +399,7 @@ public final class Residency implements Runnable {
         List<SectionKey> sink = new ArrayList<>();
         int n = 0;
         for (SectionKey k; n < 8192 && (k = changed.poll()) != null; n++) {
+            recount(k);
             if (known.contains(k)) {
                 reload(k);
                 continue;
@@ -372,6 +451,93 @@ public final class Residency implements Runnable {
         return true;
     }
 
+    /** A stored section changed: a column the last plan counted is counted again (LOD-GAPS). */
+    private void recount(SectionKey k) {
+        long col = column(k.level(), k.x(), k.z());
+        if (!expected.containsKey(col)) return;
+        int[] n = {0};
+        store.surfaceSplit(k.level(), k.x(), k.z(), q -> { if (drawable(q)) n[0]++; }, q -> { if (drawable(q)) n[0]++; });
+        Integer old = expected.put(col, n[0]);
+        if (old == null || old != n[0]) expectChanged.add(col);
+    }
+
+    /** Stored and not open air (what {@link #consider} would queue). */
+    private boolean drawable(SectionKey k) {
+        if (known.contains(k)) return true;
+        Integer u = store.uniformValue(k);
+        return u == null || !BlockClass.open(store.blocks.classOf(Cell.block(u)));
+    }
+
+    /** Whether the windows draw level {@code level} somewhere over column (x, z). */
+    private static boolean drawnColumn(Levels lv, int level, int x, int z, double cx, double cz) {
+        double[] r = range(new SectionKey(level, x, 0, z), cx, cz);
+        return lv.drawnIn(level, r[0], r[1]);
+    }
+
+    /**
+     * LOD-GAPS: column (level, x, z) is drawn but has nothing of its own level (not stored, or past the level's cap). The
+     * coarser columns over it are loaded until one has terrain; when none has (or at the outermost level), the finer
+     * columns under it (after a settings change, the old windows' data is often only there). A column the ordinary windows
+     * load anyway is left to them.
+     */
+    private void fallbackFor(Levels lv, int level, int x, int z, double cx, double cz, it.unimi.dsi.fastutil.longs.LongOpenHashSet base,
+                             it.unimi.dsi.fastutil.longs.LongOpenHashSet fbCols, Set<SectionKey> fb, List<SectionKey> wanted, Set<Long> seen) {
+        int px = x, pz = z;
+        for (int m = level + 1; m < lv.count(); m++) {
+            px >>= 1;
+            pz >>= 1;
+            long col = column(m, px, pz);
+            if (base.contains(col)) {
+                Integer n = expected.get(col);
+                if (n == null || n > 0) return; // the windows load it (and fall back from it if it is empty)
+                continue;
+            }
+            if (range(new SectionKey(m, px, 0, pz), cx, cz)[0] > capFor(m)) continue;
+            if (fallbackColumn(m, px, pz, fbCols, fb, wanted, seen) > 0) return;
+        }
+        if (level == 0) return;
+        for (int i = 0; i < 4; i++) { // nothing coarser has terrain here: the finer level's columns, if they are there
+            int fx = x << 1 | i & 1, fz = z << 1 | i >> 1;
+            long col = column(level - 1, fx, fz);
+            if (base.contains(col) || range(new SectionKey(level - 1, fx, 0, fz), cx, cz)[0] > capFor(level - 1)) continue;
+            fallbackColumn(level - 1, fx, fz, fbCols, fb, wanted, seen);
+        }
+    }
+
+    /** Queues a fallback column's sections (once per plan); returns its drawable count. */
+    private int fallbackColumn(int level, int x, int z, it.unimi.dsi.fastutil.longs.LongOpenHashSet fbCols, Set<SectionKey> fb,
+                               List<SectionKey> wanted, Set<Long> seen) {
+        long col = column(level, x, z);
+        if (!fbCols.add(col)) {
+            Integer n = expected.get(col);
+            return n == null ? 0 : n;
+        }
+        int stored = 0;
+        for (int y = 0; y < PackFile.HEIGHT; y++) {
+            SectionKey k = new SectionKey(level, x, y, z);
+            if (store.has(k) && drawable(k)) stored++;
+        }
+        if (stored == 0) { // the usual miss: nothing here either (cheap: index lookups only)
+            setExpected(col, 0, seen);
+            return 0;
+        }
+        List<SectionKey> keys = new ArrayList<>();
+        store.surfaceSplit(level, x, z, keys::add, keys::add);
+        int n = 0;
+        for (SectionKey k : keys) {
+            if (!drawable(k)) continue;
+            n++;
+            fb.add(k);
+            if (slices.nearlyFull() && !known.contains(k)) {
+                pending++;
+                continue;
+            }
+            consider(k, false, wanted);
+        }
+        setExpected(col, n, seen);
+        return n;
+    }
+
     /** Whether any coarser level holds a section in the column over level {@code level} column (x, z). */
     private boolean coarserHas(int level, int x, int z) {
         for (int l = level + 1; l <= Section.MAX_LEVEL; l++) {
@@ -394,6 +560,11 @@ public final class Residency implements Runnable {
 
     /** Columns of a level whose horizontal range overlaps [from, to], as {dmin, level, x, z}. */
     private static void columns(int level, float from, float to, double cx, double cz, double cap, List<long[]> out) {
+        columns(level, from, to, cx, cz, cap, out, null);
+    }
+
+    /** As above; columns past {@code cap} go to {@code over} (when given). */
+    private static void columns(int level, float from, float to, double cx, double cz, double cap, List<long[]> out, List<long[]> over) {
         int span = 32 << level;
         int x0 = (int) Math.floor((cx - to) / span), x1 = (int) Math.floor((cx + to) / span);
         int z0 = (int) Math.floor((cz - to) / span), z1 = (int) Math.floor((cz + to) / span);
@@ -405,7 +576,11 @@ public final class Residency implements Runnable {
                 double fx = Math.max(Math.abs(x * span - cx), Math.abs((x + 1.0) * span - cx));
                 double fz = Math.max(Math.abs(z * span - cz), Math.abs((z + 1.0) * span - cz));
                 double dmax = Math.sqrt(fx * fx + fz * fz);
-                if (dmin > to || dmax < from || dmin > cap) continue;
+                if (dmin > to || dmax < from) continue;
+                if (dmin > cap) {
+                    if (over != null) over.add(new long[]{(long) dmin, level, x, z});
+                    continue;
+                }
                 out.add(new long[]{(long) dmin, level, x, z});
             }
     }

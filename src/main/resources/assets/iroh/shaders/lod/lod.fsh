@@ -58,21 +58,17 @@ void main() {
     // Real terrain is drawn here: step aside, dissolving while it fades in. Tested a hair inside the face so it is the
     // face's own block.
     float n = ign(gl_FragCoord.xy + 5.588238 * float(ditherFrame & 63));
-    float cover = vLevel == 0u ? realCoverage(vRel - faceNormal() * 0.01) : 0.0;
+    vec3 inside = vRel - faceNormal() * 0.01;
+    // LOD-GAPS: any level may stand in for a missing level 0 at the hand-over, so every level steps aside for real terrain
+    float cover = vLevel == 0u || lodFallback != 0 ? realCoverage(inside) : 0.0;
     if (cover >= 1.0 || n < cover) discard;
     fading = cover > 0.0;
     float d = length(vRel.xz);
     int l = int(vLevel);
-    bool pin = l >= 2 && inPin(vRel.xz);
-    if (pin && l > 2) discard;         // level 2 holds landmarks
-    if (l + 1 < levelCount && !(pin && l == 2)) {
-        float f = clamp((d - (levelEnd[l] - band * 0.5)) / band, 0.0, 1.0);
-        if (n < f) discard;            // the next level shows here
-    }
-    if (l > 0) {
-        float f = clamp((d - (levelStart[l] - band * 0.5)) / band, 0.0, 1.0);
-        if (n >= f) discard;           // the previous level shows here
-    }
+    // One level per fragment (coverage.glsl lodChoose): the windows' level (crossfading over `band`; landmarks keep level
+    // 2), or, where that level's column is incomplete, the nearest level whose column is complete (LOD-GAPS).
+    ivec2 w = camBlock.xz + ivec2(floor(camFrac.xz + inside.xz));
+    if (lodChoose(d, n, pinCount > 0 && inPin(vRel.xz), w) != l) discard;
 #endif
 #ifdef DEPTH_ONLY
     // R-VL9c: PACK mode draws this list only for the Hi-Z depth (the pack shades it again); same discards, no colour

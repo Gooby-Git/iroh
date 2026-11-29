@@ -131,6 +131,29 @@ tasks.register('lodResidencyTest', Test) {
 	}
 }
 
+// LOD-GAPS: the coverage invariant (every column inside the LOD distance drawn by exactly one level or by near terrain,
+// after settling and at every checked frame of a runtime settings change), on the native store and the Java store.
+// Pure CPU: real store in a temp dir, real Residency / LodClient / LodSlots, the CPU twin of cull.comp + lod.fsh.
+// ./gradlew lodGapsTest [-PlodNativeRequired=true]
+tasks.register('lodGapsTest', Test) {
+	group = 'verification'
+	description = 'Distant Terrain gaps: no ring or hole after any settings change (native and Java store backends)'
+	dependsOn 'testClasses'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'dev.elemore.iroh.lod.gaps.*' }
+	failOnNoDiscoveredTests = true
+	maxHeapSize = '3g'
+	testLogging { events 'passed', 'skipped', 'failed'; showStandardStreams = true; exceptionFormat = 'full' }
+	doFirst {
+		def lib = file('iroh-native/natives/linux-x64/libiroh_lod.so')
+		if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
+		else if (project.hasProperty('lodNativeRequired')) throw new GradleException('libiroh_lod.so missing: run ./gradlew lodNative')
+		if (project.hasProperty('lodNativeRequired')) systemProperty 'iroh.lod.nativeRequired', 'true'
+	}
+}
+
 // VL-5 RQ-VDES-b: JNI vs FFM on the residency read path over a real store copy. Builds the ffi-bench library (cargo feature
 // `ffi-bench`, never shipped) into iroh-native/build-lod/natives-bench and loads it as the native library.
 // ./gradlew lodReadBench [-Prounds=7]; last line "# lodffm ... verdict=KEEP_JNI|FFM_WINS"
@@ -265,6 +288,8 @@ tasks.register('lodCoverageTest', Test) {
 			if (lib.exists()) systemProperty 'iroh.lod.native', lib.absolutePath
 			if (project.hasProperty('lodbatch')) systemProperty 'iroh.lod.batch', project.property('lodbatch')
 			if (project.hasProperty('golden')) systemProperty 'golden', project.property('golden')
+			// LOD-GAPS bisect: -PlodFallback=off draws strictly by the level windows (Vista's goldens are of that image)
+			if (project.hasProperty('lodFallback')) systemProperty 'iroh.lod.fallback', project.property('lodFallback')
 			systemProperty 'iroh.lod.gpuOut', file("${buildDir}/lodgpu").absolutePath
 		}
 	}
