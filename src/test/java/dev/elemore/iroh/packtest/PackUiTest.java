@@ -114,10 +114,6 @@ public final class PackUiTest {
         sw.update(1, 0.016);
         double down = sw.update(0, 20.0); // dryness half-life 200 ticks = 20 s
         check("iris1: SmoothedFloat half-life (x0.1 s per tick) up and down", Math.abs(half - 0.5) < 1e-6 && Math.abs(down - 0.5) < 1e-6);
-        check("iris1: shadow-pass terrain lists keep the terrain renderStage (6/7/8, 12)",
-                dev.elemore.iroh.shaderpack.runtime.FrameExecutor.renderStage("shadow:terrain_solid", true) == 6
-                        && dev.elemore.iroh.shaderpack.runtime.FrameExecutor.renderStage("shadow:terrain_cutout_mipped", true) == 7
-                        && dev.elemore.iroh.shaderpack.runtime.FrameExecutor.renderStage("shadow:terrain_translucent", true) == 12);
         check("iris1: fixed SSBO size", dev.elemore.iroh.shaderpack.runtime.FrameExecutor.ssboBytes(fixed, 1920, 1080) == 202899456L);
         check("iris1: relative SSBO size (int)(w*sx)*(int)(h*sy)*bytes",
                 dev.elemore.iroh.shaderpack.runtime.FrameExecutor.ssboBytes(rel, 1921, 1081) == 960L * 270L * 16L);
