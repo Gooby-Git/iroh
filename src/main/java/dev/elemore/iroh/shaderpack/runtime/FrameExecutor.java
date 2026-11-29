@@ -1498,7 +1498,11 @@ public final class FrameExecutor {
         return null;
     }
 
-    static int renderStage(String geometryClass, boolean shadow) {
+    public static int renderStage(String geometryClass, boolean shadow) {
+        // IRIS-1: the shadow pass draws "shadow:<class>" lists; Iris keeps the terrain stage there too (Complementary's
+        // shadow.vsh voxelises coloured lights and world-space reflections only when renderStage is a terrain stage)
+        if (geometryClass.startsWith("shadow:"))
+            geometryClass = geometryClass.substring(7);
         return switch (geometryClass) {
             case "sky_basic" -> 1;
             case "sky_textured" -> 2; // sun/moon share; custom sky 3
