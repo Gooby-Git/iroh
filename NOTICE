@@ -28,6 +28,14 @@ Vitrail-Shaders (LGPL-3.0-only), https://github.com/avpbynf/Vitrail-Shaders (ref
   lists as derived from Iris (https://github.com/IrisShaders/Iris, LGPL-3.0, copyright the Iris
   contributors). Re-typed as a table; no other Vitrail or Iris code is copied.
 
+Iris (LGPL-3.0-only), https://github.com/IrisShaders/Iris (reference clone reference/Iris, branch 1.21.1, commit 12ea3bf1),
+  copyright the Iris contributors. IRIS-1 adapted, with modification notices in the file headers:
+  src/main/java/dev/elemore/iroh/shaderpack/runtime/IrisUniformSources.java (uniforms/BiomeUniforms, CommonUniforms,
+  IdMapUniforms, transforms/SmoothedFloat) and src/main/java/dev/elemore/iroh/shaderpack/IrisDefines.java
+  (shaderpack/IrisDefines, parsing/BiomeCategories, mixin/MixinBiomes). Behaviour also matched without copying code:
+  the alpha test rule (pipeline/transform/transformer/CommonTransformer, pipeline/programs/ShaderKey) in PackGlsl and
+  FrameExecutor, SSBO creation (gl/buffer/ShaderStorageBuffer*) in VkPackBackend.
+
 NVIDIA NRD v4.18.0 (NVIDIA RTX SDKs licence, proprietary): only built locally on request (iroh-native/build-nrd.sh) and never bundled in
   this repository or the default jar. See THIRD_PARTY.md for what a redistributor of the built component must add. No NVIDIA source is
   distributed by this project.

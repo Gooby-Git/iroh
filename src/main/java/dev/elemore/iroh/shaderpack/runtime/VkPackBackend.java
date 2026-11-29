@@ -425,11 +425,69 @@ public abstract class VkPackBackend implements GpuBackend {
         freeHostBufferAfterFrame(st);
     }
 
+    /** IRIS-1: storage buffers up to this size stay host-visible (zeroed by the CPU); larger ones are device-local */
+    static final long HOST_SSBO_MAX = 64 * 1024;
+
+    /**
+     * IRIS-1 (Iris ShaderStorageBuffer.createStatic: glBufferStorage + glClearBufferSubData(0)): a pack SSBO starts as
+     * zeros, like Iris. Large ones (Complementary's colored-lighting voxel buffer, 50-810 MB by option) live in device
+     * memory: the old host-visible random-access allocation put them in system RAM, read over PCIe by every shadow and
+     * gbuffers draw. A device buffer is zeroed with vkCmdFillBuffer into the current command buffer, so this must be
+     * called outside a render pass (FrameExecutor creates the declared buffers at frame begin).
+     */
     @Override
     public int createBuffer(String name, long bytes) {
-        bufs.add(hostBuffer(Math.max(16, bytes), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
+        long size = Math.max(16, (bytes + 3) & ~3L);
+        int usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        if (size <= HOST_SSBO_MAX) {
+            HostBuf h = hostBuffer(size, usage);
+            MemoryUtil.memSet(h.mapped(), 0);
+            bufs.add(h);
+            return bufs.size() - 1;
+        }
+        HostBuf d = deviceBuffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, name);
+        bufs.add(d);
+        vkCmdFillBuffer(cmd(), d.buffer(), 0, VK_WHOLE_SIZE, 0);
+        try (MemoryStack s = stackPush()) {
+            VkBufferMemoryBarrier.Buffer bb = VkBufferMemoryBarrier.calloc(1, s);
+            bb.get(0).sType$Default().srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(d.buffer()).offset(0).size(VK_WHOLE_SIZE).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
+                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            vkCmdPipelineBarrier(cmd(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, bb, null);
+        }
         return bufs.size() - 1;
     }
+
+    /** IRIS-1: a device-local buffer without a mapping (mapped() == null); freed like a host buffer */
+    protected abstract HostBuf deviceBuffer(long size, int usage, String name);
+
+    private long maxStorageRange = -1;
+
+    /**
+     * IRIS-1 (RQ-LODVIS-b): the descriptor range of a storage buffer. Iris binds the whole buffer (glBindBufferBase) and
+     * only refuses a buffer larger than VRAM; desktop drivers allow 4 GiB ranges (RADV maxStorageBufferRange = 2^32-1).
+     * lavapipe reports 128 MiB: bind the first maxStorageBufferRange bytes there (shader reads past it are robust-access
+     * zeros) instead of an invalid VK_WHOLE_SIZE.
+     */
+    long storageRange(long bufferSize) {
+        if (maxStorageRange < 0)
+            try (MemoryStack s = stackPush()) {
+                VkPhysicalDeviceProperties pp = VkPhysicalDeviceProperties.calloc(s);
+                vkGetPhysicalDeviceProperties(phys(), pp);
+                maxStorageRange = Integer.toUnsignedLong(pp.limits().maxStorageBufferRange());
+                if (maxStorageRange == 0)
+                    maxStorageRange = Long.MAX_VALUE;
+            }
+        if (bufferSize <= maxStorageRange)
+            return VK_WHOLE_SIZE;
+        if (!clampedStorageLogged) {
+            clampedStorageLogged = true;
+            log.add("storage buffer of " + bufferSize + " B bound as its first " + maxStorageRange + " B (maxStorageBufferRange)");
+        }
+        return maxStorageRange & ~3L;
+    }
+
+    private boolean clampedStorageLogged;
 
     @Override
     public void freeStorageBuffer(int buffer) {
@@ -1059,8 +1117,9 @@ public abstract class VkPackBackend implements GpuBackend {
                         x.descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(VkDescriptorBufferInfo.calloc(1, s)
                                 .buffer(b.external()).offset(0).range(VK_WHOLE_SIZE));
                     } else if (b.buffer() >= 0) {
+                        HostBuf sb = bufs.get(b.buffer());
                         x.descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(VkDescriptorBufferInfo.calloc(1, s)
-                                .buffer(bufs.get(b.buffer()).buffer()).offset(0).range(VK_WHOLE_SIZE));
+                                .buffer(sb.buffer()).offset(0).range(storageRange(sb.size())));
                     } else {
                         Img im = img(b.image());
                         boolean storage = "STORAGE".equals(b.sampler());

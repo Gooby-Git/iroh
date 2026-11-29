@@ -42,6 +42,8 @@ final class GameInputs implements PackFrameInputs {
     private CustomEval custom;
     /** folder directives (P3-5 shadow camera) */
     double shadowDistance = 96, shadowInterval = 2;
+    /** IRIS-1: item.properties ids for heldItemId / heldItemId2 (set when the pack loads) */
+    java.util.function.ToIntFunction<String> itemIds = s -> -1;
     private JsonArray customSource;
 
     void setCustom(JsonArray decls) {
@@ -167,13 +169,20 @@ final class GameInputs implements PackFrameInputs {
         u.put("screenBrightness", new double[]{mc.options.gamma().get()});
         u.put("hideGUI", new double[]{mc.options.hideGui ? 1 : 0});
         u.put("cloudHeight", new double[]{192});
+        try { // IRIS-1: biome*, held item id/light, smoothed eye brightness / wetness, effect scales, mood (Iris formulas)
+            IrisUniformSources.put(u, pt, dt, itemIds);
+        } catch (RuntimeException e) {
+            // keeps the raw values above
+        }
         if (custom != null) {
             CustomEval.Env env = name -> {
                 double[] v = u.get(name);
                 if (v != null)
                     return new CustomEval.Value(v.clone(), false);
-                if (name.startsWith("BIOME_") || name.startsWith("CAT_"))
-                    return CustomEval.Value.of(-1); // biome table is NEW work (UniformSupply): never matches
+                if (name.startsWith("BIOME_") || name.startsWith("CAT_") || name.startsWith("PPT_")) { // IRIS-1: Iris' defines
+                    String d = dev.elemore.iroh.shaderpack.IrisDefines.defines().get(name);
+                    return CustomEval.Value.of(d != null ? Integer.parseInt(d) : -1);
+                }
                 UniformCatalog.Std s = UniformCatalog.STANDARD.get(name);
                 int n = s == null ? 1 : switch (s.type()) {
                     case "vec2", "ivec2" -> 2;

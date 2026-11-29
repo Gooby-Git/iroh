@@ -308,6 +308,22 @@ public final class IrohVkBackend extends VkPackBackend {
         }
     }
 
+    /** IRIS-1: device-local pack SSBO (VMA prefers VRAM; memory-guarded like the host buffers) */
+    @Override
+    protected HostBuf deviceBuffer(long size, int usage, String name) {
+        MemoryGuard.beforeAllocation("pack buffer " + name);
+        try (MemoryStack s = stackPush()) {
+            VkBufferCreateInfo bi = VkBufferCreateInfo.calloc(s).sType$Default().size(size).usage(usage).sharingMode(VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo ai = VmaAllocationCreateInfo.calloc(s).usage(VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
+            LongBuffer pBuf = s.mallocLong(1);
+            PointerBuffer pAlloc = s.mallocPointer(1);
+            int r = MemoryGuard.check(vmaCreateBuffer(Vulkan.getAllocator(), bi, ai, pBuf, pAlloc, null), "pack buffer " + name);
+            if (r != VK_SUCCESS)
+                throw new Refused("vmaCreateBuffer " + name + ": " + r);
+            return new HostBuf(pBuf.get(0), pAlloc.get(0), size, null);
+        }
+    }
+
     @Override
     protected void freeHostBuffer(HostBuf b) {
         vmaDestroyBuffer(Vulkan.getAllocator(), b.buffer(), (Long) b.alloc());

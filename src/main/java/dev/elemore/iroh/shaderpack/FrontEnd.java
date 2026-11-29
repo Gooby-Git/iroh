@@ -253,6 +253,8 @@ public final class FrontEnd {
                     LodPull.apply(pu); // VL-9: a dh_* vertex stage pulls Iroh's LOD quads
                 if (lod == StandardMacros.LodPath.VISTA && u.program.startsWith("vista_") && e.getKey() == Stage.VERTEX)
                     LodPull.noInputs(pu); // VL-9: vista_* pull their own quads: no vertex input
+                if (e.getKey() == Stage.FRAGMENT && alphaTested(u.program))
+                    pu.alphaTestHook = true; // IRIS-1: Iris' per-draw alpha test (PackGlsl.ALPHA_TEST_MEMBER)
                 u.parsed.put(e.getKey(), pu);
             } catch (PackGlsl.TranslateException ex) {
                 String where = where(u, e.getKey(), ex.line);
@@ -263,6 +265,17 @@ public final class FrontEnd {
                 return;
             }
         }
+    }
+
+    /** IRIS-1: the world-geometry programs Iris alpha-tests (not composite/deferred/final, not shadowcomp, not LOD programs) */
+    static boolean alphaTested(String program) {
+        String p = program.contains("/") ? program.substring(program.lastIndexOf('/') + 1) : program;
+        return p.startsWith("gbuffers_") || (p.startsWith("shadow") && !p.startsWith("shadowcomp"));
+    }
+
+    /** test access to {@link #alphaTested} */
+    public static boolean alphaTestedForTest(String program) {
+        return alphaTested(program);
     }
 
     static String where(Unit u, Stage s, int line) {

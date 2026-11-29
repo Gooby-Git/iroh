@@ -454,9 +454,25 @@ public final class HeadlessVkBackend extends VkPackBackend {
     }
 
     @Override
+    protected HostBuf deviceBuffer(long size, int usage, String name) {
+        try (MemoryStack s = stackPush()) {
+            LongBuffer lb = s.mallocLong(1);
+            check(vkCreateBuffer(device, VkBufferCreateInfo.calloc(s).sType$Default().size(size).usage(usage)
+                    .sharingMode(VK_SHARING_MODE_EXCLUSIVE), null, lb), "vkCreateBuffer");
+            long b = lb.get(0);
+            VkMemoryRequirements req = VkMemoryRequirements.calloc(s);
+            vkGetBufferMemoryRequirements(device, b, req);
+            long mem = allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, "buffer " + name);
+            vkBindBufferMemory(device, b, mem, 0);
+            return new HostBuf(b, new Mem(mem, req.size()), size, null);
+        }
+    }
+
+    @Override
     protected void freeHostBuffer(HostBuf b) {
         Mem m = (Mem) b.alloc();
-        vkUnmapMemory(device, m.memory());
+        if (b.mapped() != null)
+            vkUnmapMemory(device, m.memory());
         vkDestroyBuffer(device, b.buffer(), null);
         vkFreeMemory(device, m.memory(), null);
         allocated -= m.size();

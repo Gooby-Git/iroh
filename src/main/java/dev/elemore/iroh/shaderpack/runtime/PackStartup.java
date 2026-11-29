@@ -15,8 +15,46 @@ public final class PackStartup {
      * INT-4 (MainPassArbiter rule 8): not with the Look RAY_TRACED: RT reads the 16-byte terrain arena in place as its
      * BLAS input, and the pack path stays off then anyway.
      */
-    public static final boolean FULL = isOn(System.getProperty(PackSwitches.ENABLED)) && "full".equals(System.getProperty(PackSwitches.MODE))
-            && !dev.elemore.iroh.rt.game.RtSwitch.lookRayTraced();
+    public static final boolean FULL = decideFull(System.getProperty(PackSwitches.ENABLED), System.getProperty(PackSwitches.MODE),
+            configWantsPack(), rayTracedLook());
+
+    /**
+     * IRIS-1: FULL is how Iris runs a pack (the pack's own shadow and gbuffers programs draw the world); post mode (the
+     * pack's deferred/composite/final over Iroh's raster picture) leaves Complementary with "barely any effects": no
+     * terrain lighting, no shadows, no materials. So a pack chosen in Iroh's options (iroh.json at level GLSL) starts
+     * FULL. {@code -Diroh.pack.mode=post} keeps the old post-only path; {@code -Diroh.pack.enabled=true} without a mode
+     * stays post as before (debug launches). A pack switched on later in the session runs post until a restart.
+     */
+    public static boolean decideFull(String enabledProp, String modeProp, boolean configPack, boolean rayTraced) {
+        if (rayTraced)
+            return false;
+        if ("post".equals(modeProp))
+            return false;
+        if (isOn(enabledProp))
+            return "full".equals(modeProp);
+        return configPack && (modeProp == null || "full".equals(modeProp));
+    }
+
+    /** IRIS-1: post mode's flat-material clears describe Navidson's colortex4/6 only */
+    public static boolean navidsonLayout(String packName) {
+        return packName != null && packName.toLowerCase(java.util.Locale.ROOT).startsWith("navidson");
+    }
+
+    private static boolean rayTracedLook() {
+        try {
+            return dev.elemore.iroh.rt.game.RtSwitch.lookRayTraced();
+        } catch (Throwable t) { // offline tools: no game config
+            return false;
+        }
+    }
+
+    private static boolean configWantsPack() {
+        try {
+            return dev.elemore.iroh.shaderpack.ui.PackSelection.startupWantedFromGame();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     private PackStartup() {}
 

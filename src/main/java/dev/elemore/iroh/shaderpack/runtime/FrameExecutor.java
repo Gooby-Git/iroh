@@ -1,5 +1,7 @@
 package dev.elemore.iroh.shaderpack.runtime;
 
+import dev.elemore.iroh.shaderpack.PackGlsl;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.elemore.iroh.shaderpack.PackSource;
@@ -536,6 +538,7 @@ public final class FrameExecutor {
         if (!keepTrace)
             trace.clear();
         gpu.beginFrame(); // V-6/V-7: lastAccess holds images created since the last frame (TRANSFER_WRITE) and the last frame's tail
+        createDeclaredStorageBuffers();
         // B-3B: compiles the schedule when sites were registered last frame; fences after creation / a recompile
         sync.noCarryForTest = forgetAtFrameEndForTest;
         sync.untrackedCreateForTest = untrackedCreateForTest;
@@ -1372,6 +1375,7 @@ public final class FrameExecutor {
             // vanilla formats carry float uvs: identity
             gPer.put("iroh_TextureMatrix", wideV ? LIGHTMAP_TEXTURE_MATRICES : VANILLA_TEXTURE_MATRICES);
             gStage[0] = renderStage(g.geometryClass(), shadow);
+            gPer.put(PackGlsl.ALPHA_TEST_MEMBER, alphaTest(p.alphaTest, g.geometryClass()));
             boolean viewSpace = g.geometryClass().startsWith("hand");
             if (viewSpace) { // the hand is drawn in view space (vanilla: its own model-view, identity camera rotation)
                 gPer.put("modelViewMatrix", IDENTITY);
@@ -1452,6 +1456,48 @@ public final class FrameExecutor {
             1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 8 / 256.0, 8 / 256.0, 8 / 256.0, 1};
 
     /** Iris renderStage constants (MC_RENDER_STAGE_*) for the classes Iroh draws; 0 = none */
+    private static final String[] ALPHA_FUNCS = {"ALWAYS", "NEVER", "LESS", "EQUAL", "LEQUAL", "GREATER", "NOTEQUAL", "GEQUAL"};
+    static final double[] ALPHA_ALWAYS = {0, 0}, ALPHA_ONE_TENTH = {5, 0.1}, ALPHA_NON_ZERO = {5, 0.0001};
+    private static final Map<Object, double[]> ALPHA_DIRECTIVES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * IRIS-1: the alpha test of one draw, as {@link PackGlsl#ALPHA_TEST_MEMBER} (function code, reference). The pack's
+     * {@code alphaTest.<program>} directive wins ("off" = always); otherwise Iris' per-render-type defaults
+     * (ShaderKey / SodiumPrograms): cutout terrain and its shadow, entities, block entities, hand, particles, weather,
+     * clouds and the crumbling overlay test {@code > 0.1}; textured/basic {@code > 0.0001}; solid and translucent
+     * terrain, sky, lines and beacon beams do not test. Returned arrays are shared: never write them.
+     */
+    public static double[] alphaTest(Object directive, String geometryClass) {
+        if (directive != null && !"vanilla".equals(directive)) {
+            double[] d = ALPHA_DIRECTIVES.computeIfAbsent(directive, FrameExecutor::alphaDirective);
+            if (d != null)
+                return d;
+        }
+        String c = geometryClass == null ? "" : geometryClass;
+        if (c.startsWith("shadow:"))
+            c = c.substring(7);
+        else if (c.startsWith("shadow_"))
+            c = c.substring(7);
+        if (c.startsWith("terrain_cutout") || c.startsWith("entities") || c.startsWith("block_entities") || c.startsWith("hand")
+                || c.startsWith("particles") || c.equals("weather") || c.equals("clouds") || c.startsWith("damaged")
+                || c.equals("block") || c.equals("lightning"))
+            return ALPHA_ONE_TENTH;
+        if (c.startsWith("textured") || c.startsWith("basic") || c.startsWith("armor_glint") || c.equals("spidereyes"))
+            return ALPHA_NON_ZERO;
+        return ALPHA_ALWAYS;
+    }
+
+    private static double[] alphaDirective(Object d) {
+        if (d instanceof String s && (s.equalsIgnoreCase("off") || s.equalsIgnoreCase("false")))
+            return ALPHA_ALWAYS;
+        if (d instanceof Map<?, ?> m && m.get("func") instanceof String f && m.get("ref") instanceof Number ref) {
+            for (int i = 0; i < ALPHA_FUNCS.length; i++)
+                if (ALPHA_FUNCS[i].equalsIgnoreCase(f))
+                    return new double[]{i, ref.doubleValue()};
+        }
+        return null;
+    }
+
     static int renderStage(String geometryClass, boolean shadow) {
         return switch (geometryClass) {
             case "sky_basic" -> 1;
@@ -1812,9 +1858,43 @@ public final class FrameExecutor {
 
     private long ssboBytes(int binding) {
         JsonObject bo = data.properties().getAsJsonObject("bufferObjects");
-        if (bo.has(String.valueOf(binding)))
-            return bo.getAsJsonObject(String.valueOf(binding)).get("bytes").getAsLong();
+        if (bo != null && bo.has(String.valueOf(binding)))
+            return ssboBytes(bo.getAsJsonObject(String.valueOf(binding)), width, height);
         return 256;
+    }
+
+    /**
+     * IRIS-1: Iris ShaderStorageBuffer: a fixed buffer is {@code bytes}; a relative one
+     * ({@code bufferObject.N = bytes true scaleX scaleY}) is {@code (int)(w*scaleX) * (int)(h*scaleY) * bytes}.
+     */
+    public static long ssboBytes(JsonObject o, int w, int h) {
+        long bytes = o.get("bytes").getAsLong();
+        if (o.has("relative") && o.get("relative").getAsBoolean() && o.has("scale")) {
+            var sc = o.getAsJsonArray("scale");
+            long sw = (long) (w * sc.get(0).getAsDouble()), sh = (long) (h * sc.get(1).getAsDouble());
+            return Math.max(16, sw * sh * bytes);
+        }
+        return bytes;
+    }
+
+    /**
+     * IRIS-1: every SSBO the pack declares (shaders.properties bufferObject.N) exists, zeroed, before the first pass of the
+     * frame, created outside any render pass (the backend zeroes big ones with a transfer). Iris makes them all when the
+     * pipeline is built, whether or not a program of the current dimension binds them.
+     */
+    private void createDeclaredStorageBuffers() {
+        JsonObject bo = data.properties().getAsJsonObject("bufferObjects");
+        if (bo == null)
+            return;
+        for (String k : bo.keySet()) {
+            int b;
+            try {
+                b = Integer.parseInt(k.trim());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            uniformBuffers.computeIfAbsent("ssbo:" + b, x -> gpu.createBuffer("pack:" + x, ssboBytes(b)));
+        }
     }
 
     /**
@@ -2519,6 +2599,7 @@ public final class FrameExecutor {
         gPer.put("chunkOffset", ZERO3);
         gStage[0] = renderStage(geometryClass, false);
         gPer.put("renderStage", gStage);
+        gPer.put(PackGlsl.ALPHA_TEST_MEMBER, alphaTest(sp.pass.alphaTest, geometryClass));
         if (perDraw != null) // fixed keys, no iterator (zero allocation per draw)
             for (String k : PER_DRAW_KEYS) {
                 double[] v = perDraw.get(k);

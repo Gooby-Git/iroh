@@ -61,6 +61,71 @@ public final class PackUiTest {
         }
     }
 
+    /** IRIS-1: a pack chosen in the options starts FULL (Iris' model); SSBO sizes; post-mode clears per pack */
+    static void irisStartup() {
+        java.util.function.Function<Object[], Boolean> f = a -> dev.elemore.iroh.shaderpack.runtime.PackStartup.decideFull(
+                (String) a[0], (String) a[1], (Boolean) a[2], (Boolean) a[3]);
+        check("iris1: config pack, no properties -> FULL", f.apply(new Object[]{null, null, true, false}));
+        check("iris1: no config pack, no properties -> not FULL", !f.apply(new Object[]{null, null, false, false}));
+        check("iris1: config pack + -Diroh.pack.mode=post -> post", !f.apply(new Object[]{null, "post", true, false}));
+        check("iris1: config pack + ray-traced look -> not FULL", !f.apply(new Object[]{null, null, true, true}));
+        check("iris1: -Diroh.pack.enabled=true alone stays post (old debug launches)", !f.apply(new Object[]{"true", null, false, false}));
+        check("iris1: -Diroh.pack.enabled=true -Diroh.pack.mode=full -> FULL", f.apply(new Object[]{"true", "full", false, false}));
+        check("iris1: enabled property + RT look -> not FULL", !f.apply(new Object[]{"true", "full", false, true}));
+        check("iris1: restart note only when the session is not FULL",
+                dev.elemore.iroh.shaderpack.ui.PackSelection.restartNote(true).isEmpty()
+                        && dev.elemore.iroh.shaderpack.ui.PackSelection.restartNote(false).contains("restart"));
+        check("iris1: Navidson flat clears only for Navidson",
+                dev.elemore.iroh.shaderpack.runtime.PackStartup.navidsonLayout("Navidson")
+                        && !dev.elemore.iroh.shaderpack.runtime.PackStartup.navidsonLayout("ComplementaryReimagined_r5.10.zip"));
+        com.google.gson.JsonObject fixed = com.google.gson.JsonParser.parseString("{\"bytes\":202899456}").getAsJsonObject();
+        com.google.gson.JsonObject rel = com.google.gson.JsonParser.parseString("{\"bytes\":16,\"relative\":true,\"scale\":[0.5,0.25]}").getAsJsonObject();
+        // alpha test (Iris CommonTransformer + ShaderKey/SodiumPrograms defaults)
+        double[] cut = dev.elemore.iroh.shaderpack.runtime.FrameExecutor.alphaTest("vanilla", "terrain_cutout_mipped");
+        double[] sol = dev.elemore.iroh.shaderpack.runtime.FrameExecutor.alphaTest("vanilla", "terrain_solid");
+        double[] shc = dev.elemore.iroh.shaderpack.runtime.FrameExecutor.alphaTest("vanilla", "shadow:terrain_cutout");
+        double[] off = dev.elemore.iroh.shaderpack.runtime.FrameExecutor.alphaTest("off", "terrain_cutout");
+        double[] dir = dev.elemore.iroh.shaderpack.runtime.FrameExecutor.alphaTest(java.util.Map.of("func", "GREATER", "ref", 0.0001), "terrain_solid");
+        check("iris1: alpha test cutout terrain GREATER 0.1", cut[0] == 5 && cut[1] == 0.1f || cut[0] == 5 && Math.abs(cut[1] - 0.1) < 1e-9);
+        check("iris1: alpha test solid terrain ALWAYS (code 0)", sol[0] == 0);
+        check("iris1: alpha test shadow cutout GREATER 0.1", shc[0] == 5 && Math.abs(shc[1] - 0.1) < 1e-9);
+        check("iris1: alphaTest.<prog>=off -> ALWAYS", off[0] == 0);
+        check("iris1: alphaTest.<prog>=GREATER 0.0001 wins over the class default", dir[0] == 5 && Math.abs(dir[1] - 0.0001) < 1e-12);
+        String fsh = "#version 120\nuniform sampler2D tex;\nvarying vec2 uv;\nvoid main() { gl_FragData[0] = texture2D(tex, uv); }\n";
+        String core = "#version 330 core\nuniform sampler2D tex;\nin vec2 uv;\nlayout(location = 0) out vec4 c;\nvoid main() { c = texture(tex, uv); }\n";
+        check("iris1: compat gbuffers fragment gets the per-draw alpha test", alphaGlsl(fsh, true).contains("if (!iroh_at) discard;")
+                && alphaGlsl(fsh, true).contains("iroh_AlphaTest"));
+        check("iris1: composite (no hook) gets no alpha test", !alphaGlsl(fsh, false).contains("iroh_at"));
+        check("iris1: core-profile fragment gets no alpha test (Iris rule)", !alphaGlsl(core, true).contains("iroh_at"));
+        check("iris1: front end hooks gbuffers_* and shadow*, not shadowcomp/composite",
+                dev.elemore.iroh.shaderpack.FrontEnd.alphaTestedForTest("gbuffers_terrain") && dev.elemore.iroh.shaderpack.FrontEnd.alphaTestedForTest("shadow")
+                        && dev.elemore.iroh.shaderpack.FrontEnd.alphaTestedForTest("world0/shadow_cutout") && !dev.elemore.iroh.shaderpack.FrontEnd.alphaTestedForTest("shadowcomp1")
+                        && !dev.elemore.iroh.shaderpack.FrontEnd.alphaTestedForTest("composite"));
+        var defs = dev.elemore.iroh.shaderpack.IrisDefines.defines();
+        check("iris1: Iris defines BIOME_THE_VOID=0 BIOME_PLAINS=1 BIOME_END_BARRENS=63 CAT_FOREST=10 PPT_SNOW=2",
+                "0".equals(defs.get("BIOME_THE_VOID")) && "1".equals(defs.get("BIOME_PLAINS")) && "63".equals(defs.get("BIOME_END_BARRENS"))
+                        && "10".equals(defs.get("CAT_FOREST")) && "2".equals(defs.get("PPT_SNOW")) && "18".equals(defs.get("CAT_UNDERGROUND")));
+        check("iris1: standard macros carry the biome defines",
+                dev.elemore.iroh.shaderpack.StandardMacros.of(dev.elemore.iroh.shaderpack.StandardMacros.Env.defaults()).containsKey("BIOME_NETHER_WASTES"));
+        var sm = new dev.elemore.iroh.shaderpack.runtime.IrisUniformSources.Smoothed(10, 10); // half-life 10 ticks = 1 s
+        sm.update(0, 0.016);
+        double half = sm.update(1, 1.0);
+        var sw = new dev.elemore.iroh.shaderpack.runtime.IrisUniformSources.Smoothed(600, 200);
+        sw.update(1, 0.016);
+        double down = sw.update(0, 20.0); // dryness half-life 200 ticks = 20 s
+        check("iris1: SmoothedFloat half-life (x0.1 s per tick) up and down", Math.abs(half - 0.5) < 1e-6 && Math.abs(down - 0.5) < 1e-6);
+        check("iris1: fixed SSBO size", dev.elemore.iroh.shaderpack.runtime.FrameExecutor.ssboBytes(fixed, 1920, 1080) == 202899456L);
+        check("iris1: relative SSBO size (int)(w*sx)*(int)(h*sy)*bytes",
+                dev.elemore.iroh.shaderpack.runtime.FrameExecutor.ssboBytes(rel, 1921, 1081) == 960L * 270L * 16L);
+    }
+
+    static String alphaGlsl(String fsh, boolean hook) {
+        dev.elemore.iroh.shaderpack.PackGlsl.Unit u = dev.elemore.iroh.shaderpack.PackGlsl.analyze(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT, fsh);
+        u.alphaTestHook = hook;
+        var r = dev.elemore.iroh.shaderpack.PackGlsl.translate(java.util.Map.of(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT, u), name -> 1);
+        return r.glsl.get(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT);
+    }
+
     public static void main(String[] args) throws Exception {
         listModel();
         Path packs = Files.createTempDirectory("iroh-uipacks");
@@ -73,6 +138,7 @@ public final class PackUiTest {
         addPacks();
         optionsModel(packs);
         zoo();
+        irisStartup();
         System.out.println("# packui " + (fails.isEmpty() ? "PASS" : "FAIL") + " " + pass + "/" + total);
         for (String f : fails) System.out.println("FAILED: " + f);
         System.exit(fails.isEmpty() ? 0 : 1);

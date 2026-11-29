@@ -158,6 +158,9 @@ final class PackRuntimeImpl {
         try {
             loaded = f.join();
             PackStartup.blockIds = PackIdMaps.of(loaded.data()).blockMap();
+            cloudsOff = "off".equalsIgnoreCase(String.valueOf(loaded.data().flag("clouds")).trim());
+            if (cloudsReg == null) // IRIS-1: Iris skips vanilla clouds under clouds=off (the pack draws its own)
+                cloudsReg = dev.elemore.iroh.api.IrohSky.setCloudsSuppressed(l -> cloudsOff && PackRuntime.active());
             if (PackStartup.FULL) {
                 // sections meshed before the ids existed carry mc_Entity -1: mesh everything again once
                 log("block ids loaded (" + PackStartup.blockIds.size() + "): rebuilding sections");
@@ -170,6 +173,34 @@ final class PackRuntimeImpl {
         }
     }
 
+    private Object itemIdsFor;
+    private final Map<String, Boolean> shadowWrites = new java.util.HashMap<>();
+    private Object shadowWritesFor;
+
+    /**
+     * IRIS-1: a shadow program with storage images or SSBOs (Complementary's colored-light voxel_img, its world-space
+     * reflection wsr_img, both cleared each frame) writes per-frame data in the shadow pass; reusing last frame's shadow
+     * maps would skip those writes and leave the volumes empty (Iris: "packHasVoxelization", shadows rendered each frame).
+     */
+    private boolean shadowWrites(String folder) {
+        if (shadowWritesFor != loaded) {
+            shadowWritesFor = loaded;
+            shadowWrites.clear();
+        }
+        return shadowWrites.computeIfAbsent(folder, f -> {
+            for (var p : loaded.plan().frames.get(f).passes) {
+                if (!"shadow".equals(p.stage) || p.unit == null)
+                    continue;
+                var u = loaded.data().units.get(p.unit);
+                if (u == null)
+                    continue;
+                var r = u.reflection();
+                if (!u.images().isEmpty() || (r.has("buffers") && r.getAsJsonArray("buffers").size() > 0))
+                    return true;
+            }
+            return false;
+        });
+    }
     private final ShadowPlanner shadowPlanner = new ShadowPlanner();
     private int lastPlannedRebuilds = -1;
     private VulkanImage importedAtlas;
@@ -259,8 +290,10 @@ final class PackRuntimeImpl {
             for (String dt : new String[]{"depthtex0", "depthtex1", "depthtex2"})
                 copies.put(dt, hDepth);
         if (!full) {
-            clears.put("colortex6", FLAT_MATERIAL);  // flat material: smooth 0, mask 0, full sky light
-            clears.put("colortex4", FLAT_NORMAL);    // flat normal up
+            if (PackStartup.navidsonLayout(loaded.data().name)) { // IRIS-1: these two are NAVIDSON's gbuffer layout (other packs get the plan's Iris clears)
+                clears.put("colortex6", FLAT_MATERIAL);  // flat material: smooth 0, mask 0, full sky light
+                clears.put("colortex4", FLAT_NORMAL);    // flat normal up
+            }
             clears.put("shadowtex0", ONE);           // no shadow pass in post mode: everything lit
             clears.put("shadowtex1", ONE);
         }
@@ -276,6 +309,13 @@ final class PackRuntimeImpl {
         var dir = loaded.plan().frames.get(folder).directives;
         inputs.shadowDistance = SyntheticFullScene.parse(dir.get("shadowDistance"), 96);
         inputs.shadowInterval = SyntheticFullScene.parse(dir.get("shadowIntervalSize"), 2);
+        IrisUniformSources.halfLives(SyntheticFullScene.parse(dir.get("eyeBrightnessHalflife"), 10),
+                SyntheticFullScene.parse(dir.get("wetnessHalflife"), 600), SyntheticFullScene.parse(dir.get("drynessHalflife"), 200));
+        if (itemIdsFor != loaded) {
+            itemIdsFor = loaded;
+            PackIdMaps ids = PackIdMaps.of(loaded.data());
+            inputs.itemIds = ids::item;
+        }
         cpu0 = System.nanoTime();
         inputs.update(FrameHooks.context(), st.getWidth(), st.getHeight(), copies, clears, sunPath);
         this.folder = folder;
@@ -295,6 +335,8 @@ final class PackRuntimeImpl {
                 maxStale = Integer.parseInt(DebugSwitches.getOr(PackSwitches.FULL_SHADOW_REUSE, "3").trim());
             } catch (NumberFormatException ignored) {
             }
+            if (shadowWrites(folder)) // IRIS-1: the shadow pass voxelises (image / SSBO stores): it must run every frame, as in Iris
+                maxStale = 0;
             boolean reuse = false;
             if (shadow) {
                 Map<String, double[]> u = inputs.uniforms();
@@ -669,7 +711,12 @@ final class PackRuntimeImpl {
         }
     }
 
+    /** IRIS-1: shaders.properties clouds=off of the loaded pack (vanilla clouds suppressed while the pack runs) */
+    private static volatile boolean cloudsOff;
+    private static Object cloudsReg;
+
     private void disableRest() {
+        cloudsOff = false;
         if (lc != null)
             lc.disable();
         if (gpu != null)

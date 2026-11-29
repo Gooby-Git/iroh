@@ -92,7 +92,21 @@ public final class PackSelection {
         dev.elemore.iroh.shaderpack.runtime.PackSwitches.registerAll();
         if (p.path() != null)
             dev.elemore.iroh.debug.DebugSwitches.set(dev.elemore.iroh.shaderpack.runtime.PackSwitches.PATH, p.path().toString());
-        return dev.elemore.iroh.debug.DebugSwitches.set(dev.elemore.iroh.shaderpack.runtime.PackSwitches.ENABLED, p.enabled() ? "on" : "off");
+        String r = dev.elemore.iroh.debug.DebugSwitches.set(dev.elemore.iroh.shaderpack.runtime.PackSwitches.ENABLED, p.enabled() ? "on" : "off");
+        return p.enabled() ? r + restartNote(fullAtStartup()) : r;
+    }
+
+    /** IRIS-1: a pack switched on in a session that did not start with one runs post-only until a restart */
+    public static String restartNote(boolean fullThisSession) {
+        return fullThisSession ? "" : " (restart the game for full shader pack rendering: shadows and lighting)";
+    }
+
+    private static boolean fullAtStartup() {
+        try {
+            return dev.elemore.iroh.shaderpack.runtime.PackStartup.FULL;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** the pack folders and zips of the shaderpacks folder, sorted (the list the scan runs over); empty when missing */

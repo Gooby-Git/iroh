@@ -124,6 +124,17 @@ public final class PackGlsl {
             "projectionMatrix", "mat4", "projectionMatrixInverse", "mat4", "textureMatrix", "mat4", "normalMatrix", "mat3",
             "chunkOffset", "vec3", "alphaTestRef", "float");
 
+    /**
+     * IRIS-1: the per-draw alpha test, (function, reference). Function codes: 0 ALWAYS (the zero default: an
+     * unset block member never discards), 1 NEVER, 2 LESS, 3 EQUAL, 4 LEQUAL, 5 GREATER, 6 NOTEQUAL, 7 GEQUAL.
+     */
+    public static final String ALPHA_TEST_MEMBER = "iroh_AlphaTest";
+
+    /** Iris' rule (TransformPatcher): core = core profile, or version >= 150 without a profile; no alpha test there */
+    static boolean coreProfile(Unit u) {
+        return "core".equals(u.profile) || (u.version >= 150 && (u.profile == null || u.profile.isEmpty()));
+    }
+
     /** Compatibility state Iroh does not emulate: a program using one fails, naming it. */
     static final Set<String> UNSUPPORTED_BUILTINS = Set.of("gl_LightSource", "gl_LightModel", "gl_FrontLightModelProduct",
             "gl_BackLightModelProduct", "gl_FrontLightProduct", "gl_BackLightProduct", "gl_FrontMaterial", "gl_BackMaterial",
@@ -254,6 +265,14 @@ public final class PackGlsl {
         public boolean lodPullDecode = true;
         /** VL-9 vista path: {loaded, fade} coverage reads rewritten to buffers ({@link LodPull#rewriteCoverage}) */
         public boolean[] lodCoverage;
+        /**
+         * IRIS-1: a fragment stage of a world-geometry program (gbuffers_* / shadow*): Iris appends its alpha test to
+         * main when the stage is compatibility-profile and writes gl_FragData[0] / gl_FragColor (CommonTransformer).
+         * Set by the front end; the test itself is chosen per draw ({@link #ALPHA_TEST_MEMBER}).
+         */
+        public boolean alphaTestHook;
+        /** the location-0 output the alpha test reads, set by translate (null = no test in this stage) */
+        String alphaTestOut;
 
         Unit(Stage stage, String text, List<Tok> toks) {
             this.stage = stage;
@@ -889,6 +908,10 @@ public final class PackGlsl {
             if (u.uses("ftransform") && u.stage == Stage.VERTEX) {
                 block.put("iroh_ModelViewProjectionMatrix", new String[]{"mat4", "", "builtin:gl_ModelViewProjectionMatrix", null});
                 r.builtinsUsed.add("ftransform");
+            }
+            if (u.stage == Stage.FRAGMENT && u.alphaTestHook && !coreProfile(u) && (u.uses("gl_FragData") || u.uses("gl_FragColor"))) {
+                u.alphaTestOut = u.uses("gl_FragData") ? "iroh_FragData[0]" : "iroh_FragColor";
+                block.put(ALPHA_TEST_MEMBER, new String[]{"vec2", "", "builtin:" + ALPHA_TEST_MEMBER, null});
             }
             if (u.stage == Stage.VERTEX && !u.lodPull && (u.uses("gl_Vertex") || u.uses("ftransform")))
                 // P3-5/P3-6: gl_Vertex = raw.xyz * decode.x + decode.yzw + the section offset Iroh encodes in baseInstance (DrawBuffers.encodeSectionOffset; 0 for every other draw) (terrain: the wide vertex int16 positions; float
@@ -1700,6 +1723,18 @@ public final class PackGlsl {
                         sb.append("    ").append(n).append('.').append(m.name()).append(" = iroh_sv_").append(n).append('_').append(m.name()).append(";\n");
                 });
             sb.append("    iroh_pack_main();\n");
+            if (u.stage == Stage.FRAGMENT && u.alphaTestOut != null) { // IRIS-1: Iris' alpha test, after the pack's main
+                String a = u.alphaTestOut + ".a", f = "int(" + ALPHA_TEST_MEMBER + ".x)", ref = ALPHA_TEST_MEMBER + ".y";
+                sb.append("    if (").append(f).append(" != 0) {\n");
+                sb.append("        bool iroh_at = ").append(f).append(" == 2 ? ").append(a).append(" < ").append(ref)
+                        .append(" : ").append(f).append(" == 3 ? ").append(a).append(" == ").append(ref)
+                        .append(" : ").append(f).append(" == 4 ? ").append(a).append(" <= ").append(ref)
+                        .append(" : ").append(f).append(" == 5 ? ").append(a).append(" > ").append(ref)
+                        .append(" : ").append(f).append(" == 6 ? ").append(a).append(" != ").append(ref)
+                        .append(" : ").append(f).append(" == 7 ? ").append(a).append(" >= ").append(ref).append(" : false;\n");
+                sb.append("        if (!iroh_at) discard;\n");
+                sb.append("    }\n");
+            }
             if (u.stage == Stage.VERTEX) {
                 structVaryings.forEach((n, ms) -> {
                     for (Std140.Member m : ms)

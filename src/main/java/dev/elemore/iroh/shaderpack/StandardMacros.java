@@ -154,6 +154,7 @@ public final class StandardMacros {
                 "TERRACOTTA", "NETHER_STONE", "WATER", "GRASS", "AIR", "ILLUMINATED"};
         for (int i = 0; i < dh.length; i++)
             m.put("DH_BLOCK_" + dh[i], String.valueOf(i));
+        m.putAll(IrisDefines.defines()); // IRIS-1: BIOME_* / CAT_* / PPT_* like Iris (programs and shaders.properties)
         if (lod == LodPath.VISTA)
             m.put("VISTA", "");
         else if (lod == LodPath.DH)
