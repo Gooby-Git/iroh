@@ -144,4 +144,20 @@ public final class Mat {
         double[] proj = ortho(-distance, distance, -distance, distance, 0.05, 256);
         return new double[][]{view, proj};
     }
+
+    /**
+     * IRIS-2: a perspective projection (m[11] = -1, m[15] = 0) rewritten to GL clip depth with a FINITE far plane,
+     * keeping its field of view, aspect and jitter (m[0], m[5], m[8], m[9]). Iroh renders with an infinite, zero-to-one
+     * projection; Iris hands packs Minecraft's own one (near 0.05, far = GameRenderer.getDepthFar()). At depth 1.0 (the
+     * sky) the infinite matrix gives w = 0: packs reconstruct the sky direction upside down (Complementary: no clouds,
+     * wrong sky gradient). Anything else (orthographic) is returned unchanged.
+     */
+    public static double[] glFinite(double[] p, double near, double far) {
+        if (p == null || p[15] != 0 || p[11] != -1 || !(far > near))
+            return p;
+        double[] r = p.clone();
+        r[10] = -(far + near) / (far - near);
+        r[14] = -2 * far * near / (far - near);
+        return r;
+    }
 }
