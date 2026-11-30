@@ -226,7 +226,28 @@ public final class DeferredRuntime {
         PipelineManager.endGBufferFrame();
         boolean gb = frameGb;
         frameGb = false;
+        if (gb && VIEW != 0) readForView();
         look().worldEnd(c, gb);
+    }
+
+    /**
+     * Debug view only (production does not sample the G-buffer in NR-1): both images to SHADER_READ_ONLY in one pass
+     * break, so the api 4 draw that samples them inside the joined main pass finds them readable (Proctor D, 2026-11-29:
+     * sampled in COLOR_ATTACHMENT_OPTIMAL = VUID imageLayout errors). The next phase begin transitions them back.
+     */
+    private static void readForView() {
+        GBufferTargets t = targets;
+        if (t == null || t.opaque() == null) return;
+        net.vulkanmod.vulkan.texture.VulkanImage.endPassRunResume(() -> {
+            try (org.lwjgl.system.MemoryStack st = org.lwjgl.system.MemoryStack.stackPush()) {
+                var cb = Renderer.getCommandBuffer();
+                for (VulkanImage img : new VulkanImage[]{t.opaque(), t.translucent()})
+                    if (img != null && img.getCurrentLayout() != org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED)
+                        VulkanImage.transitionLayout(st, cb, img, img.getCurrentLayout(), org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, org.lwjgl.vulkan.VK10.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT);
+            }
+        });
     }
 
     private static DefaultMainPass mainPass() {
