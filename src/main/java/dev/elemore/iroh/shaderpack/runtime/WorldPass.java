@@ -110,6 +110,7 @@ public final class WorldPass {
         perDraw.put("blockEntityId", new double[]{-1});
         perDraw.put("currentRenderedItemId", new double[]{-1});
         perDraw.put("entityColor", new double[4]);
+        perDraw.put("moon", new double[1]); // IRIS-2: 1 while the moon texture is bound (sky_textured -> MOON stage)
     }
 
     public FrameExecutor executor() {

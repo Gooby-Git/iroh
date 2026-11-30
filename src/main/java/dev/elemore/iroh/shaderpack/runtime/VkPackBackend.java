@@ -552,7 +552,8 @@ public abstract class VkPackBackend implements GpuBackend {
 
     static int descType(String kind) {
         return switch (kind) {
-            case "UNIFORM_BUFFER" -> VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            // IRIS-2: dynamic, so one descriptor set pair serves every batch of a geometry pass (per-batch dynamic offset)
+            case "UNIFORM_BUFFER" -> VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
             case "STORAGE_IMAGE" -> VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             case "STORAGE_BUFFER" -> VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             default -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1036,13 +1037,16 @@ public abstract class VkPackBackend implements GpuBackend {
     protected long sampler(String kind) {
         return samplers.computeIfAbsent(kind, k -> {
             try (MemoryStack s = stackPush()) {
-                boolean linear = k.equals("LINEAR") || k.equals("LINEAR_NOMIP") || k.equals("COMPARE");
-                boolean mips = k.equals("LINEAR"); // only a pass's own mipmapped targets read other levels
+                // IRIS-2: "REPEAT_<kind>" wraps (Iris: noise texture, PNG custom textures without mcmeta clamp)
+                boolean repeat = k.startsWith("REPEAT_");
+                String b = repeat ? k.substring(7) : k;
+                boolean linear = b.equals("LINEAR") || b.equals("LINEAR_NOMIP") || b.equals("COMPARE");
+                boolean mips = b.equals("LINEAR"); // only a pass's own mipmapped targets read other levels
+                int wrap = repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
                 VkSamplerCreateInfo ci = VkSamplerCreateInfo.calloc(s).sType$Default()
                         .magFilter(linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST).minFilter(linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST)
                         .mipmapMode(linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST)
-                        .addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).addressModeV(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                        .addressModeW(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).maxLod(mips ? VK_LOD_CLAMP_NONE : 0f)
+                        .addressModeU(wrap).addressModeV(wrap).addressModeW(wrap).maxLod(mips ? VK_LOD_CLAMP_NONE : 0f)
                         .compareEnable(k.equals("COMPARE")).compareOp(VK_COMPARE_OP_LESS_OR_EQUAL);
                 LongBuffer lb = s.mallocLong(1);
                 check(vkCreateSampler(device(), ci, null, lb), "sampler");
@@ -1077,6 +1081,12 @@ public abstract class VkPackBackend implements GpuBackend {
         }
         if (uboChunk >= chunks.size())
             chunks.add(hostBuffer(Math.max(UBO_CHUNK, size), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
+        else if (uboCursor == 0 && chunks.get(uboChunk).size() < size) {
+            // IRIS-2: a shared geometry block (many batches) can outgrow a reused chunk: replace it with a big enough one
+            // (this slot's previous frame has completed, so nothing reads the old chunk)
+            freeHostBufferAfterFrame(chunks.get(uboChunk));
+            chunks.set(uboChunk, hostBuffer(Math.max(UBO_CHUNK, size), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
+        }
         long[] r = {uboChunk, uboCursor};
         uboCursor += size;
         return r;
@@ -1091,6 +1101,30 @@ public abstract class VkPackBackend implements GpuBackend {
     }
 
     private long[] sets(Pipe p, Map<Integer, Bind> set0, Map<Integer, Bind> set1, byte[] ubo) {
+        long[] at = uboAlloc(Math.max(16, ubo.length));
+        HostBuf u = uboChunks.get(uboSlot).get((int) at[0]);
+        u.mapped().put((int) at[1], ubo);
+        return sets(p, set0, set1, u.buffer(), at[1], Math.max(16, ubo.length));
+    }
+
+    /**
+     * IRIS-2: one set pair for many uniform blocks: the blocks are packed {@code stride} apart from one ring offset and
+     * each batch binds the pair with dynamic offset {@code i * stride}. Returns {set0, set1, stride}.
+     */
+    private long[] setsShared(Pipe p, Map<Integer, Bind> set0, Map<Integer, Bind> set1, List<GeoBatch> batches) {
+        int max = 16;
+        for (GeoBatch b : batches)
+            max = Math.max(max, b.uniforms().length);
+        int stride = (max + UBO_ALIGN - 1) / UBO_ALIGN * UBO_ALIGN;
+        long[] at = uboAlloc(stride * Math.max(1, batches.size()));
+        HostBuf u = uboChunks.get(uboSlot).get((int) at[0]);
+        for (int i = 0; i < batches.size(); i++)
+            u.mapped().put((int) at[1] + i * stride, batches.get(i).uniforms());
+        long[] ds = sets(p, set0, set1, u.buffer(), at[1], max);
+        return new long[]{ds[0], ds[1], stride};
+    }
+
+    private long[] sets(Pipe p, Map<Integer, Bind> set0, Map<Integer, Bind> set1, long uboBuffer, long uboOffset, long uboRange) {
         try (MemoryStack s = stackPush()) {
             LongBuffer lb = s.mallocLong(2);
             int r = vkAllocateDescriptorSets(device(), VkDescriptorSetAllocateInfo.calloc(s).sType$Default().descriptorPool(descriptorPool())
@@ -1101,13 +1135,10 @@ public abstract class VkPackBackend implements GpuBackend {
                         .pSetLayouts(s.longs(p.set0(), p.set1())), lb);
             check(r, "descriptor sets");
             long s0 = lb.get(0), s1 = lb.get(1);
-            long[] at = uboAlloc(Math.max(16, ubo.length));
-            HostBuf u = uboChunks.get(uboSlot).get((int) at[0]);
-            u.mapped().put((int) at[1], ubo);
             int count = 1 + set0.size() + set1.size();
             VkWriteDescriptorSet.Buffer w = VkWriteDescriptorSet.calloc(count, s);
-            w.get(0).sType$Default().dstSet(s0).dstBinding(0).descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-                    .pBufferInfo(VkDescriptorBufferInfo.calloc(1, s).buffer(u.buffer()).offset(at[1]).range(Math.max(16, ubo.length))).descriptorCount(1);
+            w.get(0).sType$Default().dstSet(s0).dstBinding(0).descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
+                    .pBufferInfo(VkDescriptorBufferInfo.calloc(1, s).buffer(uboBuffer).offset(uboOffset).range(uboRange)).descriptorCount(1);
             int i = 1;
             for (int set = 0; set < 2; set++)
                 for (Map.Entry<Integer, Bind> e : (set == 0 ? set0 : set1).entrySet()) {
@@ -1195,7 +1226,7 @@ public abstract class VkPackBackend implements GpuBackend {
             sc.get(0).extent().set(Math.min(v[2], aw), Math.min(v[3], ah));
             vkCmdSetScissor(cmd(), 0, sc);
             vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.pipeline());
-            vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, s.longs(ds[0], ds[1]), null);
+            vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, s.longs(ds[0], ds[1]), s.ints(0));
             vkCmdBindVertexBuffers(cmd(), 0, s.longs(quad.buffer()), s.longs(0));
             vkCmdDraw(cmd(), 4, 1, 0, 0);
             vkCmdEndRenderPass(cmd());
@@ -1247,9 +1278,8 @@ public abstract class VkPackBackend implements GpuBackend {
         int maxQuads = 1;
         for (GeoBatch gb : d.batches())
             maxQuads = Math.max(maxQuads, gb.quads());
-        long[][] ds = new long[d.batches().size()][];
-        for (int i = 0; i < ds.length; i++)
-            ds[i] = sets(p, d.set0(), d.set1(), d.batches().get(i).uniforms());
+        long[] ds = setsShared(p, d.set0(), d.set1(), d.batches()); // IRIS-2: one set pair, a dynamic offset per batch
+        int nb = d.batches().size();
         long ib = quadIndices(maxQuads);
         try (MemoryStack s = stackPush()) {
             int n = d.colour().length;
@@ -1281,14 +1311,17 @@ public abstract class VkPackBackend implements GpuBackend {
             vkCmdSetScissor(cmd(), 0, sc);
             vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.pipeline());
             boolean boundQuadIndex = false;
-            for (int i = 0; i < ds.length; i++) {
+            LongBuffer pair = s.longs(ds[0], ds[1]);
+            java.nio.IntBuffer dyn = s.mallocInt(1);
+            for (int i = 0; i < nb; i++) {
                 GeoBatch gb = d.batches().get(i);
+                dyn.put(0, (int) (i * ds[2]));
                 PackFrameInputs.Indirect ind = gb.indirect();
                 if (ind != null) {
                     // Iroh's own section buffers and the indirect commands it wrote (P3-6)
                     if (ind.drawCount() <= 0)
                         continue;
-                    vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, s.longs(ds[i][0], ds[i][1]), null);
+                    vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, pair, dyn);
                     if (ind.vertexBuffer() != 0) // VL-9: 0 = vertex pulling (LOD lists), no vertex buffer
                         vkCmdBindVertexBuffers(cmd(), 0, s.longs(ind.vertexBuffer()), s.longs(0));
                     vkCmdBindIndexBuffer(cmd(), ind.indexBuffer(), 0, ind.indexType());
@@ -1306,7 +1339,7 @@ public abstract class VkPackBackend implements GpuBackend {
                     vkCmdBindIndexBuffer(cmd(), ib, 0, VK_INDEX_TYPE_UINT32);
                     boundQuadIndex = true;
                 }
-                vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, s.longs(ds[i][0], ds[i][1]), null);
+                vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, pair, dyn);
                 if (zeroVertex == null)
                 {
                     zeroVertex = hostBuffer(64, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -1371,7 +1404,7 @@ public abstract class VkPackBackend implements GpuBackend {
         long[] ds = sets(p, set0, set1, uniforms);
         try (MemoryStack s = stackPush()) {
             vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.pipeline());
-            vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, s.longs(ds[0], ds[1]), null);
+            vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, s.longs(ds[0], ds[1]), s.ints(0));
             if (zeroVertex == null) {
                 zeroVertex = hostBuffer(64, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
                 zeroVertex.mapped().put(0, new byte[64]);
@@ -1394,7 +1427,7 @@ public abstract class VkPackBackend implements GpuBackend {
         long[] ds = sets(p, d.set0(), d.set1(), d.uniforms());
         try (MemoryStack s = stackPush()) {
             vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline());
-            vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, p.layout(), 0, s.longs(ds[0], ds[1]), null);
+            vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, p.layout(), 0, s.longs(ds[0], ds[1]), s.ints(0));
             vkCmdDispatch(cmd(), d.groups()[0], d.groups()[1], d.groups()[2]);
         }
     }

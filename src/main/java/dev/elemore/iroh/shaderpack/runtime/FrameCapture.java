@@ -40,7 +40,8 @@ import java.util.TreeMap;
  */
 public final class FrameCapture implements PackFrameInputs {
 
-    public static final long MAX_BYTES = 512L << 20;
+    /** IRIS-2: -Diroh.pack.captureMaxMiB raises the bound (Complementary with coloured light: ~650 MiB at 960x540, volumes included) */
+    public static final long MAX_BYTES = Math.max(64L, Math.min(2048L, Long.getLong("iroh.pack.captureMaxMiB", 512L))) << 20;
 
     public final String pack, folder, source, note;
     private final int width, height;

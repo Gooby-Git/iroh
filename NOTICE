@@ -35,6 +35,11 @@ Iris (LGPL-3.0-only), https://github.com/IrisShaders/Iris (reference clone refer
   (shaderpack/IrisDefines, parsing/BiomeCategories, mixin/MixinBiomes). Behaviour also matched without copying code:
   the alpha test rule (pipeline/transform/transformer/CommonTransformer, pipeline/programs/ShaderKey) in PackGlsl and
   FrameExecutor, SSBO creation (gl/buffer/ShaderStorageBuffer*) in VkPackBackend.
+  IRIS-2 adapted src/main/java/dev/elemore/iroh/shaderpack/runtime/IrisShadowMatrices.java (shadows/ShadowMatrices,
+  shadows/ShadowRenderer.getShadowAngle, uniforms/CelestialUniforms.isDay, shaderpack/properties/PackShadowDirectives
+  defaults). Behaviour matched without copying code: custom texture filtering and wrap (shaderpack/ShaderPack.readTexture,
+  targets/backed/NativeImageBackedCustomTexture, NoiseTexture) and the renderStage ordinals (pipeline/WorldRenderingPhase)
+  in FrameExecutor and VkPackBackend.
 
 NVIDIA NRD v4.18.0 (NVIDIA RTX SDKs licence, proprietary): only built locally on request (iroh-native/build-nrd.sh) and never bundled in
   this repository or the default jar. See THIRD_PARTY.md for what a redistributor of the built component must add. No NVIDIA source is

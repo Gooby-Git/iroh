@@ -1101,6 +1101,12 @@ public class WorldRenderer {
      */
     public void collectPackTerrain(java.util.List<dev.elemore.iroh.shaderpack.runtime.PackFrameInputs.Geometry> out,
                                    double camX, double camY, double camZ, double[] shadowView, double shadowDistance) {
+        collectPackTerrain(out, camX, camY, camZ, shadowView, null, shadowDistance);
+    }
+
+    /** IRIS-2: {@code shadowProj} (ortho, may be null = P3-6's 0.05..256 slab) gives the shadow depth range to cull by */
+    public void collectPackTerrain(java.util.List<dev.elemore.iroh.shaderpack.runtime.PackFrameInputs.Geometry> out,
+                                   double camX, double camY, double camZ, double[] shadowView, double[] shadowProj, double shadowDistance) {
         if (this.sectionGraph == null || this.indirectBuffers == null)
             return;
         IndirectBuffer ib = this.indirectBuffers[Renderer.getCurrentFrame()];
@@ -1137,6 +1143,13 @@ public class WorldRenderer {
             Arrays.fill(packShadowCount, 0);
             packShadowSections = 0;
             double lim = shadowDistance + 13.9; // section half-diagonal
+            // view-space depth slab of the shadow ortho projection (GL clip z -1..1): Iris' camera spans -156..100.05
+            double zLo = -256, zHi = 0;
+            if (shadowProj != null && shadowProj[10] != 0) {
+                double a = (-1 - shadowProj[14]) / shadowProj[10], b = (1 - shadowProj[14]) / shadowProj[10];
+                zLo = Math.min(a, b);
+                zHi = Math.max(a, b);
+            }
             for (RenderSection s : this.sectionGrid.sections) {
                 ChunkArea a = s == null ? null : s.getChunkArea();
                 if (a == null || a.index >= areas)
@@ -1145,7 +1158,7 @@ public class WorldRenderer {
                 double vx = shadowView[0] * cx + shadowView[4] * cy + shadowView[8] * cz + shadowView[12];
                 double vy = shadowView[1] * cx + shadowView[5] * cy + shadowView[9] * cz + shadowView[13];
                 double vz = shadowView[2] * cx + shadowView[6] * cy + shadowView[10] * cz + shadowView[14];
-                if (Math.abs(vx) > lim || Math.abs(vy) > lim || vz > 13.9 || vz < -256 - 13.9)
+                if (Math.abs(vx) > lim || Math.abs(vy) > lim || vz > zHi + 13.9 || vz < zLo - 13.9)
                     continue;
                 int c = packShadowCount[a.index];
                 if (c < 512) {

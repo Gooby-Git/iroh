@@ -114,6 +114,42 @@ public final class PackUiTest {
         sw.update(1, 0.016);
         double down = sw.update(0, 20.0); // dryness half-life 200 ticks = 20 s
         check("iris1: SmoothedFloat half-life (x0.1 s per tick) up and down", Math.abs(half - 0.5) < 1e-6 && Math.abs(down - 0.5) < 1e-6);
+        // IRIS-2: renderStage values are the MC_RENDER_STAGE_* macros (Iris WorldRenderingPhase ordinals), shadow keeps terrain
+        java.util.Map<String, String> mac = dev.elemore.iroh.shaderpack.StandardMacros.of(dev.elemore.iroh.shaderpack.StandardMacros.Env.defaults());
+        java.util.function.ToIntFunction<String> st = c -> dev.elemore.iroh.shaderpack.runtime.FrameExecutor.renderStage(c, c.startsWith("shadow"));
+        check("iris2: renderStage = MC_RENDER_STAGE_* macro (terrain, shadow terrain, water, sky, hand, weather)",
+                st.applyAsInt("terrain_solid") == Integer.parseInt(mac.get("MC_RENDER_STAGE_TERRAIN_SOLID"))
+                        && st.applyAsInt("shadow:terrain_solid") == 8 && mac.get("MC_RENDER_STAGE_TERRAIN_SOLID").equals("8")
+                        && st.applyAsInt("shadow:terrain_cutout_mipped") == Integer.parseInt(mac.get("MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED"))
+                        && st.applyAsInt("shadow_terrain_cutout") == Integer.parseInt(mac.get("MC_RENDER_STAGE_TERRAIN_CUTOUT"))
+                        && st.applyAsInt("shadow:terrain_translucent") == Integer.parseInt(mac.get("MC_RENDER_STAGE_TERRAIN_TRANSLUCENT"))
+                        && st.applyAsInt("terrain_translucent") == 17
+                        && st.applyAsInt("sky_basic") == Integer.parseInt(mac.get("MC_RENDER_STAGE_SKY"))
+                        && st.applyAsInt("sky_textured") == Integer.parseInt(mac.get("MC_RENDER_STAGE_SUN"))
+                        && st.applyAsInt("hand_solid") == Integer.parseInt(mac.get("MC_RENDER_STAGE_HAND_SOLID"))
+                        && st.applyAsInt("weather") == Integer.parseInt(mac.get("MC_RENDER_STAGE_RAIN_SNOW"))
+                        && st.applyAsInt("lod_vista") == 0);
+        // IRIS-2 (IRIS-5 scope): Iris ShadowMatrices port; expected values = Iris' own ShadowMatrices.Tests (hpl 32, 0.05..256)
+        double[] o32 = dev.elemore.iroh.shaderpack.runtime.IrisShadowMatrices.ortho(32, 0.05, 256);
+        check("iris2: Iris shadow ortho (hpl 32, near 0.05, far 256) = Iris test matrix",
+                Math.abs(o32[0] - 0.03125) < 1e-7 && Math.abs(o32[5] - 0.03125) < 1e-7 && Math.abs(o32[10] + 0.007814026437699795) < 1e-7
+                        && Math.abs(o32[14] + 1.000390648841858) < 1e-6 && o32[15] == 1);
+        // noon (shadowAngle 0.25 -> skyAngle 0), no tilt: view = Rx(90) * T(snap); world up maps to view +z (towards the light)
+        double[] mvNoon = dev.elemore.iroh.shaderpack.runtime.IrisShadowMatrices.modelView(0.25, 0, 2, 10.5, 70.25, -3.5);
+        double[] l = dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.lightDir(mvNoon);
+        // snap: Java float % keeps the dividend's sign: 10.5 % 2 = 0.5, 70.25 % 2 = 0.25, -3.5 % 2 = -1.5; minus 1
+        double[] p0 = dev.elemore.iroh.shaderpack.runtime.Mat.mul(mvNoon, new double[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+        check("iris2: Iris shadow model-view at noon looks down, grid snap with float % (-0.5, -0.75, -2.5)",
+                Math.abs(l[0]) < 1e-9 && Math.abs(l[1] - 1) < 1e-9 && Math.abs(l[2]) < 1e-9
+                        && Math.abs(p0[12] + 0.5) < 1e-6 && Math.abs(p0[13] - 2.5) < 1e-6 && Math.abs(p0[14] + 0.75) < 1e-6);
+        check("iris2: Iris isDay / shadowAngle (sunAngle 0.5 is day, 0.7 casts the moon at 0.2)",
+                dev.elemore.iroh.shaderpack.runtime.IrisShadowMatrices.isDay(0.5)
+                        && Math.abs(dev.elemore.iroh.shaderpack.runtime.IrisShadowMatrices.shadowAngle(0.7) - 0.2) < 1e-9);
+        dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.allFacings = true;
+        int allMask = dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.lightFacingMask(new double[]{0, 1, 0});
+        dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.allFacings = false;
+        check("iris2: voxelising shadow pass draws every facing bucket",
+                allMask == 0x7f && dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.lightFacingMask(new double[]{0, 1, 0}) != 0x7f);
         check("iris1: fixed SSBO size", dev.elemore.iroh.shaderpack.runtime.FrameExecutor.ssboBytes(fixed, 1920, 1080) == 202899456L);
         check("iris1: relative SSBO size (int)(w*sx)*(int)(h*sy)*bytes",
                 dev.elemore.iroh.shaderpack.runtime.FrameExecutor.ssboBytes(rel, 1921, 1081) == 960L * 270L * 16L);

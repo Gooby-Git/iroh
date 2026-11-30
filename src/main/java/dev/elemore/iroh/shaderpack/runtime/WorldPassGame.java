@@ -114,5 +114,22 @@ final class WorldPassGame implements WorldPass.Host, WorldPass.DrawSource {
         double[] c = out.get("entityColor");
         for (int i = 0; i < 4; i++)
             c[i] = DrawIds.entityColor[i];
+        double[] moon = out.get("moon");
+        if (moon != null)
+            moon[0] = isMoon(VTextureSelector.getBoundTexture(0)) ? 1 : 0;
+    }
+
+    private static final net.minecraft.resources.ResourceLocation MOON =
+            net.minecraft.resources.ResourceLocation.withDefaultNamespace("textures/environment/moon_phases.png");
+
+    /** IRIS-2: the bound texture is vanilla's moon (Iris draws it with renderStage MOON, the sun with SUN) */
+    private static boolean isMoon(Object bound) {
+        if (bound == null)
+            return false;
+        var t = net.minecraft.client.Minecraft.getInstance().getTextureManager().getTexture(MOON, null);
+        if (t == null)
+            return false;
+        var g = net.vulkanmod.gl.VkGlTexture.getTexture(t.getId());
+        return g != null && g.getVulkanImage() == bound;
     }
 }
