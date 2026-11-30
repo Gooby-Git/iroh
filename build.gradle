@@ -452,6 +452,17 @@ jvmArgs '-ea'
 workingDir = projectDir
 }
 
+// FWA-8: block-animation pack compat: default blacklist, class-first / name-second classification, enhancedblockentities and immersive winds decisions, bytecode facts. ./gradlew animCompatTest ; last line "# animcompat PASS n/n".
+tasks.register('animCompatTest', JavaExec) {
+group = 'verification'
+description = 'Block-animation pack compat: blacklist, modded-block classification, ebe / immersive winds decisions (headless)'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimCompatTest'
+jvmArgs '-ea'
+workingDir = projectDir
+}
+
 // FWA-2: pose maths and curves of door / trapdoor / gate / lever / button / repeater. ./gradlew animPoseTest ; last line "# animpose PASS n/n".
 tasks.register('animPoseTest', JavaExec) {
 group = 'verification'

@@ -105,7 +105,7 @@ public class AnimBerHookTest {
         check(!BerGate.decide(false, true, false, false, true), "gate: master switch off -> vanilla");
         check(!BerGate.decide(true, false, false, false, true), "gate: feature off -> vanilla");
         check(!BerGate.decide(true, true, true, false, true), "gate: stock fwa mod loaded -> vanilla");
-        check(!BerGate.decide(true, true, false, true, true), "gate: enhancedblockentities loaded -> chest/shulker/bell hooks skipped");
+        check(!BerGate.decide(true, true, false, true, true), "gate: enhancedblockentities loaded and bypassing -> hook skipped");
         check(BerGate.decide(true, true, false, true, false), "gate: enhancedblockentities does not affect the lectern hook");
         check(BerGate.decide(true, true, false, false, true), "gate: everything on, nothing in the way -> active");
 

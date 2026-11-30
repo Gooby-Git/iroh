@@ -1,6 +1,8 @@
 package dev.elemore.iroh.anim.ber;
 
+import dev.elemore.iroh.anim.AnimCompat;
 import dev.elemore.iroh.anim.AnimEasing;
+import dev.elemore.iroh.anim.AnimKind;
 import dev.elemore.iroh.anim.AnimRuntime;
 import dev.elemore.iroh.config.IrohOptions;
 import net.fabricmc.loader.api.FabricLoader;
@@ -8,7 +10,7 @@ import net.vulkanmod.config.Config;
 
 /**
  * FWA-5: the gate and the shared state of the block-entity-renderer hooks. Each hook asks its feature first; off (setting,
- * master switch, stock fwa mod present, or enhancedblockentities baking the entity into the mesh) means the hook returns
+ * master switch, stock fwa mod present, or enhancedblockentities drawing the entity itself, see {@link AnimCompat#ebeBypasses}) means the hook returns
  * the vanilla value untouched. Nothing here allocates per call.
  */
 public final class BerGate {
@@ -29,15 +31,15 @@ public final class BerGate {
         if (!ebeChecked) {
             ebeChecked = true;
             try { ebeLoaded = FabricLoader.getInstance().isModLoaded(EBE_ID); } catch (Throwable t) { ebeLoaded = false; }
-            if (ebeLoaded) IrohOptions.LOGGER.info("enhancedblockentities is installed: it draws chests, shulker boxes and bells from the chunk mesh, so Iroh's chest, shulker and bell animations stay off (the lectern book still animates).");
+            if (ebeLoaded) IrohOptions.LOGGER.info("enhancedblockentities is installed: it draws shulker lids and bells from its own override, so Iroh's shulker and bell animations stay off; chest lids still ease (it reads them through ChestLidController) and the lectern book still animates.");
         }
         return ebeLoaded;
     }
 
-    public static boolean chest() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animChest, AnimRuntime.fwaLoaded(), ebe(), true); }
-    public static boolean shulker() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animShulker, AnimRuntime.fwaLoaded(), ebe(), true); }
-    public static boolean bell() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animBell, AnimRuntime.fwaLoaded(), ebe(), true); }
-    public static boolean lectern() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animLectern, AnimRuntime.fwaLoaded(), ebe(), false); }
+    public static boolean chest() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animChest, AnimRuntime.fwaLoaded(), ebe(), AnimCompat.ebeBypasses(AnimKind.CHEST)); }
+    public static boolean shulker() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animShulker, AnimRuntime.fwaLoaded(), ebe(), AnimCompat.ebeBypasses(AnimKind.SHULKER)); }
+    public static boolean bell() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animBell, AnimRuntime.fwaLoaded(), ebe(), AnimCompat.ebeBypasses(AnimKind.BELL)); }
+    public static boolean lectern() { Config c = IrohOptions.config(); return decide(c.animEnabled, c.animLectern, AnimRuntime.fwaLoaded(), ebe(), AnimCompat.ebeBypasses(AnimKind.LECTERN)); }
 
     public static int speed() { return IrohOptions.config().animSpeed; }
 
