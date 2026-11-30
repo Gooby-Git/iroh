@@ -157,13 +157,15 @@ final class PackRuntimeImpl {
             return false;
         try {
             loaded = f.join();
-            PackStartup.blockIds = PackIdMaps.of(loaded.data()).blockMap();
+            PackIdMaps idMaps = PackIdMaps.of(loaded.data());
+            PackStartup.blockIds = idMaps;
+            DrawIds.entityIds = idMaps::entity; // IRIS-4b: was never installed (entityId -1 for every entity)
             cloudsOff = "off".equalsIgnoreCase(String.valueOf(loaded.data().flag("clouds")).trim());
             if (cloudsReg == null) // IRIS-1: Iris skips vanilla clouds under clouds=off (the pack draws its own)
                 cloudsReg = dev.elemore.iroh.api.IrohSky.setCloudsSuppressed(l -> cloudsOff && PackRuntime.active());
             if (PackStartup.FULL) {
                 // sections meshed before the ids existed carry mc_Entity -1: mesh everything again once
-                log("block ids loaded (" + PackStartup.blockIds.size() + "): rebuilding sections");
+                log("block ids loaded (" + idMaps.size("block") + "): rebuilding sections");
                 Minecraft.getInstance().execute(() -> Minecraft.getInstance().levelRenderer.allChanged());
             }
             return true;

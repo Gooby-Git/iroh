@@ -63,26 +63,31 @@ public final class PackStartup {
     }
 
     /**
-     * mc_Entity.x per block for the mesher: filled when the pack has loaded (PackRuntimeImpl), -1 before that
-     * (sections meshed before the load are rebuilt once the ids exist). Keyed by registry id string.
+     * mc_Entity.x per block STATE for the mesher: the pack's id maps once the pack has loaded (PackRuntimeImpl), null
+     * before that (sections meshed before the load carry -1 and are rebuilt once the ids exist). IRIS-4b: keyed by
+     * block state with Iris' property filters (PackIdMaps.block(name, prop)); was by registry name only.
      */
-    public static volatile Map<String, Integer> blockIds = Map.of();
+    public static volatile PackIdMaps blockIds;
     private static final Map<Object, Integer> CACHE = new ConcurrentHashMap<>();
-    private static volatile Map<String, Integer> cacheFor = Map.of();
+    private static volatile PackIdMaps cacheFor;
 
-    /** block id for a Block object (cached; {@code name} supplies the registry id on a miss) */
-    public static int blockId(Object block, java.util.function.Supplier<String> name) {
-        Map<String, Integer> ids = blockIds;
-        if (ids.isEmpty())
+    /**
+     * block id for a block state object (cached per state; {@code name} supplies the registry id and {@code prop} a
+     * property's value by name, null when the block has none, on a miss). MC-side callers use PackBlockStates.id.
+     */
+    public static int blockId(Object state, java.util.function.Supplier<String> name,
+                              java.util.function.Function<String, String> prop) {
+        PackIdMaps ids = blockIds;
+        if (ids == null)
             return -1;
         if (cacheFor != ids) {
             CACHE.clear();
             cacheFor = ids;
         }
-        Integer v = CACHE.get(block);
+        Integer v = CACHE.get(state);
         if (v == null) {
-            v = ids.getOrDefault(name.get(), -1);
-            CACHE.put(block, v);
+            v = ids.block(name.get(), prop);
+            CACHE.put(state, v);
         }
         return v;
     }

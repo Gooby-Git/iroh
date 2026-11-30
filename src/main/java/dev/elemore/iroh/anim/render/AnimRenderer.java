@@ -142,7 +142,7 @@ public final class AnimRenderer {
             if (parts.set(plan.kind(), plan.from(), plan.to())) {
                 if (capture == null)
                     capture = new AnimCapture();
-                AnimQuads nq = capture.capture(level, state, pos, blockId(state.getBlock()));
+                AnimQuads nq = capture.capture(level, state, pos, dev.elemore.iroh.shaderpack.runtime.PackBlockStates.id(state));
                 // FWA-4: parts that only the old model has (a book leaving a shelf, flames going out) come from its capture
                 AnimQuads oq = nq != null && parts.usesOld() ? capture.capture(level, stateOf(plan.from()), pos, nq.blockId) : null;
                 quads = nq == null ? null : parts.assemble(nq, oq);
@@ -164,10 +164,6 @@ public final class AnimRenderer {
         o.start(pos.getX(), pos.getY(), pos.getZ(), quads, parts, plan.durationTicks(), easing, now());
         live = o.live();
         watching = o.waiting > 0;
-    }
-
-    private static int blockId(Block b) {
-        return dev.elemore.iroh.shaderpack.runtime.PackStartup.blockId(b, () -> BuiltInRegistries.BLOCK.getKey(b).toString());
     }
 
     /** End of WorldRenderer.setupRenderer, only while {@link #live}. */

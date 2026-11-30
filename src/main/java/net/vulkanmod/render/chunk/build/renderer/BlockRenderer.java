@@ -194,9 +194,7 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         c.normal[1] = n.getY();
         c.normal[2] = n.getZ();
         c.emission = this.blockState.getLightEmission();
-        final net.minecraft.world.level.block.Block block = this.blockState.getBlock();
-        c.blockId = dev.elemore.iroh.shaderpack.runtime.PackStartup.blockId(block,
-                () -> net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).toString());
+        c.blockId = dev.elemore.iroh.shaderpack.runtime.PackBlockStates.id(this.blockState); // IRIS-4b: per state
         c.renderType = target.ordinal();
     }
 

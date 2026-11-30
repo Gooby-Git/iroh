@@ -212,6 +212,44 @@ public final class PackUiTest {
                 dev.elemore.iroh.shaderpack.runtime.FrameExecutor.ssboBytes(rel, 1921, 1081) == 960L * 270L * 16L);
     }
 
+    /** IRIS-4b: block.properties state filters as Iris (first entry in FILE order whose filters match the state) */
+    static void iris4b() {
+        String props = "block.20=grass_block:snowy=true\n"
+                + "block.10=grass_block stone\n"
+                + "#if MC_VERSION >= 11300\n"
+                + "block.10636=redstone_lamp:lit=false\n"
+                + "block.10640=redstone_lamp:lit=true\n"
+                + "#else\n"
+                + "block.10636=redstone_lamp\n"
+                + "block.10640=lit_redstone_lamp\n"
+                + "#endif\n"
+                + "block.10644=repeater:powered=true comparator:mode=compare:powered=true minecraft:candle:lit=true:candles=4\n"
+                + "block.10645=repeater:powered=false comparator:mode=compare:powered=false\n"
+                + "block.30=lantern:hanging=false:bogus=x\n";
+        var src = dev.elemore.iroh.shaderpack.PackSource.of("iris4b", java.util.Map.of("block.properties", props));
+        var maps = dev.elemore.iroh.shaderpack.IdMaps.read(src, "", java.util.Map.of("MC_VERSION", "12101"));
+        var json = com.google.gson.JsonParser.parseString(dev.elemore.iroh.shaderpack.Json.write(maps)).getAsJsonObject();
+        var ids = dev.elemore.iroh.shaderpack.runtime.PackIdMaps.ofIdMaps(json);
+        java.util.function.BiFunction<String, java.util.Map<String, String>, Integer> st = (n, m) -> ids.block(n, m::get);
+        check("iris4b: lit redstone lamp -> 10640, unlit -> 10636 (was 10636 for both: no emission, solid voxel)",
+                st.apply("minecraft:redstone_lamp", java.util.Map.of("lit", "true")) == 10640
+                        && st.apply("minecraft:redstone_lamp", java.util.Map.of("lit", "false")) == 10636);
+        check("iris4b: a state under two ids gets the FIRST in file order (snowy grass 20, plain grass 10)",
+                st.apply("minecraft:grass_block", java.util.Map.of("snowy", "true")) == 20
+                        && st.apply("minecraft:grass_block", java.util.Map.of("snowy", "false")) == 10
+                        && st.apply("minecraft:stone", java.util.Map.of()) == 10);
+        check("iris4b: several filters must all match (comparator mode+powered, candle lit+candles)",
+                st.apply("minecraft:comparator", java.util.Map.of("mode", "compare", "powered", "true", "facing", "north")) == 10644
+                        && st.apply("minecraft:comparator", java.util.Map.of("mode", "compare", "powered", "false")) == 10645
+                        && st.apply("minecraft:comparator", java.util.Map.of("mode", "subtract", "powered", "true")) == -1
+                        && st.apply("minecraft:candle", java.util.Map.of("lit", "true", "candles", "4")) == 10644
+                        && st.apply("minecraft:candle", java.util.Map.of("lit", "true", "candles", "3")) == -1);
+        check("iris4b: a filter on a property the block lacks is ignored (Iris); unlisted block -> -1",
+                st.apply("minecraft:lantern", java.util.Map.of("hanging", "false")) == 30
+                        && st.apply("minecraft:lantern", java.util.Map.of("hanging", "true")) == -1
+                        && st.apply("minecraft:dirt", java.util.Map.of()) == -1);
+    }
+
     static String alphaGlsl(String fsh, boolean hook) {
         dev.elemore.iroh.shaderpack.PackGlsl.Unit u = dev.elemore.iroh.shaderpack.PackGlsl.analyze(dev.elemore.iroh.shaderpack.PackGlsl.Stage.FRAGMENT, fsh);
         u.alphaTestHook = hook;
@@ -232,6 +270,7 @@ public final class PackUiTest {
         optionsModel(packs);
         zoo();
         irisStartup();
+        iris4b();
         System.out.println("# packui " + (fails.isEmpty() ? "PASS" : "FAIL") + " " + pass + "/" + total);
         for (String f : fails) System.out.println("FAILED: " + f);
         System.exit(fails.isEmpty() ? 0 : 1);

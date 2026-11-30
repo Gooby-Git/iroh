@@ -232,8 +232,7 @@ public final class IrisUniformSources {
             BlockPos bp = bh.getBlockPos();
             BlockState st = level.getBlockState(bp);
             if (!st.isAir() && level.getWorldBorder().isWithinBounds(bp)) {
-                var ids = DrawIds.blockIds;
-                selId = ids == null ? 0 : Math.max(0, ids.applyAsInt(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString()));
+                selId = Math.max(0, PackBlockStates.id(st)); // IRIS-4b: per state (DrawIds.blockIds was never set: always 0)
                 net.minecraft.world.phys.Vec3 c = bp.getCenter().subtract(mc.gameRenderer.getMainCamera().getPosition());
                 selPos = new double[]{c.x, c.y, c.z};
             }

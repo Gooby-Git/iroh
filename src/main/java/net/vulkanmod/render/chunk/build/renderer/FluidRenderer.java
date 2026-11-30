@@ -149,9 +149,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         c.normal[1] = n.y;
         c.normal[2] = n.z;
         c.emission = this.packState.getLightEmission();
-        final net.minecraft.world.level.block.Block block = this.packState.getBlock();
-        c.blockId = dev.elemore.iroh.shaderpack.runtime.PackStartup.blockId(block,
-                () -> net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).toString());
+        c.blockId = dev.elemore.iroh.shaderpack.runtime.PackBlockStates.id(this.packState); // IRIS-4b: per state
         c.renderType = net.vulkanmod.render.vertex.TerrainRenderType.TRANSLUCENT.ordinal();
     }
 

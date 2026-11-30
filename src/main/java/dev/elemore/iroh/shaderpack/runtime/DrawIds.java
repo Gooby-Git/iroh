@@ -25,8 +25,11 @@ public final class DrawIds {
         entityColor[0] = entityColor[1] = entityColor[2] = entityColor[3] = 0;
     }
 
-    /** id lookups installed when the pack loads (registry name -> pack id), null = none */
-    public static volatile java.util.function.ToIntFunction<String> entityIds, blockIds;
+    /**
+     * entity id lookup installed when the pack loads (registry name -> pack id), null = none. IRIS-4b: it was declared
+     * but never installed, so entityId was -1 for every entity in game; block ids go through PackBlockStates.
+     */
+    public static volatile java.util.function.ToIntFunction<String> entityIds;
 
     public static void entity(String registryName, boolean hurt) {
         var f = entityIds;
@@ -39,9 +42,9 @@ public final class DrawIds {
         }
     }
 
-    public static void blockEntity(String blockRegistryName) {
-        var f = blockIds;
-        blockEntityId = f == null ? -1 : f.applyAsInt(blockRegistryName);
+    /** the block entity's pack id (PackBlockStates.id of its block state) */
+    public static void blockEntity(int id) {
+        blockEntityId = id;
     }
 
     /** UNVERIFIED: check in G3b (Iris derives entityColor from the overlay texture: red 1, 0, 0 at 0.3) */

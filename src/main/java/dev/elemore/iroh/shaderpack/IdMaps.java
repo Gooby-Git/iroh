@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * Stage (ii), id maps: {@code block.properties}, {@code item.properties}, {@code entity.properties}, read with
@@ -19,7 +18,9 @@ public final class IdMaps implements Json.Dumpable {
 
     public static final class Map1 implements Json.Dumpable {
         public final String kind;
-        public final Map<Integer, List<Entry>> ids = new TreeMap<>();
+        /** IRIS-4b: file order of the ids (Iris' Int2ObjectLinkedOpenHashMap): a state listed under two ids gets the
+         *  FIRST id in the file (Iris putIfAbsent), so the order must survive the dump. Was a TreeMap (numeric order). */
+        public final Map<Integer, List<Entry>> ids = new LinkedHashMap<>();
         public final Map<String, List<String>> layers = new LinkedHashMap<>();
         public final List<String> conflicts = new ArrayList<>();
         public final List<String> notes = new ArrayList<>();

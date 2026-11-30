@@ -5,7 +5,6 @@ import dev.elemore.iroh.shaderpack.runtime.DrawIds;
 import dev.elemore.iroh.shaderpack.runtime.Substitution;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,7 +18,7 @@ public abstract class IrohBlockEntityIdsM {
             at = @At("HEAD"), require = 0)
     private void iroh$blockEntityIdHead(BlockEntity be, float partial, PoseStack poseStack, MultiBufferSource buffers, CallbackInfo ci) {
         if ((Substitution.HOOK & Substitution.WORLD) != 0)
-            DrawIds.blockEntity(BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).toString());
+            DrawIds.blockEntity(dev.elemore.iroh.shaderpack.runtime.PackBlockStates.id(be.getBlockState())); // IRIS-4b: per state
     }
 
     @Inject(method = "render(Lnet/minecraft/world/level/block/entity/BlockEntity;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V",
