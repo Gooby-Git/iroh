@@ -56,6 +56,14 @@ public interface PackLod {
 
         /** this frame's LOD values for {@link #frameUniforms}: camera, the pack's projections and real near / far */
         Frame frame(double[] camera, double[] projection, double[] previousProjection, double realNear, double realFar);
+
+        /**
+         * IRIS-3 (RQ-LODGAPS-a): the per-column fallback (LodColumns) is on: a pack's level choice may hand a column to
+         * another level. UNVERIFIED nuance: the renderer also turns it off while zoomed; packs follow the start-up switch.
+         */
+        default boolean fallback() {
+            return dev.elemore.iroh.lod.render.LodRenderer.FALLBACK;
+        }
     }
 
     final class Hub {
@@ -108,6 +116,9 @@ public interface PackLod {
         out.put("vistaLevelEnd", le);
         out.put("vistaLevelCount", new double[]{f.levelCount()});
         out.put("vistaBand", new double[]{f.band()});
+        out.put(dev.elemore.iroh.shaderpack.LodPull.LEVEL_END, le); // IRIS-3: dh_* fragment level choice (LodPull.applyFragment)
+        out.put(dev.elemore.iroh.shaderpack.LodPull.LEVEL_COUNT, new double[]{f.levelCount()});
+        out.put(dev.elemore.iroh.shaderpack.LodPull.BAND, new double[]{f.band()});
         out.put("vistaLoadedRadius", new double[]{f.loadedRadius()});
         out.put("vistaCamChunk", new double[]{f.camChunkX(), f.camChunkZ()});
         out.put("vistaRealRadius", new double[]{f.realRadius()});

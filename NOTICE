@@ -40,6 +40,12 @@ Iris (LGPL-3.0-only), https://github.com/IrisShaders/Iris (reference clone refer
   defaults). Behaviour matched without copying code: custom texture filtering and wrap (shaderpack/ShaderPack.readTexture,
   targets/backed/NativeImageBackedCustomTexture, NoiseTexture) and the renderStage ordinals (pipeline/WorldRenderingPhase)
   in FrameExecutor and VkPackBackend.
+  IRIS-3 extended IrisUniformSources.java with uniforms/IrisExclusiveUniforms (player health / hunger / air / armor,
+  camera and selection uniforms, world info), the CommonUniforms player flags, mixin/MixinLightTexture
+  (darknessLightFactor) and mixin/MixinLevelRenderer (cloudTime). Behaviour matched without copying code: the Sodium
+  terrain inputs (pipeline/transform/transformer/SodiumTransformer: gl_TextureMatrix[0] identity, true-uv
+  gl_MultiTexCoord0 and mc_midTexCoord) in PackGlsl and FrameExecutor, and the sky render phases
+  (pipeline/WorldRenderingPhase SKY / SUNSET / STARS / VOID) in WorldPass.
 
 Caustica (LGPL-3.0-or-later, per its LICENSE.md; the source file carries no header), https://github.com/ComfyFluffy/Caustica (reference clone reference/Caustica, commit 330acd2d),
   copyright 2026 ComfyFluffy and contributors. NR-4 adapted rt/material/RtLabPbr.java (the LabPBR 1.3 channel decode and the eight

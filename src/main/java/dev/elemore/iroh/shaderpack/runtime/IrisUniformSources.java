@@ -2,9 +2,12 @@
 // Copyright (c) the Iris contributors (IrisShaders/Iris)
 // Derived from Iris (LGPL-3.0-only), branch 1.21.1 commit 12ea3bf1: common/src/main/java/net/irisshaders/iris/uniforms/
 //   BiomeUniforms.java, CommonUniforms.java, IdMapUniforms.java, transforms/SmoothedFloat.java, parsing/BiomeCategories.java,
-//   mixin/MixinBiomes.java, shaderpack/IrisDefines.java, api/v0/item/IrisItemLightProvider.java.
+//   mixin/MixinBiomes.java, shaderpack/IrisDefines.java, api/v0/item/IrisItemLightProvider.java, IrisExclusiveUniforms.java,
+//   mixin/MixinLightTexture.java (darknessLightFactor), mixin/MixinLevelRenderer.java (cloudTime).
 // Modified by Iroh contributors (IRIS-1): the uniform providers re-shaped as plain functions over Minecraft's client state for
 // Iroh's uniform map (GameInputs); no GL or uniform-holder code; vanilla biome ids from the 1.21.1 registration order.
+// Modified by Iroh contributors (IRIS-3): player state / Iris-exclusive uniforms (playerState), darknessLightFactor computed
+// from LightTexture's formula instead of a mixin capture, cloudTime from the client tick count.
 package dev.elemore.iroh.shaderpack.runtime;
 
 import net.minecraft.client.Minecraft;
@@ -160,6 +163,83 @@ public final class IrisUniformSources {
         u.put("darknessFactor", new double[]{dark});
         held(u, player, InteractionHand.MAIN_HAND, "", itemIds);
         held(u, player, InteractionHand.OFF_HAND, "2", itemIds);
+        playerState(u, mc, player, partialTick);
+    }
+
+    private static double[] b(boolean v) {
+        return new double[]{v ? 1 : 0};
+    }
+
+    private static double[] f(double v) {
+        return new double[]{v};
+    }
+
+    /** client ticks counted here (LevelRenderer.ticks is private): Iris' cloudTime = (ticks + tickDelta) * 0.03 */
+    private static long clientTicks, lastGameTime = Long.MIN_VALUE;
+
+    /** IRIS-3: Iris' CommonUniforms player flags + IrisExclusiveUniforms (health / hunger / air / armor -1 outside survival) */
+    static void playerState(Map<String, double[]> u, Minecraft mc, LocalPlayer player, float partialTick) {
+        u.put("is_sneaking", b(player.isCrouching()));
+        u.put("is_sprinting", b(player.isSprinting()));
+        u.put("is_hurt", b(player.hurtTime > 0));
+        u.put("is_invisible", b(player.isInvisible()));
+        u.put("is_burning", b(player.isOnFire()));
+        u.put("is_on_ground", b(player.onGround()));
+        boolean survival = mc.gameMode != null && mc.gameMode.getPlayerMode().isSurvival();
+        u.put("currentPlayerHealth", f(survival ? player.getHealth() / player.getMaxHealth() : -1));
+        u.put("maxPlayerHealth", f(survival ? player.getMaxHealth() : -1));
+        u.put("currentPlayerHunger", f(survival ? player.getFoodData().getFoodLevel() / 20.0 : -1));
+        u.put("maxPlayerHunger", f(20));
+        u.put("currentPlayerArmor", f(survival ? player.getArmorValue() / 50.0 : -1));
+        u.put("maxPlayerArmor", f(50));
+        u.put("currentPlayerAir", f(survival ? (double) player.getAirSupply() / player.getMaxAirSupply() : -1));
+        u.put("maxPlayerAir", f(survival ? player.getMaxAirSupply() : -1));
+        u.put("firstPersonCamera", b(switch (mc.options.getCameraType()) {
+            case THIRD_PERSON_BACK, THIRD_PERSON_FRONT -> false;
+            default -> true;
+        }));
+        u.put("isSpectator", b(mc.gameMode != null && mc.gameMode.getPlayerMode() == net.minecraft.world.level.GameType.SPECTATOR));
+        Entity cam = mc.getCameraEntity();
+        if (cam != null) {
+            net.minecraft.world.phys.Vec3 fw = cam.getForward();
+            u.put("playerBodyVector", new double[]{fw.x, fw.y, fw.z});
+            net.minecraft.world.phys.Vec3 look = cam instanceof LivingEntity le ? le.getViewVector(partialTick) : net.minecraft.world.phys.Vec3.ZERO;
+            u.put("playerLookVector", new double[]{look.x, look.y, look.z});
+        }
+        // LightTexture.updateLightTexture: h = darknessGamma * scale; calculateDarknessScale(player, h, pt) = max(0, cos((tickCount
+        // - pt) * PI * 0.025) * 0.45 * h); Iris captures it times darknessEffectScale (MixinLightTexture)
+        double scale = mc.options.darknessEffectScale().get();
+        MobEffectInstance dk = player.getEffect(MobEffects.DARKNESS);
+        double gamma = (dk != null ? dk.getBlendFactor(player, partialTick) : 0) * scale;
+        double dl = Math.max(0, Math.cos((player.tickCount - partialTick) * Math.PI * 0.025) * 0.45 * gamma);
+        u.put("darknessLightFactor", f(dl * scale));
+        var level = mc.level;
+        u.put("cloudHeight", f(level.effects().getCloudHeight()));
+        u.put("logicalHeightLimit", f(level.dimensionType().logicalHeight()));
+        u.put("ambientLight", f(level.dimensionType().ambientLight()));
+        u.put("currentColorSpace", f(0)); // Iris video setting, default SRGB
+        long gt = level.getGameTime();
+        if (gt != lastGameTime) {
+            if (lastGameTime != Long.MIN_VALUE)
+                clientTicks += Math.max(0, Math.min(20, gt - lastGameTime));
+            lastGameTime = gt;
+        }
+        u.put("cloudTime", f((clientTicks + partialTick) * 0.03));
+        var hit = mc.hitResult;
+        int selId = 0;
+        double[] selPos = {-256, -256, -256};
+        if (hit instanceof net.minecraft.world.phys.BlockHitResult bh && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
+            BlockPos bp = bh.getBlockPos();
+            BlockState st = level.getBlockState(bp);
+            if (!st.isAir() && level.getWorldBorder().isWithinBounds(bp)) {
+                var ids = DrawIds.blockIds;
+                selId = ids == null ? 0 : Math.max(0, ids.applyAsInt(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString()));
+                net.minecraft.world.phys.Vec3 c = bp.getCenter().subtract(mc.gameRenderer.getMainCamera().getPosition());
+                selPos = new double[]{c.x, c.y, c.z};
+            }
+        }
+        u.put("currentSelectedBlockId", f(selId));
+        u.put("currentSelectedBlockPos", selPos);
     }
 
     private static final Map<Biome, Float> DOWNFALL = new java.util.WeakHashMap<>();

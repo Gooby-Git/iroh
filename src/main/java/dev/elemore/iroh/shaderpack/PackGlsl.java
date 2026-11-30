@@ -74,6 +74,8 @@ public final class PackGlsl {
     public static final Map<String, Integer> ATTRIBUTES = new LinkedHashMap<>();
     /** compatibility vertex built-ins -> [replacement name, type] */
     static final Map<String, String[]> VERTEX_BUILTIN_INPUTS = new LinkedHashMap<>();
+    /** IRIS-3: gl_MultiTexCoord0 is decoded in main() by this block member (x = scale), like gl_Vertex by iroh_VertexDecode */
+    public static final String UV0_INPUT = "gl_MultiTexCoord0", UV0_DECODE = "iroh_Uv0Decode";
 
     static {
         String[][] a = {{"iris_Vertex", "0"}, {"iris_Color", "1"}, {"iris_MultiTexCoord0", "2"}, {"iris_MultiTexCoord1", "3"},
@@ -265,6 +267,8 @@ public final class PackGlsl {
         public boolean lodPullDecode = true;
         /** VL-9 vista path: {loaded, fade} coverage reads rewritten to buffers ({@link LodPull#rewriteCoverage}) */
         public boolean[] lodCoverage;
+        /** IRIS-3 (RQ-LODGAPS-a): lines run in main() before the pack's main (dh_* fragment: the per-column level choice) */
+        public final List<String> prologueExtra = new ArrayList<>();
         /**
          * IRIS-1: a fragment stage of a world-geometry program (gbuffers_* / shadow*): Iris appends its alpha test to
          * main when the stage is compatibility-profile and writes gl_FragData[0] / gl_FragColor (CommonTransformer).
@@ -917,6 +921,10 @@ public final class PackGlsl {
                 // P3-5/P3-6: gl_Vertex = raw.xyz * decode.x + decode.yzw + the section offset Iroh encodes in baseInstance (DrawBuffers.encodeSectionOffset; 0 for every other draw) (terrain: the wide vertex int16 positions; float
                 // vertex formats: (1, 0, 0, 0))
                 block.put("iroh_VertexDecode", new String[]{"vec4", "", "builtin:iroh_VertexDecode", null});
+            if (u.stage == Stage.VERTEX && !u.lodPull && u.uses(UV0_INPUT))
+                // IRIS-3: x = the uv0 scale of the bound vertex layout (wide terrain: its x32768 grid read as UNORM16;
+                // float formats 1). Iris hands gl_MultiTexCoord0 as the true uv with gl_TextureMatrix[0] = identity
+                block.put(UV0_DECODE, new String[]{"vec4", "", "builtin:" + UV0_DECODE, null});
         }
         int off = 0;
         for (Map.Entry<String, String[]> e : block.entrySet()) {
@@ -1636,6 +1644,11 @@ public final class PackGlsl {
                         if (u.uses("gl_Vertex") || u.uses("ftransform"))
                             // P3-5: decoded in main() before the pack's code (see wrapper)
                             sb.append("layout(location = 0) in vec4 iroh_InVertex;\nvec4 iris_Vertex;\n");
+                    } else if (e.getKey().equals(UV0_INPUT)) {
+                        if (u.uses(UV0_INPUT))
+                            // IRIS-3: decoded in main() (see wrapper) so gl_MultiTexCoord0 is the true sprite uv as in Iris
+                            sb.append("layout(location = ").append(ATTRIBUTES.get("iris_MultiTexCoord0"))
+                                    .append(") in vec4 iroh_InMultiTexCoord0;\nvec4 iris_MultiTexCoord0;\n");
                     } else if (u.uses(e.getKey()))
                         sb.append("layout(location = ").append(ATTRIBUTES.get(e.getValue()[0])).append(") in ")
                                 .append(e.getValue()[1]).append(' ').append(e.getValue()[0]).append(";\n");
@@ -1712,10 +1725,16 @@ public final class PackGlsl {
                     for (String l : LodPull.inputAssignments(pullInputs()))
                         sb.append("    ").append(l).append('\n');
                 }
-                else if (u.uses("gl_Vertex") || u.uses("ftransform"))
-                    sb.append("    iris_Vertex = vec4(iroh_InVertex.xyz * iroh_VertexDecode.x + iroh_VertexDecode.yzw + vec3((ivec3(gl_InstanceIndex) >> ivec3(0, 16, 8)) & 255), 1.0);\n");
+                else {
+                    if (u.uses("gl_Vertex") || u.uses("ftransform"))
+                        sb.append("    iris_Vertex = vec4(iroh_InVertex.xyz * iroh_VertexDecode.x + iroh_VertexDecode.yzw + vec3((ivec3(gl_InstanceIndex) >> ivec3(0, 16, 8)) & 255), 1.0);\n");
+                    if (u.uses(UV0_INPUT))
+                        sb.append("    iris_MultiTexCoord0 = vec4(iroh_InMultiTexCoord0.xy * ").append(UV0_DECODE).append(".x, iroh_InMultiTexCoord0.zw);\n");
+                }
             }
             for (String p : prologue)
+                sb.append("    ").append(p).append('\n');
+            for (String p : u.prologueExtra)
                 sb.append("    ").append(p).append('\n');
             if (u.stage == Stage.FRAGMENT)
                 structVaryings.forEach((n, ms) -> {

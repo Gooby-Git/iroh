@@ -33,6 +33,9 @@ public final class LodPull {
     /** VL-9 vista path: the coverage mask and fade read as buffers instead of usampler2D / usampler3D */
     public static final int LOADED = 27, FADE = 28;
 
+    /** IRIS-3 (RQ-LODGAPS-a): 1 = the LOD renderer's per-column fallback is on (LodColumns words in the loaded buffer) */
+    public static final String FALLBACK = "iroh_LodFallback";
+
     /** uniforms the pull reads (supplied per LOD pass by the executor) */
     public static final String CAM_BLOCK = "iroh_LodCamBlock", CAM_FRAC = "iroh_LodCamFrac", MIN_Y = "iroh_LodMinY";
 
@@ -71,6 +74,50 @@ public final class LodPull {
                 hasMaterial = true;
         if (!hasMaterial && u.uses("dhMaterialId")) // Iris declares it for the pack: an int attribute
             u.decls.add(PackGlsl.implicitDecl("in", "int", "dhMaterialId"));
+        // IRIS-3 (RQ-LODGAPS-a): the section's level and camera-relative position for the fragment's level choice
+        u.decls.add(varying("out", "uint", LEVEL_VARYING));
+        u.decls.add(varying("out", "vec3", REL_VARYING));
+    }
+
+    /** IRIS-3: varyings the dh_* pull hands its fragment stage (section level, camera-relative position) */
+    public static final String LEVEL_VARYING = "iroh_lodLevel", REL_VARYING = "iroh_lodRel";
+    /** IRIS-3: Iroh's level windows for dh_* fragment stages (the vista_* contract has its own names) */
+    public static final String LEVEL_END = "iroh_LodLevelEnd", LEVEL_COUNT = "iroh_LodLevelCount", BAND = "iroh_LodBand";
+
+    private static PackGlsl.Decl varying(String kind, String type, String name) {
+        PackGlsl.Decl d = PackGlsl.implicitDecl(kind, type, name);
+        if (type.startsWith("u") || type.startsWith("i"))
+            d.quals.add("flat");
+        return d;
+    }
+
+    /**
+     * IRIS-3 (RQ-LODGAPS-a): a dh_* fragment stage on Iroh's LODs keeps a fragment only where Iroh's own LOD shaders would
+     * (coverage.glsl lodChoose: one level per column, the windows' level unless its column is incomplete) while the
+     * fallback is on. Before this the dh_* lists were drawn with no level test, so the fallback sections (and the
+     * crossfade bands) drew twice. Fallback off keeps the old behaviour.
+     */
+    public static void applyFragment(PackGlsl.Unit u) {
+        if (u.stage != PackGlsl.Stage.FRAGMENT)
+            return;
+        u.decls.add(varying("in", "uint", LEVEL_VARYING));
+        u.decls.add(varying("in", "vec3", REL_VARYING));
+        addUniform(u, "ivec3", CAM_BLOCK);
+        addUniform(u, "vec3", CAM_FRAC);
+        addUniform(u, "int", LEVEL_COUNT);
+        addUniform(u, "float", BAND);
+        PackGlsl.Decl ends = PackGlsl.implicitDecl("uniform", "float", LEVEL_END);
+        ends.array = "[5]";
+        boolean has = false;
+        for (PackGlsl.Decl d : u.decls)
+            has |= d.name.equals(LEVEL_END);
+        if (!has)
+            u.decls.add(ends);
+        addCoverage(u, false, false, true);
+        // fallback off: unchanged (every listed level draws, as before IRIS-3); on: Iroh's one level per column
+        u.prologueExtra.add("if (" + FALLBACK + " != 0 && iroh_lodChoose(length(" + REL_VARYING + ".xz), fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), "
+                + CAM_BLOCK + ".xz + ivec2(floor(" + CAM_FRAC + ".xz + " + REL_VARYING + ".xz)), " + LEVEL_COUNT + ", " + BAND + ", " + LEVEL_END
+                + ", " + FALLBACK + ") != int(" + LEVEL_VARYING + ")) discard;");
     }
 
     private static void addUniform(PackGlsl.Unit u, String type, String name) {
@@ -145,6 +192,8 @@ public final class LodPull {
             };
             sb.append("    ").append(e.getKey()).append(" = ").append(v).append(";\n");
         }
+        sb.append("    ").append(LEVEL_VARYING).append(" = level;\n"); // IRIS-3: the fragment's level choice (applyFragment)
+        sb.append("    ").append(REL_VARYING).append(" = rel;\n");
         sb.append("}\n");
         return sb.toString();
     }
@@ -175,6 +224,50 @@ public final class LodPull {
     private static final Pattern LOADED_FETCH = Pattern.compile("\\btexelFetch\\s*\\(\\s*vistaLoaded\\s*,");
     private static final Pattern FADE_FETCH = Pattern.compile("\\btexelFetch\\s*\\(\\s*vistaFade\\s*,");
 
+    private static final String F = "\\s*", NUM = "[0-9.]+";
+    /** Navidson lib/vista/fragment.glsl: {@code if (l + 1 < vistaLevelCount && r < clamp((d - (vistaLevelEnd[l] - vistaBand * 0.5)) / vistaBand, 0.0, 1.0)) discard;} */
+    private static final Pattern LEVEL_END_LINE = Pattern.compile("\\bif" + F + "\\(" + F + "(\\w+)" + F + "\\+" + F + "1" + F + "<" + F
+            + "vistaLevelCount" + F + "&&" + F + "(\\w+)" + F + "<" + F + "clamp" + F + "\\(" + F + "\\(" + F + "(\\w+)" + F + "-" + F
+            + "\\(" + F + "vistaLevelEnd" + F + "\\[" + F + "\\1" + F + "\\]" + F + "-" + F + "vistaBand" + F + "\\*" + F + NUM + F + "\\)"
+            + F + "\\)" + F + "/" + F + "vistaBand" + F + "," + F + NUM + F + "," + F + NUM + F + "\\)" + F + "\\)" + F + "discard" + F + ";");
+    /** ... and {@code if (l > 0 && r >= clamp((d - (vistaLevelStart[l] - vistaBand * 0.5)) / vistaBand, 0.0, 1.0)) discard;} */
+    private static final Pattern LEVEL_START_LINE = Pattern.compile("\\bif" + F + "\\(" + F + "(\\w+)" + F + ">" + F + "0" + F + "&&" + F
+            + "(\\w+)" + F + ">=" + F + "clamp" + F + "\\(" + F + "\\(" + F + "(\\w+)" + F + "-" + F + "\\(" + F + "vistaLevelStart" + F
+            + "\\[" + F + "\\1" + F + "\\]" + F + "-" + F + "vistaBand" + F + "\\*" + F + NUM + F + "\\)" + F + "\\)" + F + "/" + F
+            + "vistaBand" + F + "," + F + NUM + F + "," + F + NUM + F + "\\)" + F + "\\)" + F + "discard" + F + ";");
+
+    /**
+     * IRIS-3 (RQ-LODGAPS-a): Navidson's level-window discards (a fragment of level l stays where the dithered windows give
+     * l) become Iroh's per-column choice ({@code coverage.glsl lodChoose}: the windows' level when its column is complete,
+     * else the nearest complete level), so a fallback section the LOD renderer drew for a missing column is no longer
+     * thrown away there. With {@link #FALLBACK} 0 Navidson's own two tests run unchanged (they differ from lodIdeal when
+     * levelStart[l] != levelEnd[l - 1]). Each line keeps its line (the line map stays valid). Returns the text unchanged
+     * unless both lines are found.
+     */
+    public static String rewriteLevelChoice(String text, boolean[] used) {
+        java.util.regex.Matcher a = LEVEL_END_LINE.matcher(text), b = LEVEL_START_LINE.matcher(text);
+        if (!a.find() || !b.find() || !a.group(1).equals(b.group(1)) || !a.group(2).equals(b.group(2)) || !a.group(3).equals(b.group(3)))
+            return text;
+        String l = a.group(1), r = a.group(2), d = a.group(3);
+        String w = "ivec2(vistaCamBlock.xz) + ivec2(floor(vistaCamFrac.xz + vistaRel.xz - iroh_lodFaceNormal(vistaDir).xz * 0.01))";
+        // fallback off: Navidson's own two tests, unchanged; on: one level per column (Iroh's lodChoose)
+        String call = "if (" + FALLBACK + " != 0 ? iroh_lodChoose(" + d + ", " + r + ", " + w + ", vistaLevelCount, vistaBand, vistaLevelEnd, "
+                + FALLBACK + ") != " + l + " : " + condition(a.group()) + ") discard;";
+        String t = text.substring(0, a.start()) + call + text.substring(a.end());
+        b = LEVEL_START_LINE.matcher(t);
+        if (!b.find())
+            return text;
+        t = t.substring(0, b.start()) + "if (" + FALLBACK + " == 0 && " + condition(b.group()) + ") discard;" + t.substring(b.end());
+        used[2] = true;
+        return t;
+    }
+
+    /** the parenthesised condition of an {@code if (...) discard;} statement */
+    private static String condition(String stmt) {
+        int dis = stmt.lastIndexOf("discard");
+        return stmt.substring(stmt.indexOf('('), stmt.lastIndexOf(')', dis) + 1);
+    }
+
     /**
      * VL-9 vista path: Navidson reads the coverage mask and fade as {@code usampler2D vistaLoaded} /
      * {@code usampler3D vistaFade}; Iroh keeps them as buffers (the LOD renderer's coverage SSBOs), so the declarations
@@ -201,6 +294,14 @@ public final class LodPull {
 
     /** buffer declarations for a stage {@link #rewriteCoverage} rewrote */
     public static void addCoverage(PackGlsl.Unit u, boolean loaded, boolean fade) {
+        addCoverage(u, loaded, fade, false);
+    }
+
+    /** ... plus, for {@link #rewriteLevelChoice}, the column words (after the mask in the same buffer) and the switch */
+    public static void addCoverage(PackGlsl.Unit u, boolean loaded, boolean fade, boolean choose) {
+        loaded |= choose;
+        if (choose)
+            addUniform(u, "int", FALLBACK);
         if (loaded) {
             PackGlsl.Decl d = PackGlsl.implicitDecl("ssbo", "IrohVistaLoaded", "");
             d.init = "{ uvec2 iroh_vistaLoaded[]; }";
@@ -217,7 +318,7 @@ public final class LodPull {
             d.quals.add("readonly");
             u.decls.add(d);
         }
-        u.lodCoverage = new boolean[]{loaded, fade};
+        u.lodCoverage = new boolean[]{loaded, fade, choose};
     }
 
     /** the accessors (same contents and lookups as the textures: 256 x 256 uvec2 mask, 256 x 256 x 64 16-bit fade) */
@@ -228,6 +329,33 @@ public final class LodPull {
         if (cov[1])
             l.add("uvec4 iroh_vistaFadeFetch(ivec3 p, int lod) { uint i = uint((p.z * 256 + p.y) * 256 + p.x); "
                     + "return uvec4((iroh_vistaFade[i >> 1u] >> ((i & 1u) * 16u)) & 0xFFFFu, 0u, 0u, 0u); }");
+        if (cov.length > 2 && cov[2]) // IRIS-3: coverage.glsl lodColumnState / lodIdeal / lodChoose over the pack's window uniforms
+            l.add(String.join("\n",
+                    "vec3 iroh_lodFaceNormal(uint dir) { vec3 n = vec3(0.0); n[dir >> 1u] = (dir & 1u) == 1u ? 1.0 : -1.0; return n; }",
+                    "uint iroh_lodColumnWord(int i) { uvec2 v = iroh_vistaLoaded[65536 + (i >> 1)]; return (i & 1) == 0 ? v.x : v.y; }",
+                    "int iroh_lodColumnState(int level, ivec2 c) {",
+                    "    uint w = iroh_lodColumnWord(level * 65536 + (c.y & 255) * 256 + (c.x & 255));",
+                    "    uint tag = (uint((c.x >> 8) & 0x7FFF) << 2) | (uint((c.y >> 8) & 0x7FFF) << 17);",
+                    "    return (w & ~3u) == tag ? int(w & 3u) : 0;",
+                    "}",
+                    "int iroh_lodChoose(float d, float n, ivec2 w, int count, float band, float ends[5], int fallback) {",
+                    "    int ideal = 0;",
+                    "    for (int i = 0; i + 1 < count; i++)",
+                    "        if (n < clamp((d - (ends[i] - band * 0.5)) / band, 0.0, 1.0)) ideal = i + 1;",
+                    "    if (fallback == 0) return ideal;",
+                    "    int s0 = iroh_lodColumnState(ideal, w >> (5 + ideal));",
+                    "    if (s0 == 2) return ideal;",
+                    "    int part = s0 == 1 ? ideal : -1;",
+                    "    for (int s = 1; s < 5; s++)",
+                    "        for (int k = 0; k < 2; k++) {",
+                    "            int m = k == 0 ? ideal - s : ideal + s;",
+                    "            if (m < 0 || m > 4) continue;",
+                    "            int sm = iroh_lodColumnState(m, w >> (5 + m));",
+                    "            if (sm == 2) return m;",
+                    "            if (sm == 1 && part < 0) part = m;",
+                    "        }",
+                    "    return part >= 0 ? part : ideal;",
+                    "}"));
         return l.isEmpty() ? "" : String.join("\n", l) + "\n";
     }
 }

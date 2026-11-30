@@ -117,6 +117,12 @@ final class WorldPassGame implements WorldPass.Host, WorldPass.DrawSource {
         double[] moon = out.get("moon");
         if (moon != null)
             moon[0] = isMoon(VTextureSelector.getBoundTexture(0)) ? 1 : 0;
+        double[] sc = out.get("shaderColor"); // IRIS-3: stars (brightness) vs the void disc (0, 0, 0, 1)
+        if (sc != null) {
+            float[] col = com.mojang.blaze3d.systems.RenderSystem.getShaderColor();
+            for (int i = 0; i < 4; i++)
+                sc[i] = col[i];
+        }
     }
 
     private static final net.minecraft.resources.ResourceLocation MOON =

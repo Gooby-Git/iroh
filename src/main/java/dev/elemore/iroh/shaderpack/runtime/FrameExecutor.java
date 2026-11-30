@@ -1250,6 +1250,7 @@ public final class FrameExecutor {
      * wide vertex's 1/2048 grid, its +4 offset and the section origin, as Iris' vaPosition + chunkOffset).
      */
     // per-batch uniform scratch (P3-8: reused; the backend copies each block when it records the draw)
+    private final double[] gUv0 = {1, 0, 0, 0};
     private final double[] gDecode = new double[4], gViewInv = new double[16], gProjInv = new double[16], gMvp = new double[16],
             gNormal = new double[9], gTmp = new double[16], gStage = new double[1];
     private static final double[] MINUS_ONE = {-1}, ZERO1 = {0}, NORMAL_IDENTITY = {1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -1356,10 +1357,11 @@ public final class FrameExecutor {
         gPer.put("normalMatrix", gNormal);
         gPer.put("iroh_ModelViewProjectionMatrix", gMvp);
         gPer.put("iroh_NormalMatrix", gNormal);
-        gPer.put("iroh_TextureMatrix", LIGHTMAP_TEXTURE_MATRICES);
+        gPer.put("iroh_TextureMatrix", VANILLA_TEXTURE_MATRICES);
         gPer.put("blockEntityId", MINUS_ONE);
         gPer.put("entityId", MINUS_ONE);
         gPer.put("iroh_VertexDecode", gDecode);
+        gPer.put(PackGlsl.UV0_DECODE, gUv0);
         gPer.put("renderStage", gStage);
         gLayer.base = base;
         int vw = 0, vh = 0;
@@ -1378,9 +1380,11 @@ public final class FrameExecutor {
             gDecode[2] = (wideV ? 4 : 0) + o[1];
             gDecode[3] = (wideV ? 4 : 0) + o[2];
             gPer.put("chunkOffset", o);
-            // P3-10 fix: gl_TextureMatrix[0] scales uv0 only for the wide terrain vertex (x32768 grid read as UNORM16);
-            // vanilla formats carry float uvs: identity
-            gPer.put("iroh_TextureMatrix", wideV ? LIGHTMAP_TEXTURE_MATRICES : VANILLA_TEXTURE_MATRICES);
+            // IRIS-3 (was P3-10: gl_TextureMatrix[0] scaled uv0 for the wide vertex): gl_TextureMatrix[0] is the identity as
+            // in Iris and the wide vertex's x32768 uv grid is decoded into gl_MultiTexCoord0 itself, so mc_midTexCoord
+            // (true uv) and gl_MultiTexCoord0 agree (Complementary: midCoord = gl_TextureMatrix[0] * mc_midTexCoord)
+            gUv0[0] = wideV ? dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.UV0_TO_UNIT : 1;
+            gPer.put("iroh_TextureMatrix", VANILLA_TEXTURE_MATRICES);
             gStage[0] = renderStage(g.geometryClass(), shadow);
             gPer.put(PackGlsl.ALPHA_TEST_MEMBER, alphaTest(p.alphaTest, g.geometryClass()));
             boolean viewSpace = g.geometryClass().startsWith("hand");
@@ -1465,18 +1469,14 @@ public final class FrameExecutor {
         drawCount++;
     }
 
-    /** gl_TextureMatrix[0] identity, [1] the lightmap matrix (0..240 raw light -> texel centres of the 16x16 lightmap) */
-    static final double[] LIGHTMAP_TEXTURE_MATRICES = {dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.UV0_TO_UNIT, 0, 0, 0,
-            0, dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.UV0_TO_UNIT, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
-            1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 8 / 256.0, 8 / 256.0, 8 / 256.0, 1};
-
-    /** gl_TextureMatrix[0] identity (float uvs), [1] the lightmap matrix */
+    /** gl_TextureMatrix[0] identity (true uvs; IRIS-3: also the wide terrain vertex), [1] the lightmap matrix (0..240 raw light -> texel centres of the 16x16 lightmap) */
     static final double[] VANILLA_TEXTURE_MATRICES = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
             1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 8 / 256.0, 8 / 256.0, 8 / 256.0, 1};
 
     private static final String[] ALPHA_FUNCS = {"ALWAYS", "NEVER", "LESS", "EQUAL", "LEQUAL", "GREATER", "NOTEQUAL", "GEQUAL"};
     static final double[] ALPHA_ALWAYS = {0, 0}, ALPHA_ONE_TENTH = {5, 0.1}, ALPHA_NON_ZERO = {5, 0.0001};
     private static final Map<Object, double[]> ALPHA_DIRECTIVES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Object, double[]> ALPHA_BY_IDENTITY = new java.util.IdentityHashMap<>();
 
     /**
      * IRIS-1: the alpha test of one draw, as {@link PackGlsl#ALPHA_TEST_MEMBER} (function code, reference). The pack's
@@ -1487,7 +1487,17 @@ public final class FrameExecutor {
      */
     public static double[] alphaTest(Object directive, String geometryClass) {
         if (directive != null && !"vanilla".equals(directive)) {
-            double[] d = ALPHA_DIRECTIVES.computeIfAbsent(directive, FrameExecutor::alphaDirective);
+            // IRIS-3 (packPerfTest zero steady-state allocation): a Map directive's hashCode() allocates an iterator, so
+            // the per-draw lookup goes by identity first (pass fields are stable instances; no allocation per frame)
+            double[] d;
+            synchronized (ALPHA_BY_IDENTITY) {
+                d = ALPHA_BY_IDENTITY.get(directive);
+                if (d == null && !ALPHA_BY_IDENTITY.containsKey(directive)) {
+                    d = ALPHA_DIRECTIVES.computeIfAbsent(directive, FrameExecutor::alphaDirective);
+                    if (ALPHA_BY_IDENTITY.size() < 4096)
+                        ALPHA_BY_IDENTITY.put(directive, d);
+                }
+            }
             if (d != null)
                 return d;
         }
@@ -1922,7 +1932,12 @@ public final class FrameExecutor {
      * frame, created outside any render pass (the backend zeroes big ones with a transfer). Iris makes them all when the
      * pipeline is built, whether or not a program of the current dimension binds them.
      */
+    private boolean declaredSsbosMade;
+
     private void createDeclaredStorageBuffers() {
+        if (declaredSsbosMade) // IRIS-3: once per buffer set (the key-set walk + "ssbo:" + b allocated every frame)
+            return;
+        declaredSsbosMade = true;
         JsonObject bo = data.properties().getAsJsonObject("bufferObjects");
         if (bo == null)
             return;
@@ -2231,7 +2246,7 @@ public final class FrameExecutor {
 
     /** fills {@code b} (block size of {@code u}) from the inputs; view size overridden when vw > 0 (upscaler sides) */
     /** IRIS-2: the uniform-block values that change between plain batches of one geometry pass (the rest is per pass) */
-    static final java.util.List<String> PER_BATCH_KEYS = java.util.List.of("chunkOffset", "iroh_VertexDecode", "iroh_TextureMatrix",
+    static final java.util.List<String> PER_BATCH_KEYS = java.util.List.of("chunkOffset", "iroh_VertexDecode", PackGlsl.UV0_DECODE, "iroh_TextureMatrix",
             "renderStage", PackGlsl.ALPHA_TEST_MEMBER);
     private final Map<String, Member[]> perBatch = new HashMap<>();
 
@@ -2333,13 +2348,13 @@ public final class FrameExecutor {
                  "modelViewMatrix", "modelViewMatrixInverse", "textureMatrix" -> IDENTITY;
             case "iroh_ProjectionMatrix", "iroh_ModelViewProjectionMatrix", "projectionMatrix" -> ORTHO01;
             case "iroh_NormalMatrix", "normalMatrix" -> new double[]{1, 0, 0, 0, 1, 0, 0, 0, 1};
-            case "iroh_VertexDecode" -> new double[]{1, 0, 0, 0};
+            case "iroh_VertexDecode", PackGlsl.UV0_DECODE -> new double[]{1, 0, 0, 0};
             default -> null;
         };
     }
 
     static double[] defaults(String name, String type) {
-        if (name.equals("iroh_VertexDecode"))
+        if (name.equals("iroh_VertexDecode") || name.equals(PackGlsl.UV0_DECODE))
             return new double[]{1, 0, 0, 0};
         if (type.startsWith("mat4"))
             return IDENTITY;
@@ -2418,6 +2433,7 @@ public final class FrameExecutor {
             for (Integer b : uniformBuffers.values())
                 gpu.freeStorageBuffer(b);
         uniformBuffers.clear();
+        declaredSsbosMade = false;
         forgetAccesses();
         sync.reset();
         passCache.clear();
@@ -2732,12 +2748,17 @@ public final class FrameExecutor {
         gDecode[0] = 1;
         gDecode[1] = gDecode[2] = gDecode[3] = 0;
         gPer.put("iroh_VertexDecode", gDecode);
+        gUv0[0] = 1;
+        gPer.put(PackGlsl.UV0_DECODE, gUv0);
         gPer.put("chunkOffset", ZERO3);
         gStage[0] = renderStage(geometryClass, false);
         // IRIS-2: the game marks the moon draw (Iris: MOON vs SUN stage; Complementary shades the two differently)
         double[] moon = perDraw != null ? perDraw.get("moon") : null;
         if (moon != null && moon[0] > 0 && "sky_textured".equals(geometryClass))
             gStage[0] = MOON_STAGE;
+        double[] skyStage = perDraw != null ? perDraw.get(WorldPass.SKY_STAGE) : null; // IRIS-3: SKY / SUNSET / STARS / VOID
+        if (skyStage != null && skyStage[0] >= 0 && "sky_basic".equals(geometryClass))
+            gStage[0] = (int) skyStage[0];
         gPer.put("renderStage", gStage);
         gPer.put(PackGlsl.ALPHA_TEST_MEMBER, alphaTest(sp.pass.alphaTest, geometryClass));
         if (perDraw != null) // fixed keys, no iterator (zero allocation per draw)

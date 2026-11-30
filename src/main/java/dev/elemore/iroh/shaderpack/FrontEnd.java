@@ -243,14 +243,19 @@ public final class FrontEnd {
                 u.notes.add(n);
             try {
                 String text = cpp.text();
-                boolean[] cov = new boolean[2];
-                if (lod == StandardMacros.LodPath.VISTA && u.program.startsWith("vista_"))
+                boolean[] cov = new boolean[3];
+                if (lod == StandardMacros.LodPath.VISTA && u.program.startsWith("vista_")) {
                     text = LodPull.rewriteCoverage(text, cov); // VL-9: coverage mask / fade are buffers under Iroh
+                    if (e.getKey() == Stage.FRAGMENT)
+                        text = LodPull.rewriteLevelChoice(text, cov); // IRIS-3 (RQ-LODGAPS-a): per-column level choice
+                }
                 PackGlsl.Unit pu = PackGlsl.analyze(e.getKey(), text);
-                if (cov[0] || cov[1])
-                    LodPull.addCoverage(pu, cov[0], cov[1]);
+                if (cov[0] || cov[1] || cov[2])
+                    LodPull.addCoverage(pu, cov[0], cov[1], cov[2]);
                 if (lod == StandardMacros.LodPath.DH && u.program.startsWith("dh_") && e.getKey() == Stage.VERTEX)
                     LodPull.apply(pu); // VL-9: a dh_* vertex stage pulls Iroh's LOD quads
+                if (lod == StandardMacros.LodPath.DH && u.program.startsWith("dh_") && e.getKey() == Stage.FRAGMENT)
+                    LodPull.applyFragment(pu); // IRIS-3 (RQ-LODGAPS-a): one LOD level per column, as Iroh's own LOD shaders
                 if (lod == StandardMacros.LodPath.VISTA && u.program.startsWith("vista_") && e.getKey() == Stage.VERTEX)
                     LodPull.noInputs(pu); // VL-9: vista_* pull their own quads: no vertex input
                 if (e.getKey() == Stage.FRAGMENT && alphaTested(u.program))

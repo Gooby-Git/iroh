@@ -86,8 +86,13 @@ public final class PackDefaultOffTest {
         check("uploadAndBindUBOs: one HOOK read guards the hook", count(uboBody, "Substitution.HOOK") == 1 && count(uboBody, "shaderpack") == 2
                 && uboBody.indexOf("Substitution.HOOK != 0") < uboBody.indexOf("SubstitutionHook.beforeDraw"));
         check("every SubstitutionHook call in the renderer is behind a HOOK read", count(rd, "SubstitutionHook.") == count(rd, "Substitution.HOOK"));
-        check("world split default off", IrohDebug.get(PackSwitches.WORLD_SPLIT).equals("off"));
-        check("world substitute default off", IrohDebug.get(PackSwitches.WORLD_SUBSTITUTE).equals("off"));
+        // IRIS-3: the world pass is on by default in FULL mode (Iris draws the whole world with the pack); it only runs
+        // when PackRuntimeImpl.worldWanted() sees fullReady(), so the jar stays inert without a pack
+        check("world split default on (IRIS-3)", IrohDebug.get(PackSwitches.WORLD_SPLIT).equals("on"));
+        check("world substitute default on (IRIS-3)", IrohDebug.get(PackSwitches.WORLD_SUBSTITUTE).equals("on"));
+        String pri3 = Files.readString(Path.of("src/main/java/dev/elemore/iroh/shaderpack/runtime/PackRuntimeImpl.java"));
+        check("world pass gated by FULL mode (fullReady) in worldWanted",
+                pri3.contains("DebugSwitches.on(PackSwitches.WORLD_SPLIT) && fullReady()"));
         System.out.println("# defaultoff " + (pass == total ? "PASS" : "FAIL") + " " + pass + "/" + total);
         System.exit(pass == total ? 0 : 1);
     }

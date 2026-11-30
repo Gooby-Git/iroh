@@ -109,6 +109,7 @@ final class GameInputs implements PackFrameInputs {
             PackLod.Frame lf = lodSource.frame(cam, irohProj, prevIrohProj != null ? prevIrohProj : irohProj, 0.05, mc.options.getEffectiveRenderDistance() * 16.0);
             if (lf != null)
                 PackLod.frameUniforms(u, lf);
+            u.put(dev.elemore.iroh.shaderpack.LodPull.FALLBACK, new double[]{lodSource.fallback() ? 1 : 0}); // IRIS-3
         }
         if (!u.containsKey("dhFarPlane")) { // no LOD session (yet, or a server without one): neutral non-zero values, never 0 planes
             double rd = mc.options.getEffectiveRenderDistance() * 16.0;
