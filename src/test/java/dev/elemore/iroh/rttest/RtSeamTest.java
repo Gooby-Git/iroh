@@ -239,7 +239,10 @@ public final class RtSeamTest {
     static final Set<String> HOOK_CLASSES = Set.of("rt/game/RtDeviceFeatures", "rt/game/RtVma", "rt/game/RtFrameHooks", "rt/game/RtMeshMode",
             "rt/game/RtStartup", "rt/game/RtSwitch", "rt/game/RtFailures", "rt/game/RtLookArbiter", "rt/RtLook", "rt/RtCapabilities");
     /** NR-4: pure rule tables (java.util only, no RT runtime) other systems may read as the one source of truth, pinned per site. */
-    static final Set<String> SHARED_RULES = Set.of("dev/elemore/iroh/material/VanillaHeuristics -> rt/RtMaterialRules");
+    static final Set<String> SHARED_RULES = Set.of("dev/elemore/iroh/material/VanillaHeuristics -> rt/RtMaterialRules",
+            // NR-1: the No-RT look passes share the RT look model and its frame-data layout (pure data, no RT runtime)
+            "dev/elemore/iroh/deferred/LookPasses -> rt/RtLookModel", "dev/elemore/iroh/deferred/LookPasses -> rt/RtFrameData",
+            "dev/elemore/iroh/deferred/LookInputs -> rt/RtLookModel");
     /** P5-2: the pinned hook sites (merge notes in knowledge/rt-iroh.md "Integration notes"); int-3 adds StartupReport, IrohOptions, Options (the Iroh section's Look row). */
     static final Set<String> HOOK_SITES = Set.of("dev/elemore/iroh/anim/render/AnimCapture", "net/vulkanmod/vulkan/device/DeviceManager", "net/vulkanmod/vulkan/Vulkan",
             "net/vulkanmod/render/chunk/buffer/GameOps", "dev/elemore/iroh/perf/AreaArena", // merge 3b->4c: the arena (P2-4) moved the RT usage bits from AreaBuffer to GameOps / AreaArena
