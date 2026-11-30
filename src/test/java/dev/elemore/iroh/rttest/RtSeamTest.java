@@ -238,6 +238,8 @@ public final class RtSeamTest {
      */
     static final Set<String> HOOK_CLASSES = Set.of("rt/game/RtDeviceFeatures", "rt/game/RtVma", "rt/game/RtFrameHooks", "rt/game/RtMeshMode",
             "rt/game/RtStartup", "rt/game/RtSwitch", "rt/game/RtFailures", "rt/game/RtLookArbiter", "rt/RtLook", "rt/RtCapabilities");
+    /** NR-4: pure rule tables (java.util only, no RT runtime) other systems may read as the one source of truth, pinned per site. */
+    static final Set<String> SHARED_RULES = Set.of("dev/elemore/iroh/material/VanillaHeuristics -> rt/RtMaterialRules");
     /** P5-2: the pinned hook sites (merge notes in knowledge/rt-iroh.md "Integration notes"); int-3 adds StartupReport, IrohOptions, Options (the Iroh section's Look row). */
     static final Set<String> HOOK_SITES = Set.of("dev/elemore/iroh/anim/render/AnimCapture", "net/vulkanmod/vulkan/device/DeviceManager", "net/vulkanmod/vulkan/Vulkan",
             "net/vulkanmod/render/chunk/buffer/GameOps", "dev/elemore/iroh/perf/AreaArena", // merge 3b->4c: the arena (P2-4) moved the RT usage bits from AreaBuffer to GameOps / AreaArena
@@ -246,7 +248,9 @@ public final class RtSeamTest {
             "dev/elemore/iroh/diag/StartupReport", "dev/elemore/iroh/config/IrohOptions", "net/vulkanmod/config/option/Options",
             // INT-4 MainPassArbiter rule 8 (Look RT vs the pack): reached only when the pack path is requested
             "dev/elemore/iroh/shaderpack/runtime/PackStartup", "dev/elemore/iroh/shaderpack/runtime/PackRuntime",
-            "dev/elemore/iroh/shaderpack/runtime/PackRuntimeImpl");
+            "dev/elemore/iroh/shaderpack/runtime/PackRuntimeImpl",
+            // FWA-6: the instanced animation layer steps aside while the RT look is on (RtSwitch.lookRayTraced read only)
+            "dev/elemore/iroh/anim/inst/InstLayer");
 
     /** Main classes outside dev/elemore/iroh/rt/ naming an RT class that is not a hook class, or from a site not pinned. */
     static List<String> outsideReferences() throws IOException {
@@ -269,6 +273,7 @@ public final class RtSeamTest {
                 while (m.find()) {
                     String c = m.group(1).replaceAll("\\$.*", "");
                     if (c.startsWith("rt/denoise/")) continue;
+                    if (SHARED_RULES.contains(site + " -> " + c)) continue;
                     if (!HOOK_CLASSES.contains(c) || !HOOK_SITES.contains(site)) hits.add(site + " -> " + c);
                     else sites.add(site);
                 }
