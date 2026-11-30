@@ -61,6 +61,21 @@ public class DefaultMainPass implements MainPass {
 
     private final SceneTarget sceneTarget;
 
+    /**
+     * NR-1 (contract rule 2): a nested phase whose pass has extra colour attachments (the No-RT G-buffer,
+     * {@code dev.elemore.iroh.deferred}). It builds its framebuffer from {@code target}'s CURRENT colour + depth at begin
+     * (the active set: render size inside the render-scale phase) and begins one of its own passes; every resume inside the
+     * phase ({@link #rebindMainTarget}, PassResume) begins it again with first = false (load).
+     */
+    public interface ExtraPhase {
+        void begin(VkCommandBuffer commandBuffer, MemoryStack stack, SceneTarget target, boolean first);
+
+        /** the pass is one this phase begins (it is the main target while the phase is open) */
+        boolean owns(RenderPass pass);
+    }
+
+    private ExtraPhase extraPhase;
+
     /** First pass of a frame: clears colour + depth (vanilla runTick does RenderSystem.clear(16640) there). */
     private RenderPass mainRenderPass;
     /** Re-binding the main target mid-frame (after an off-screen pass, a flush, a bindRead): loads contents. */
@@ -148,6 +163,9 @@ public class DefaultMainPass implements MainPass {
         // did not run (renderLevel threw): close it and turn it off for the session, never carry it into the next frame
         if ((dev.elemore.iroh.shaderpack.runtime.Substitution.HOOK & dev.elemore.iroh.shaderpack.runtime.Substitution.WORLD) != 0)
             dev.elemore.iroh.shaderpack.runtime.SubstitutionHook.frameEnded();
+        // NR-1 safety: a deferred phase left open (an exception between its begin and end) never reaches the copy
+        if (this.extraPhase != null)
+            endExtraPhase();
         // P4-1a safety: a world phase left open (renderLevel threw, a mod skipped the GUI) is closed before the copy
         if (this.sceneTarget.isWorldActive())
             endWorld();
@@ -283,6 +301,8 @@ public class DefaultMainPass implements MainPass {
     public void endWorld() {
         if (!this.sceneTarget.isWorldActive())
             return;
+        if (this.extraPhase != null) // NR-1: nested inside the world phase, never around it (contract rule 2)
+            endExtraPhase();
         VkCommandBuffer commandBuffer = Renderer.recordingCommandBuffer("endWorld");
         if (commandBuffer == null) {
             this.sceneTarget.activateDisplay();
@@ -332,7 +352,10 @@ public class DefaultMainPass implements MainPass {
                 copyForCompute(stack, commandBuffer, this.sceneTarget.getColorAttachment(), colourDst, VK_IMAGE_ASPECT_COLOR_BIT);
             if (depthDst != null)
                 copyForCompute(stack, commandBuffer, this.sceneTarget.getDepthAttachment(), depthDst, VK_IMAGE_ASPECT_DEPTH_BIT);
-            this.sceneTarget.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
+            if (this.extraPhase != null) // NR-1: resume the open deferred phase, not the plain pass
+                this.extraPhase.begin(commandBuffer, stack, this.sceneTarget, false);
+            else
+                this.sceneTarget.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
             vkCmdSetViewport(commandBuffer, 0, this.sceneTarget.viewport(stack));
             vkCmdSetScissor(commandBuffer, 0, this.sceneTarget.scissor(stack));
         }
@@ -424,14 +447,60 @@ public class DefaultMainPass implements MainPass {
 
         // Do not rebind if the framebuffer is already bound
         RenderPass boundRenderPass = Renderer.getInstance().getBoundRenderPass();
-        if (boundRenderPass == this.mainRenderPass || boundRenderPass == this.auxRenderPass)
+        ExtraPhase phase = this.extraPhase;
+        if (phase != null ? boundRenderPass != null && phase.owns(boundRenderPass)
+                : boundRenderPass == this.mainRenderPass || boundRenderPass == this.auxRenderPass)
             return;
 
         Renderer.getInstance().endRenderPass(commandBuffer);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            if (phase != null)
+                phase.begin(commandBuffer, stack, this.sceneTarget, false); // NR-1: resume the deferred pass (load)
+            else
+                this.sceneTarget.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
+        }
+    }
+
+    /**
+     * NR-1: opens {@code phase} (ends the bound pass, begins the phase's first pass). False (nothing changed) outside a
+     * frame recording or while another extra phase is open.
+     */
+    public boolean beginExtraPhase(ExtraPhase phase) {
+        VkCommandBuffer commandBuffer = Renderer.recordingCommandBuffer("beginExtraPhase");
+        if (commandBuffer == null || this.extraPhase != null || !this.frameOpen)
+            return false;
+        Renderer.getInstance().endRenderPass(commandBuffer);
+        this.extraPhase = phase;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            phase.begin(commandBuffer, stack, this.sceneTarget, true);
+        } catch (RuntimeException e) {
+            this.extraPhase = null;
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                if (Renderer.getInstance().getBoundRenderPass() == null)
+                    this.sceneTarget.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
+            }
+            throw e;
+        }
+        return true;
+    }
+
+    /** NR-1: closes the open extra phase (ends its pass if bound, resumes the main pass). No-op when none is open. */
+    public void endExtraPhase() {
+        if (this.extraPhase == null)
+            return;
+        this.extraPhase = null;
+        VkCommandBuffer commandBuffer = Renderer.recordingCommandBuffer("endExtraPhase");
+        if (commandBuffer == null)
+            return;
+        Renderer.getInstance().endRenderPass(commandBuffer);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
             this.sceneTarget.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
         }
+    }
+
+    public boolean extraPhaseOpen() {
+        return this.extraPhase != null;
     }
 
     @Override
@@ -444,7 +513,7 @@ public class DefaultMainPass implements MainPass {
 
         // Check if render pass is using the framebuffer
         RenderPass boundRenderPass = Renderer.getInstance().getBoundRenderPass();
-        if (boundRenderPass == this.mainRenderPass || boundRenderPass == this.auxRenderPass)
+        if (isMainTargetBound())
             Renderer.getInstance().endRenderPass(commandBuffer);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -485,6 +554,8 @@ public class DefaultMainPass implements MainPass {
     @Override
     public boolean isMainTargetBound() {
         RenderPass boundRenderPass = Renderer.getInstance().getBoundRenderPass();
-        return boundRenderPass == this.mainRenderPass || boundRenderPass == this.auxRenderPass;
+        ExtraPhase phase = this.extraPhase;
+        return boundRenderPass == this.mainRenderPass || boundRenderPass == this.auxRenderPass
+                || (phase != null && boundRenderPass != null && phase.owns(boundRenderPass));
     }
 }

@@ -44,7 +44,30 @@ public class RenderPass {
     AttachmentInfo colorAttachmentInfo;
     AttachmentInfo depthAttachmentInfo;
 
+    /**
+     * NR-1 (No-RT G-buffer): extra colour attachments after colour 0, as attachment descriptions 2.. (after the depth one)
+     * and colour references 1.. of the one subpass. Empty for every pass but the deferred ones, which then behave exactly
+     * as before. Loaded or cleared to zero (clear value index = attachment index), stored, layout COLOR_ATTACHMENT_OPTIMAL
+     * in and out; the owner (dev.elemore.iroh.deferred.GBufferTargets) transitions them before the pass begins.
+     */
+    private final int[] extraFormats, extraLoadOps;
+
     public RenderPass(Framebuffer framebuffer, AttachmentInfo colorAttachmentInfo, AttachmentInfo depthAttachmentInfo) {
+        this(framebuffer, colorAttachmentInfo, depthAttachmentInfo, new int[0], new int[0]);
+    }
+
+    /** NR-1: a pass with extra colour attachments ({@code formats[i]}, {@code loadOps[i]} LOAD or CLEAR); needs colour 0 and depth. */
+    public static RenderPass withExtraColor(Framebuffer framebuffer, AttachmentInfo colorAttachmentInfo, AttachmentInfo depthAttachmentInfo,
+                                            int[] formats, int[] loadOps) {
+        if (colorAttachmentInfo == null || depthAttachmentInfo == null || formats.length != loadOps.length || formats.length == 0)
+            throw new IllegalArgumentException("extra colour attachments need colour 0, depth and one load op per format");
+        return new RenderPass(framebuffer, colorAttachmentInfo, depthAttachmentInfo, formats.clone(), loadOps.clone());
+    }
+
+    private RenderPass(Framebuffer framebuffer, AttachmentInfo colorAttachmentInfo, AttachmentInfo depthAttachmentInfo,
+                       int[] extraFormats, int[] extraLoadOps) {
+        this.extraFormats = extraFormats;
+        this.extraLoadOps = extraLoadOps;
         this.framebuffer = framebuffer;
         this.colorAttachmentInfo = colorAttachmentInfo;
         this.depthAttachmentInfo = depthAttachmentInfo;
@@ -55,7 +78,7 @@ public class RenderPass {
         if (depthAttachmentInfo != null)
             count++;
 
-        this.attachmentCount = count;
+        this.attachmentCount = count + extraFormats.length;
         this.dependencyKind = colorAttachmentInfo == null ? 0
                 : colorAttachmentInfo.finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ? 1
                 : colorAttachmentInfo.finalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? 2 : 0;
@@ -101,8 +124,21 @@ public class RenderPass {
                         .attachment(0)
                         .layout(colorLayout);
 
-                subpass.colorAttachmentCount(1);
-                subpass.pColorAttachments(VkAttachmentReference.calloc(1, stack).put(0, colorAttachmentRef));
+                int colours = 1 + extraFormats.length;
+                VkAttachmentReference.Buffer colourRefs = VkAttachmentReference.calloc(colours, stack).put(0, colorAttachmentRef);
+                for (int e = 0; e < extraFormats.length; e++) { // NR-1: descriptions 2.. (after depth), references 1..
+                    attachments.get(2 + e).format(extraFormats[e])
+                            .samples(VK_SAMPLE_COUNT_1_BIT)
+                            .loadOp(extraLoadOps[e])
+                            .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                            .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                            .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                            .initialLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                            .finalLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    colourRefs.get(1 + e).attachment(2 + e).layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                }
+                subpass.colorAttachmentCount(colours);
+                subpass.pColorAttachments(colourRefs);
 
                 ++i;
             }
@@ -213,9 +249,11 @@ public class RenderPass {
         renderArea.extent().set(framebuffer.getWidth(), framebuffer.getHeight());
         renderPassInfo.renderArea(renderArea);
 
-        VkClearValue.Buffer clearValues = VkClearValue.malloc(2, stack);
+        VkClearValue.Buffer clearValues = VkClearValue.malloc(2 + extraFormats.length, stack);
         clearValues.get(0).color().float32(VRenderSystem.clearColor);
         clearValues.get(1).depthStencil().set(1.0f, 0);
+        for (int e = 0; e < extraFormats.length; e++) // NR-1: G-buffer attachments clear to all-zero bits (= invalid texel)
+            clearValues.get(2 + e).color().uint32(0, 0).uint32(1, 0).uint32(2, 0).uint32(3, 0);
 
         renderPassInfo.pClearValues(clearValues);
 
@@ -302,6 +340,20 @@ public class RenderPass {
                 for (long v : feedbackIds) if (v != 0L) vkDestroyRenderPass(Vulkan.getVkDevice(), v, null);
             });
 
+    }
+
+    /** NR-1: colour attachments of the subpass (1 for every pass but the deferred ones); pipelines size their blend state by it */
+    public int colorAttachmentCount() {
+        return colorAttachmentInfo == null ? 0 : 1 + extraFormats.length;
+    }
+
+    /** NR-1: format of extra colour attachment {@code i} (subpass colour location {@code i + 1}) */
+    public int extraColorFormat(int i) {
+        return extraFormats[i];
+    }
+
+    public int extraColorCount() {
+        return extraFormats.length;
     }
 
     public long getId() {
