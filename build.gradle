@@ -277,6 +277,16 @@ tasks.register('materialTest', JavaExec) {
 	jvmArgs '-ea'
 }
 
+// NR-1: material packing for the GPU (cell map, table, planes, mips), atlas walk, host accounting. ./gradlew materialGameTest ; last line "# materialGame PASS n/n"
+tasks.register('materialGameTest', JavaExec) {
+	group = 'verification'
+	description = 'NR-1: material GPU packing, atlas source walk, host accounting (no GPU, no Minecraft)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.material.MaterialGameTest'
+	jvmArgs '-ea', '-Xmx3g'
+}
+
 // perf/frame-attrib: -Diroh.slowFrames ring/record/summary on a fake clock. ./gradlew slowFramesTest
 tasks.register('slowFramesTest', JavaExec) {
 	group = 'verification'
