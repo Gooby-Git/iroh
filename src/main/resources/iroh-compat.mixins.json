@@ -12,6 +12,7 @@
     "gl.GLM",
     "gl.GlStateManagerFboM",
     "reload.LoadingOverlayM",
+    "material.TextureAtlasMaterialM",
     "compat.watermedia.GLEngineM",
     "compat.satin.RenderTargetSatinM"
   ],

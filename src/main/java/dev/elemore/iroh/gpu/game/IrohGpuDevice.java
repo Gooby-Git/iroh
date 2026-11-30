@@ -131,6 +131,11 @@ public final class IrohGpuDevice extends VkGpuDevice {
     /** Iroh's own textures by key: {@code iroh:block_atlas} (nearest, its mips), {@code iroh:lightmap} (linear). */
     @Override
     protected VkImg resolveExternal(String key) {
+        if (key.startsWith("iroh:gbuffer")) { // NR-1: the No-RT G-buffer images (nearest, integer formats), null when not allocated
+            VulkanImage g = dev.elemore.iroh.deferred.DeferredRuntime.gbufferImage(key.equals("iroh:gbuffer_translucent"));
+            if (g == null) return null;
+            return new VkImg(g.getId(), g.getImageView(), g.format, g.width, g.height, VK_IMAGE_ASPECT_COLOR_BIT, 1, false, readyForSampling(g), g);
+        }
         net.minecraft.resources.ResourceLocation id = switch (key) {
             case "iroh:block_atlas" -> net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS;
             case "iroh:lightmap" -> dev.elemore.iroh.compat.LightmapFilter.lightmapLocation();
@@ -206,6 +211,32 @@ public final class IrohGpuDevice extends VkGpuDevice {
         MainDepth.copy(this, (VkImg) dst);
     }
 
+    /** NR-1: the scene colour (active set) into an api target of its format and size: pass break, image copy, resume. */
+    @Override
+    public void copyMainColor(Object dst) {
+        VkImg t = (VkImg) dst;
+        var g = Renderer.getInstance().getMainPass().getColorAttachment();
+        VulkanImage src = g == null ? null : g.getVulkanImage();
+        if (src == null) throw new IllegalStateException("no main colour");
+        if (src.width != t.width || src.height != t.height || src.format != t.format)
+            throw new IllegalArgumentException("main colour copy: target " + t.width + "x" + t.height + "/" + t.format + " != " + src.width + "x" + src.height + "/" + src.format);
+        VulkanImage.endPassRunResume(() -> {
+            VkCommandBuffer cmd = Renderer.getCommandBuffer();
+            try (MemoryStack s = stackPush()) {
+                int old = src.getCurrentLayout();
+                src.transitionImageLayout(s, cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                barrier(dev.elemore.iroh.gpu.GpuCore.TARGET_STAGES, dev.elemore.iroh.gpu.GpuCore.TARGET_ACCESS, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                VkImageCopy.Buffer r = VkImageCopy.calloc(1, s);
+                r.srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+                r.dstSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+                r.extent().width(src.width).height(src.height).depth(1);
+                vkCmdCopyImage(cmd, src.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image, VK_IMAGE_LAYOUT_GENERAL, r);
+                barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, dev.elemore.iroh.gpu.GpuCore.TARGET_STAGES, dev.elemore.iroh.gpu.GpuCore.TARGET_ACCESS);
+                if (old != VK_IMAGE_LAYOUT_UNDEFINED) src.transitionImageLayout(s, cmd, old);
+            }
+        });
+    }
+
     @Override public int mainColorFormat() { return net.vulkanmod.vulkan.framebuffer.SceneTarget.COLOR_FORMAT; }
     @Override public int mainDepthFormat() { return Vulkan.getDefaultDepthFormat(); }
 
@@ -216,6 +247,7 @@ public final class IrohGpuDevice extends VkGpuDevice {
      */
     @Override
     public void beginMainRendering() {
+        dev.elemore.iroh.deferred.DeferredRuntime.yieldToJoin(); // NR-1: an api join never lands inside the G-buffer pass
         dev.elemore.iroh.render.MainPassArbiter.prepareJoin(GAME);
         int w = 1, h = 1;
         if (Renderer.getInstance().getMainPass() instanceof net.vulkanmod.vulkan.pass.DefaultMainPass dmp) {

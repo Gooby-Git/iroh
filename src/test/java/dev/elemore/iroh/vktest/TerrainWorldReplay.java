@@ -312,7 +312,7 @@ public final class TerrainWorldReplay {
 
     // ------------------------------------------------------------------------------------------------ device
 
-    static final class Dev {
+    static class Dev { // NR-1: DeferredReplay extends it
         VkDevice dev;
         VkQueue queue;
         VkPhysicalDeviceMemoryProperties mp;

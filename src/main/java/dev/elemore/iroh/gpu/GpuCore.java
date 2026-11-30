@@ -1187,6 +1187,15 @@ public final class GpuCore {
         device.copyMainDepth(t.dev);
     }
 
+    /** NR-1: the main colour (active set, its format) into {@code target} (RGBA8 = the main colour format); outside a pass. */
+    public void mainColorCopy(RenderTargetHandle target) {
+        Target t = target(target);
+        if (t.format.vkFormat != device.mainColorFormat()) throw new IllegalArgumentException("mainColorCopy into a target of the main colour format");
+        checkOutside("mainColorCopy");
+        fitPhase(t);
+        device.copyMainColor(t.dev);
+    }
+
     public void copyTarget(RenderTargetHandle src, RenderTargetHandle dst) {
         require41("IrohTargets.copy");
         Target a = target(src), b = target(dst);

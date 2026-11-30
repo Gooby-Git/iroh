@@ -143,6 +143,11 @@ public interface GpuDevice {
      */
     void copyMainDepth(Object dst);
 
+    /** NR-1: copies the main colour into {@code dst} (same format and size as the main colour now). Default: unsupported. */
+    default void copyMainColor(Object dst) {
+        throw new UnsupportedOperationException("main colour copy");
+    }
+
     /** VL-6a: {@code vkFormat} works as a depth target here (attachment + sampled + transfer). DEPTH32F always does. */
     default boolean supportsDepthTarget(int vkFormat) {
         return vkFormat == org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT;
