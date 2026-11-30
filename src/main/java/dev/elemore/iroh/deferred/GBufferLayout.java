@@ -12,13 +12,13 @@ package dev.elemore.iroh.deferred;
  * <p>
  * Opaque words: x shading normal oct16x2; y albedo sRGB rgb8 | roughness8 (perceptual, GGX alpha = r^2) << 24;
  * z geometric normal oct8x2 | block light8 << 16 | sky light8 << 24; w material id u16 | flags u8 << 16 | LabPBR f0 byte << 24
- * ({@code MaterialIds.packGBuffer(id, flags | f0 << 8)}). Translucent: x normal oct16x2; y material id u16 | medium u8 << 16 | flags u8 << 24.
+ * ({@code MaterialIds.packGBuffer(id, flags | f0 << 8)}). Translucent (16-bit channels): x, y normal oct16; z material id; w medium u8 | flags u8 << 8.
  */
 public final class GBufferLayout {
     private GBufferLayout() {}
 
-    /** VK_FORMAT_R32G32B32A32_UINT / VK_FORMAT_R32G32_UINT */
-    public static final int OPAQUE_FORMAT = 107, TRANSLUCENT_FORMAT = 104;
+    /** VK_FORMAT_R32G32B32A32_UINT / VK_FORMAT_R16G16B16A16_UINT (R32G32_UINT: lavapipe stores garbage, deferredReplay) */
+    public static final int OPAQUE_FORMAT = 107, TRANSLUCENT_FORMAT = 95;
     public static final int OPAQUE_BYTES = 16, TRANSLUCENT_BYTES = 8;
 
     public static final int F_VALID = 1, F_SPRITE = 2, F_ENTITY = 4, F_LOD = 8, F_AXIS = 16, F_EMISSIVE = 32;
@@ -100,9 +100,14 @@ public final class GBufferLayout {
     public static int f0Byte(int[] g) { return g[3] >>> 24; }
     public static boolean valid(int[] g) { return (flags(g) & F_VALID) != 0; }
 
+    /** four 16-bit channels as ints */
     public static int[] packTranslucent(float[] n, int materialId, int medium, int flags) {
-        return new int[]{oct16(n[0], n[1], n[2]), (materialId & 0xFFFF) | (medium & 0xFF) << 16 | (flags & 0xFF) << 24};
+        int o = oct16(n[0], n[1], n[2]);
+        return new int[]{o & 0xFFFF, o >>> 16, materialId & 0xFFFF, (medium & 0xFF) | (flags & 0xFF) << 8};
     }
 
-    public static int medium(int[] t) { return t[1] >>> 16 & 0xFF; }
+    public static int medium(int[] t) { return t[3] & 0xFF; }
+    public static int translucentFlags(int[] t) { return t[3] >>> 8 & 0xFF; }
+    public static int translucentMaterial(int[] t) { return t[2]; }
+    public static float[] translucentNormal(int[] t) { return unoct16(t[0] | t[1] << 16); }
 }

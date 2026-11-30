@@ -1,6 +1,7 @@
 package dev.elemore.iroh.vktest;
 
 import dev.elemore.iroh.deferred.GBufferLayout;
+import dev.elemore.iroh.material.MaterialRecord;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.shader.ShaderLoadUtil;
 import net.vulkanmod.vulkan.shader.SPIRVUtils;
@@ -229,8 +230,11 @@ public final class DeferredReplay {
         VkPhysicalDevice phys = Float16Repro.phys;
         PointerBuffer pp = s.mallocPointer(1);
         VkDeviceQueueCreateInfo.Buffer q = VkDeviceQueueCreateInfo.calloc(1, s).sType$Default().queueFamilyIndex(0).pQueuePriorities(s.floats(1f));
-        TerrainWorldReplay.ck(vkCreateDevice(phys, VkDeviceCreateInfo.calloc(s).sType$Default().pQueueCreateInfos(q), null, pp), "vkCreateDevice");
-        d.dev = new VkDevice(pp.get(0), phys, VkDeviceCreateInfo.calloc(s).sType$Default().pQueueCreateInfos(q));
+        // the game device's feature for this path (DeviceManager -> PackDeviceFeatures.apply): independentBlend
+        VkPhysicalDeviceFeatures en = VkPhysicalDeviceFeatures.calloc(s).independentBlend(true);
+        VkDeviceCreateInfo dci = VkDeviceCreateInfo.calloc(s).sType$Default().pQueueCreateInfos(q).pEnabledFeatures(en);
+        TerrainWorldReplay.ck(vkCreateDevice(phys, dci, null, pp), "vkCreateDevice");
+        d.dev = new VkDevice(pp.get(0), phys, dci);
         VkDevice dev = d.dev;
         d.undo.push(() -> vkDestroyDevice(dev, null));
         vkGetDeviceQueue(dev, 0, 0, pp);
@@ -261,7 +265,7 @@ public final class DeferredReplay {
         upload(s, d, d.lightmap[0], 16, 16, lightmapTexels());
         upload(s, d, d.cell[0], 1, 1, new byte[]{(byte) MATERIAL_ID, 0});
         byte[] tab = new byte[8 * 16];
-        int fl = dev.elemore.iroh.material.MaterialRecord.F_WATER;
+        int fl = MaterialRecord.F_WATER;
         tab[MATERIAL_ID * 16 + 8] = (byte) fl; // word z = flags | ...
         upload(s, d, d.table[0], 8, 1, tab);
         upload(s, d, d.spec[0], 1, 1, SPEC);
@@ -341,6 +345,7 @@ public final class DeferredReplay {
         d.trans = TerrainWorldReplay.image(s, d, W, H, GBufferLayout.TRANSLUCENT_FORMAT, usage, VK_IMAGE_ASPECT_COLOR_BIT);
         d.fbTrans = framebuffer(s, d, d.transRp, d.color[1], d.depth[1], d.trans[1]);
         d.pTransGb = pipeline(s, d, d.transRp, vsG, fsTG, 2, 0xF, true, true);
+        String base = ShaderLoadUtil.class.getResource("/assets/vulkanmod").toExternalForm() + "/shaders/basic";
         return d;
     }
 
@@ -436,6 +441,13 @@ public final class DeferredReplay {
         return new int[]{(int) ((v.x / v.w * 0.5f + 0.5f) * W), (int) ((v.y / v.w * 0.5f + 0.5f) * H)};
     }
 
+    static int[] shorts(byte[] g, int x, int y) {
+        ByteBuffer b = ByteBuffer.wrap(g).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int[] o = new int[4];
+        for (int i = 0; i < 4; i++) o[i] = b.getShort(((y * W + x) * 4 + i) * 2) & 0xFFFF;
+        return o;
+    }
+
     static boolean near(float[] a, float[] b, float eps) {
         for (int i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > eps) return false;
         return true;
@@ -458,6 +470,9 @@ public final class DeferredReplay {
                 vkGetPhysicalDeviceProperties(Float16Repro.phys, p);
                 why = dev.elemore.iroh.deferred.GBufferFormats.reason(a.optimalTilingFeatures(), b.optimalTilingFeatures(), p.limits().maxColorAttachments(), p.limits().maxFragmentOutputAttachments());
                 if (why == null && (c.optimalTilingFeatures() & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) why = "R16_UINT not sampled (material cell map)";
+                VkPhysicalDeviceFeatures pf = VkPhysicalDeviceFeatures.calloc(s);
+                vkGetPhysicalDeviceFeatures(Float16Repro.phys, pf);
+                if (why == null && !pf.independentBlend()) why = "independentBlend not offered";
             }
             if (why != null) {
                 System.out.println("# deferred SKIP G-buffer gate refuses this device: " + why + " (the game runs the No-RT look passes without a G-buffer)");
@@ -532,12 +547,17 @@ public final class DeferredReplay {
                 }
                 check("every valid G-buffer texel has an opaque forward pixel (" + kept + " valid, " + holes + " mismatched)", holes == 0 && kept > 0);
                 // (4) translucent front surface: water quad, +y normal, medium water from the table flags
-                int[] wpx = project(-3f, -2.8f, -7.5f);
-                int[] tt = texel(t, wpx[0], wpx[1], 2);
-                float[] wn = GBufferLayout.unoct16(tt[0]);
-                check("translucent front surface @" + wpx[0] + "," + wpx[1] + ": +y normal " + Arrays.toString(wn) + ", medium " + GBufferLayout.medium(tt) + ", material " + (tt[1] & 0xFFFF),
-                        near(wn, new float[]{0, 1, 0}, 1e-4f) && GBufferLayout.medium(tt) == GBufferLayout.MEDIUM_WATER && (tt[1] & 0xFFFF) == MATERIAL_ID
-                                && ((tt[1] >>> 24) & GBufferLayout.F_VALID) != 0);
+                // every written texel is the water quad's: +y normal, water medium from the table flags, material id, valid
+                int validT = 0, badT = 0;
+                for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++) {
+                    int[] tt = shorts(t, xx, yy);
+                    if ((GBufferLayout.translucentFlags(tt) & GBufferLayout.F_VALID) == 0) continue;
+                    validT++;
+                    if (!near(GBufferLayout.translucentNormal(tt), new float[]{0, 1, 0}, 1e-4f) || GBufferLayout.medium(tt) != GBufferLayout.MEDIUM_WATER
+                            || GBufferLayout.translucentMaterial(tt) != MATERIAL_ID || (GBufferLayout.translucentFlags(tt) & GBufferLayout.F_AXIS) == 0) badT++;
+                }
+                check("translucent front surface: " + validT + " texels written (water quad), " + badT + " not +y / water / id " + MATERIAL_ID,
+                        validT > 50 && badT == 0);
                 // (5) a forward pipeline inside the G-buffer pass: write mask 0 keeps the G-buffer cleared, colour unchanged
                 frame(s, d, d.rpGb, d.fbGb, d.pFwdInGb, 0L, 0L, 0L, counts);
                 byte[] c5 = read(s, d, d.color[0], 4);

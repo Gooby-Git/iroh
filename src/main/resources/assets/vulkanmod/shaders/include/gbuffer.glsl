@@ -8,10 +8,12 @@
 //      multiplies by the lightmap light) | perceptual roughness unorm8 << 24 (GGX alpha = r^2; 1 = unset/rough)
 //   z: geometric normal oct 8+8 | block light unorm8 << 16 | sky light unorm8 << 24 (interpolated vertex levels / 15)
 //   w: material id u16 (dev.elemore.iroh.material.MaterialIds) | G-buffer flags u8 << 16 | LabPBR f0/metal byte << 24
-// Translucent front surface, R32G32_UINT (8 B/px), written by translucent terrain (front-most wins: drawn back to front
-// with depth write; the depth itself is the main depth after the translucent layer):
-//   x: normal oct 16+16
-//   y: material id u16 | medium u8 << 16 | flags u8 << 24
+// Translucent front surface, R16G16B16A16_UINT (8 B/px), written by translucent terrain (front-most wins: drawn back to
+// front with depth write; the depth itself is the main depth after the translucent layer). (R32G32_UINT was the first
+// choice: lavapipe 26.x stores garbage into it for about half the fragments, deferredReplay; RGBA16UI is equally mandatory.)
+//   x, y: normal oct 16 + 16
+//   z: material id u16
+//   w: medium u8 | flags u8 << 8
 // Emission lives in the material record / _s plane (decoded where it is used); motion vectors are the velocity image.
 
 #ifndef IROH_GBUFFER_GLSL
@@ -92,8 +94,9 @@ uint gbMaterial(uvec4 g) { return g.w & 0xFFFFu; }
 uint gbFlags(uvec4 g) { return (g.w >> 16) & 0xFFu; }
 uint gbF0(uvec4 g) { return g.w >> 24; }
 
-uvec2 gbPackTranslucent(vec3 n, uint materialId, uint medium, uint flags) {
-    return uvec2(gbOct16(n), (materialId & 0xFFFFu) | (medium & 0xFFu) << 16 | (flags & 0xFFu) << 24);
+uvec4 gbPackTranslucent(vec3 n, uint materialId, uint medium, uint flags) {
+    uint o = gbOct16(n);
+    return uvec4(o & 0xFFFFu, o >> 16, materialId & 0xFFFFu, (medium & 0xFFu) | (flags & 0xFFu) << 8);
 }
 
 #endif

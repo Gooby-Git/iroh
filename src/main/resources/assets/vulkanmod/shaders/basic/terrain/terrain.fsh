@@ -64,8 +64,8 @@ void main() {
         vec3 albedo = clamp(gbTex.rgb * gbTint.rgb, 0.0, 1.0); // what the forward path multiplies by the lightmap light
         bool axis = gbSnapAxis(gbN);
         vec3 ns = gbN;
-        if (axis) { // LabPBR 1.3 _n: rg = tangent-space xy (OpenGL, +g = texture up), z reconstructed
-            vec2 xy = gbNrm.rg * 2.0 - 1.0;
+        if (axis) { // LabPBR 1.3 _n: rg = tangent-space xy (OpenGL, +g = texture up), z reconstructed; byte 128 = 0 exactly
+            vec2 xy = clamp((round(gbNrm.rg * 255.0) - 128.0) / 127.0, -1.0, 1.0);
             ns = normalize(gbCubeTbn(gbN) * vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))));
         }
         uint mat = texelFetch(Sampler3, ivec2(texCoord0 * vec2(textureSize(Sampler3, 0))), 0).r;

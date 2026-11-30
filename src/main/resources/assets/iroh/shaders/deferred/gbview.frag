@@ -15,9 +15,9 @@ void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     int m = int(pc.mode.x);
     if (m == 8) {
-        uvec2 t = texelFetch(gtrans, px, 0).xy;
-        if (((t.y >> 24) & GB_VALID) == 0u) discard;
-        fragColor = vec4(gbUnoct16(t.x) * 0.5 + 0.5, 1.0) * (((t.y >> 16) & 0xFFu) == GB_MEDIUM_WATER ? vec4(0.6, 0.8, 1.0, 1.0) : vec4(1.0));
+        uvec4 t = texelFetch(gtrans, px, 0);
+        if (((t.w >> 8) & GB_VALID) == 0u) discard;
+        fragColor = vec4(gbUnoct16(t.x | t.y << 16) * 0.5 + 0.5, 1.0) * ((t.w & 0xFFu) == GB_MEDIUM_WATER ? vec4(0.6, 0.8, 1.0, 1.0) : vec4(1.0));
         return;
     }
     uvec4 gb = texelFetch(gbuf, px, 0);

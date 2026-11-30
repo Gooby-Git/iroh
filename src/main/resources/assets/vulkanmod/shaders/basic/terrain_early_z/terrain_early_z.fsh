@@ -19,12 +19,12 @@ layout(location = 2) in float vertexDistance;
 
 layout(location = 0) out vec4 fragColor;
 #ifdef IROH_GBUFFER_TRANSLUCENT
-// NR-1 No-RT translucent front surface (include/gbuffer.glsl, R32G32_UINT at attachment 1): normal, material id, medium.
+// NR-1 No-RT translucent front surface (include/gbuffer.glsl, R16G16B16A16_UINT at attachment 1): normal, material id, medium.
 // fragColor is computed exactly as in the forward shader. Sampler3 = material id per atlas cell, Sampler4 = the material
 // table (RGBA32UI, 256 records per row; dev.elemore.iroh.material.MaterialRecord words).
 #include "gbuffer.glsl"
 layout(location = 6) in vec3 gbPos;
-layout(location = 1) out uvec2 gbOut;
+layout(location = 1) out uvec4 gbOut;
 layout(binding = 4) uniform usampler2D Sampler3;
 layout(binding = 5) uniform usampler2D Sampler4;
 const uint F_WATER = 1u << 3, F_GLASS = 1u << 4, F_ICE = 1u << 8; // MaterialRecord flags
