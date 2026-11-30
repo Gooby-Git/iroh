@@ -400,7 +400,7 @@ final class PackRuntimeImpl {
             if (cap != null && lc.executor() != null)
                 if (full)
                     lc.executor().onStage = st0 -> {
-                        if (st0.equals("deferred") && lc.executor().onStage != null) {
+                        if (st0.equals(CAPTURE_STAGE) && lc.executor().onStage != null) {
                             lc.executor().onStage = null;
                             startCapture(cap, f, true);
                         }
@@ -577,30 +577,37 @@ final class PackRuntimeImpl {
         if (!worldFrame || world.phase() != WorldPass.Phase.OPAQUE)
             return;
         WorldPass w = world;
-        // IRIS-4b: a capture request is taken at "deferred" here too. Since IRIS-3 turned the world pass on by default
-        // in FULL mode, only rest() (no world pass) consumed captureDir: every capture answered "ok" and was never
-        // written, and the next request was refused "a capture is in progress".
+        // IRIS-4b: a capture request is taken here too (deferred runs in this segment, composite in worldEndFrame).
+        // Since IRIS-3 turned the world pass on by default in FULL mode, only rest() (no world pass) consumed
+        // captureDir: every capture answered "ok" and was never written, and the next request was refused.
         Path cap = captureDir;
-        String f = folder;
         VulkanImage.endPassRunResume(() -> lc.segment(() -> {
             prepImported();
-            FrameExecutor ex = w.executor();
-            if (cap != null)
-                ex.onStage = st0 -> {
-                    if (st0.equals("deferred") && ex.onStage != null) {
-                        ex.onStage = null;
-                        startCapture(cap, f, true);
-                    }
-                };
+            FrameExecutor ex = armCapture(w, cap);
             try {
                 w.translucent(inputs);
             } finally {
                 ex.onStage = null;
             }
         }));
-        if (cap != null && captureDir == cap) // the stage never came (failed segment): drop the request, do not wedge
-            captureDir = null;
         checkLc();
+    }
+
+    /** IRIS-4b: the stage a capture is taken at (-Diroh.pack.captureStage, default deferred; composite = after water) */
+    static final String CAPTURE_STAGE = System.getProperty("iroh.pack.captureStage", "deferred");
+
+    /** world-pass segments: take a pending capture when {@link #CAPTURE_STAGE} begins in this segment */
+    private FrameExecutor armCapture(WorldPass w, Path cap) {
+        FrameExecutor ex = w.executor();
+        String f = folder;
+        if (cap != null)
+            ex.onStage = st0 -> {
+                if (st0.equals(CAPTURE_STAGE) && ex.onStage != null && captureDir == cap) {
+                    ex.onStage = null;
+                    startCapture(cap, f, true);
+                }
+            };
+        return ex;
     }
 
     /** END: composite, final, raster-over, present; hooks off */
@@ -608,10 +615,18 @@ final class PackRuntimeImpl {
         if (!worldFrame)
             return;
         WorldPass w = world;
+        Path cap = captureDir;
         VulkanImage.endPassRunResume(() -> lc.segment(() -> {
             prepImported();
-            w.end(inputs);
+            FrameExecutor ex = armCapture(w, cap);
+            try {
+                w.end(inputs);
+            } finally {
+                ex.onStage = null;
+            }
         }));
+        if (cap != null && captureDir == cap) // the stage never came this frame: drop the request, do not wedge
+            captureDir = null;
         worldFrame = false;
         SubstitutionHook.active = null;
         Substitution.setBit(Substitution.WORLD, false);
@@ -834,9 +849,9 @@ final class PackRuntimeImpl {
                     Thread t = new Thread(() -> {
                         try {
                             new FrameCapture(packName, folder, "game", full
-                                    ? "IrohDebug.capturePackFrame, FULL mode: real gbuffers + shadow maps before deferred"
+                                    ? "IrohDebug.capturePackFrame, FULL mode: real targets before " + CAPTURE_STAGE
                                     : "IrohDebug.capturePackFrame, post mode (raster colour/depth, flat material)",
-                                    w, h, "deferred", inputs.frameSeconds(), uniforms, images, extents).write(dir);
+                                    w, h, full ? CAPTURE_STAGE : "deferred", inputs.frameSeconds(), uniforms, images, extents).write(dir);
                             log("capture written: " + dir);
                         } catch (Exception ex2) {
                             log("capture failed: " + ex2);
