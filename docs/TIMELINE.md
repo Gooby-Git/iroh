@@ -61,3 +61,7 @@ Offline building is ahead of plan; the in-game batch is now the bottleneck (many
 | H | RT core | Dec 15 - Jan 15 | Dec 10 - Jan 10 | low |
 | I/J/K | denoise, Iroh look (+ARTShade accents), frame gen | Jan 10 - Feb 10 | Jan 5 - Feb 5 | low |
 | M | Full release (RT included) | mid-late Feb 2027 | mid February 2027 | low |
+
+## Added 2026-11-30 (owner)
+
+- POLARIS-INT: Polaris (chamfer + surface slope) built into Iroh as an option, before the full release and before the parchment UI pass. See DECISIONS "Polaris integrated into Iroh as an option". Size estimate M (mesher work + lighting + LOD match + tests); not scheduled yet.

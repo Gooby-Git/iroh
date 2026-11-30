@@ -62,7 +62,7 @@ public final class PackUiTest {
     }
 
     /** IRIS-1: a pack chosen in the options starts FULL (Iris' model); SSBO sizes; post-mode clears per pack */
-    static void irisStartup() {
+    static void irisStartup() throws IOException {
         java.util.function.Function<Object[], Boolean> f = a -> dev.elemore.iroh.shaderpack.runtime.PackStartup.decideFull(
                 (String) a[0], (String) a[1], (Boolean) a[2], (Boolean) a[3]);
         check("iris1: config pack, no properties -> FULL", f.apply(new Object[]{null, null, true, false}));
@@ -129,6 +129,54 @@ public final class PackUiTest {
                         && st.applyAsInt("hand_solid") == Integer.parseInt(mac.get("MC_RENDER_STAGE_HAND_SOLID"))
                         && st.applyAsInt("weather") == Integer.parseInt(mac.get("MC_RENDER_STAGE_RAIN_SNOW"))
                         && st.applyAsInt("lod_vista") == 0);
+        // IRIS-3: gl_MultiTexCoord0 is the true uv (decoded per layout by iroh_Uv0Decode) and gl_TextureMatrix[0] stays as
+        // the pack wrote it (Iris: identity), so mc_midTexCoord (true uv) and gl_TextureMatrix[0] * mc_midTexCoord agree
+        var vu = dev.elemore.iroh.shaderpack.PackGlsl.analyze(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX,
+                "#version 120\nattribute vec4 mc_midTexCoord;\nvarying vec2 uv;\nvarying vec2 mid;\nvoid main() {\n    uv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;\n"
+                        + "    mid = (gl_TextureMatrix[0] * mc_midTexCoord).xy;\n    gl_Position = ftransform();\n}\n");
+        var vr = dev.elemore.iroh.shaderpack.PackGlsl.translate(java.util.Map.of(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX, vu), name -> 1);
+        String vg = vr.glsl.get(dev.elemore.iroh.shaderpack.PackGlsl.Stage.VERTEX);
+        check("iris3: gl_MultiTexCoord0 decoded in main() by iroh_Uv0Decode (wide terrain x32768 grid -> true uv)",
+                vg.contains("in vec4 iroh_InMultiTexCoord0;") && vg.contains("iris_MultiTexCoord0 = vec4(iroh_InMultiTexCoord0.xy * iroh_Uv0Decode.x")
+                        && vr.uniforms.stream().anyMatch(m -> m.name().equals("iroh_Uv0Decode")));
+        // IRIS-3 (RQ-LODGAPS-a): Navidson's level-window discards become the per-column choice, line for line
+        String nav = "    float d = length(vistaRel.xz);\n    int l = int(vistaLevel);\n"
+                + "    if (l + 1 < vistaLevelCount && r < clamp((d - (vistaLevelEnd[l] - vistaBand * 0.5)) / vistaBand, 0.0, 1.0)) discard;\n"
+                + "    if (l > 0 && r >= clamp((d - (vistaLevelStart[l] - vistaBand * 0.5)) / vistaBand, 0.0, 1.0)) discard;\n}\n";
+        boolean[] lc = new boolean[3];
+        String navR = dev.elemore.iroh.shaderpack.LodPull.rewriteLevelChoice(nav, lc);
+        check("iris3: vista level discards -> iroh_lodChoose (same line count, fallback uniform)", lc[2]
+                && navR.contains("if (iroh_LodFallback != 0 ? iroh_lodChoose(d, r, ")
+                && navR.contains(", vistaLevelCount, vistaBand, vistaLevelEnd, iroh_LodFallback) != l : (l + 1 < vistaLevelCount && r < clamp(")
+                && navR.contains("if (iroh_LodFallback == 0 && (l > 0 && r >= clamp((d - (vistaLevelStart[l] - vistaBand * 0.5)) / vistaBand, 0.0, 1.0))) discard;")
+                && navR.split("\n", -1).length == nav.split("\n", -1).length
+                && dev.elemore.iroh.shaderpack.LodPull.coverageFunctions(new boolean[]{true, false, true}).contains("int iroh_lodChoose("));
+        boolean[] lc2 = new boolean[3];
+        check("iris3: other discard text is left alone", dev.elemore.iroh.shaderpack.LodPull.rewriteLevelChoice("if (l > 0) discard;\n", lc2)
+                .equals("if (l > 0) discard;\n") && !lc2[2]);
+        // IRIS-3: every uniform the offline scenes feed is fed in game too (atlasSize was synthetic-only: offline replays
+        // looked right while the game divided by a zero atlas size). Allowlist: fogDensity (Iris 0 under vanilla's linear
+        // fog), rainFactor (an Iris hardcoded per-pack custom uniform)
+        java.util.Set<String> game = new java.util.HashSet<>();
+        for (String gf : new String[]{"GameInputs", "IrisUniformSources", "PackLod", "WorldPassGame"})
+            java.util.regex.Pattern.compile("\"([A-Za-z_0-9]+)\"").matcher(Files.readString(Path.of("src/main/java/dev/elemore/iroh/shaderpack/runtime/" + gf + ".java")))
+                    .results().forEach(m -> game.add(m.group(1)));
+        java.util.List<String> offlineOnly = new java.util.ArrayList<>();
+        for (String sf : new String[]{"SyntheticScene", "SyntheticFullScene"})
+            java.util.regex.Pattern.compile("(?:uniforms\\.put|\\bu)\\(\"([A-Za-z_0-9]+)\"").matcher(Files.readString(Path.of("src/main/java/dev/elemore/iroh/shaderpack/runtime/" + sf + ".java")))
+                    .results().map(m -> m.group(1)).filter(n -> !game.contains(n) && !n.equals("fogDensity") && !n.equals("rainFactor"))
+                    .forEach(offlineOnly::add);
+        check("iris3: no uniform is supplied only offline " + offlineOnly, offlineOnly.isEmpty());
+        // IRIS-3: sky_basic draws split into Iris' SKY / SUNSET / STARS / VOID phases (vanilla renderSky order + shader colour)
+        java.util.function.Function<String, Boolean> skyOk = x -> mac.containsKey("MC_RENDER_STAGE_" + x);
+        double[] starCol = {0.4, 0.4, 0.4, 0.4}, voidCol = {0, 0, 0, 1};
+        String a1 = dev.elemore.iroh.shaderpack.runtime.WorldPass.skyPhase(false, false, starCol),
+                a2 = dev.elemore.iroh.shaderpack.runtime.WorldPass.skyPhase(true, false, starCol),
+                a3 = dev.elemore.iroh.shaderpack.runtime.WorldPass.skyPhase(false, true, starCol),
+                a4 = dev.elemore.iroh.shaderpack.runtime.WorldPass.skyPhase(false, true, voidCol);
+        check("iris3: sky phases disc SKY, fan SUNSET, after the sun STARS (brightness) / VOID (black): " + a1 + " " + a2 + " " + a3 + " " + a4,
+                a1.equals("SKY") && a2.equals("SUNSET") && a3.equals("STARS") && a4.equals("VOID") && skyOk.apply(a3) && skyOk.apply(a4)
+                        && mac.get("MC_RENDER_STAGE_STARS").equals("6") && mac.get("MC_RENDER_STAGE_SUNSET").equals("2"));
         // IRIS-2 (IRIS-5 scope): Iris ShadowMatrices port; expected values = Iris' own ShadowMatrices.Tests (hpl 32, 0.05..256)
         double[] o32 = dev.elemore.iroh.shaderpack.runtime.IrisShadowMatrices.ortho(32, 0.05, 256);
         check("iris2: Iris shadow ortho (hpl 32, near 0.05, far 256) = Iris test matrix",

@@ -1,5 +1,6 @@
 package dev.elemore.iroh.apitest;
 
+import dev.elemore.iroh.shaderpack.runtime.PackStartup;
 import dev.elemore.iroh.rt.game.RtLookArbiter;
 import dev.elemore.iroh.api.IrohCompute;
 import dev.elemore.iroh.api.IrohTargets;
@@ -202,7 +203,13 @@ public final class InteractionTest {
                         && se.contains("lookRefusalLogged"));
         String ps = Files.readString(Path.of("src/main/java/dev/elemore/iroh/shaderpack/runtime/PackStartup.java"));
         check("pack FULL mode (36-byte terrain format) never with the Look RAY_TRACED (RT reads the 16-byte arena)",
-                ps.contains("rt.game.RtSwitch.lookRayTraced()") && ps.contains("&& !"));
+                // RQ-IRIS2-a: a behaviour check (IRIS-1 moved the rule into decideFull's rayTraced argument), plus the
+                // text that feeds it the Look
+                !PackStartup.decideFull(null, null, true, true)
+                        && !PackStartup.decideFull("true", "full", true, true)
+                        && PackStartup.decideFull("true", "full", true, false)
+                        && PackStartup.decideFull(null, null, true, false)
+                        && ps.contains("rt.game.RtSwitch.lookRayTraced()"));
         check("world pass asks the arbiter with RtSwitch.ON (rule 8)", pri.contains("rt.game.RtSwitch.ON);"));
         // rules 9 + 10: T (the RT frame hook) records only through P at WORLD_START, on the active (render-size) set
         String fh = Files.readString(Path.of("src/main/java/dev/elemore/iroh/rt/game/RtFrameHooks.java"));

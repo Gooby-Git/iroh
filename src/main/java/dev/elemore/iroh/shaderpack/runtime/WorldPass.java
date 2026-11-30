@@ -87,6 +87,7 @@ public final class WorldPass {
     private FrameExecutor.SubstPass pendSp;
     private int pendPipe = -1;
     private String pendClass;
+    private boolean pendVertexColour, skyAfterSun; // IRIS-3: sky phase inputs
     private String failure;
     // stats (per frame, published by the caller)
     public int substitutedDraws, substitutedBinds, rasterBinds, passBegins;
@@ -111,6 +112,27 @@ public final class WorldPass {
         perDraw.put("currentRenderedItemId", new double[]{-1});
         perDraw.put("entityColor", new double[4]);
         perDraw.put("moon", new double[1]); // IRIS-2: 1 while the moon texture is bound (sky_textured -> MOON stage)
+        perDraw.put("shaderColor", new double[]{1, 1, 1, 1}); // IRIS-3: RenderSystem's shader colour (stars vs void)
+        perDraw.put("atlasSize", new double[2]); // IRIS-3: bound texture size when it is the block atlas, else 0 (Iris)
+        perDraw.put("gtextureSize", new double[2]); // IRIS-3: bound texture size
+        perDraw.put(SKY_STAGE, new double[]{-1}); // IRIS-3: sky_basic draw's render stage (SKY / SUNSET / STARS / VOID)
+    }
+
+    /** IRIS-3: per-draw override of renderStage for sky_basic draws (-1 = the class's stage) */
+    public static final String SKY_STAGE = "skyStage";
+
+    /**
+     * IRIS-3: Iris' sky phases for a sky_basic (position / position_color) draw, from vanilla's renderSky order: the sky
+     * disc (POSITION, before the sun), the sunrise fan (POSITION_COLOR: SUNSET), then after the sun and moon the stars
+     * (POSITION, shader colour = star brightness) and the dark void disc (POSITION, shader colour 0, 0, 0, 1).
+     */
+    public static String skyPhase(boolean vertexColour, boolean afterSun, double[] shaderColor) {
+        if (vertexColour)
+            return "SUNSET";
+        if (!afterSun)
+            return "SKY";
+        boolean black = shaderColor[0] == 0 && shaderColor[1] == 0 && shaderColor[2] == 0;
+        return black ? "VOID" : "STARS";
     }
 
     public FrameExecutor executor() {
@@ -136,6 +158,7 @@ public final class WorldPass {
         leave();
         this.in = in;
         substitutedDraws = substitutedBinds = rasterBinds = passBegins = 0;
+        skyAfterSun = false;
         for (int i = 0; i < counters.size(); i++) // indexed: no iterator (zero allocation per frame)
             counters.get(i)[0] = 0;
         ex.expectGeometry = true;
@@ -251,6 +274,7 @@ public final class WorldPass {
         pendSp = sp;
         pendPipe = pipe;
         pendClass = tr ? d.translucentClass : d.opaqueClass;
+        pendVertexColour = elements != null && elements.contains("Color");
         enter(sp);
         substitutedBinds++;
         return true;
@@ -284,6 +308,13 @@ public final class WorldPass {
             pj[14] = gp[14];
         }
         src.ids(perDraw);
+        double[] sky = perDraw.get(SKY_STAGE);
+        sky[0] = -1;
+        if ("sky_basic".equals(pendClass))
+            sky[0] = dev.elemore.iroh.shaderpack.StandardMacros.RENDER_STAGES.indexOf(
+                    skyPhase(pendVertexColour, skyAfterSun, perDraw.get("shaderColor")));
+        else if ("sky_textured".equals(pendClass))
+            skyAfterSun = true;
         if (texHandle >= 0) {
             int h = texHandle;
             if (h >= texBinds.length)
