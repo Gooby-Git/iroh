@@ -519,6 +519,7 @@ public final class IrohOptions {
             RenderTier from = RenderTier.parse(config.renderTier) == null ? RenderTier.OFF : RenderTier.parse(config.renderTier);
             config.renderTier = v.name();
             dev.elemore.iroh.rt.game.RtSwitch.tierChanged(v);
+            dev.elemore.iroh.deferred.DeferredRuntime.tierChanged(v); // NR-1: No-RT on/off (hot, no reload)
             String note = TierSwitch.apply(from, v, GAME_SEAMS);
             if (note != null) LOGGER.info("Iroh: render tier {} -> {}: {}", from, v, note);
             else LOGGER.info("Iroh: render tier {} -> {} applied", from, v);

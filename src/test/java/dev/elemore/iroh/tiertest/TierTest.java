@@ -54,8 +54,8 @@ public final class TierTest {
 
     static void enumShape() {
         check("seven tiers in ladder order", Arrays.toString(RenderTier.values()).equals("[OFF, GLSL, NO_RT, LOW, MEDIUM, HIGH, CRAZY]"));
-        check("OFF/GLSL landed, NO_RT..CRAZY not yet (one boolean per tier flips them)",
-                RenderTier.OFF.implemented && RenderTier.GLSL.implemented && !RenderTier.NO_RT.implemented && !RenderTier.LOW.implemented
+        check("OFF/GLSL/NO_RT landed (NR-1), LOW..CRAZY not yet (one boolean per tier flips them)",
+                RenderTier.OFF.implemented && RenderTier.GLSL.implemented && RenderTier.NO_RT.implemented && !RenderTier.LOW.implemented
                         && !RenderTier.MEDIUM.implemented && !RenderTier.HIGH.implemented && !RenderTier.CRAZY.implemented);
         check("only LOW..CRAZY are ray traced", RenderTier.NO_RT.rt() == false && RenderTier.LOW.rt() && RenderTier.CRAZY.rt() && !RenderTier.GLSL.rt());
         check("parse: any case, '-' and ' ' for '_'", RenderTier.parse("no-rt") == RenderTier.NO_RT && RenderTier.parse(" Crazy ") == RenderTier.CRAZY
@@ -100,12 +100,12 @@ public final class TierTest {
                     TierGate.NEEDS_RT.equals(TierGate.reason(t, false, false)) && TierGate.NEEDS_RT.equals(TierGate.reason(t, false, true)));
         }
         check("OFF and GLSL are always selectable (caps off, no dev)", TierGate.selectable(RenderTier.OFF, false, false) && TierGate.selectable(RenderTier.GLSL, false, false));
-        check("NO_RT needs no ray query: with the dev gate it is selectable on a GPU without it",
-                TierGate.selectable(RenderTier.NO_RT, false, true) && TierGate.reason(RenderTier.NO_RT, false, true) == null);
-        for (RenderTier t : new RenderTier[]{RenderTier.NO_RT, RenderTier.LOW, RenderTier.MEDIUM, RenderTier.HIGH, RenderTier.CRAZY}) {
+        check("NO_RT needs no ray query and has landed (NR-1): selectable on a GPU without it, with or without the dev gate",
+                TierGate.selectable(RenderTier.NO_RT, false, true) && TierGate.reason(RenderTier.NO_RT, false, true) == null
+                        && TierGate.selectable(RenderTier.NO_RT, false, false));
+        for (RenderTier t : new RenderTier[]{RenderTier.LOW, RenderTier.MEDIUM, RenderTier.HIGH, RenderTier.CRAZY}) {
             check(t + " with ray query but not landed: 'in development' without -Diroh.dev, selectable with it",
-                    (t == RenderTier.NO_RT || TierGate.IN_DEVELOPMENT.equals(TierGate.reason(t, true, false)))
-                            && TierGate.IN_DEVELOPMENT.equals(TierGate.reason(t, true, false)) && TierGate.reason(t, true, true) == null);
+                    TierGate.IN_DEVELOPMENT.equals(TierGate.reason(t, true, false)) && TierGate.reason(t, true, true) == null);
         }
         check("dev mode is -Diroh.dev=true", !TierGate.devMode() || "true".equals(System.getProperty("iroh.dev")));
         System.setProperty("iroh.dev", "true");
@@ -175,7 +175,7 @@ public final class TierTest {
         check("same tier: no seam call", same.calls.isEmpty());
         Spy offGlsl = new Spy();
         TierSwitch.apply(RenderTier.OFF, RenderTier.NO_RT, offGlsl);
-        check("OFF -> NO_RT touches nothing yet (NO_RT has no seam until NR-1)", offGlsl.calls.isEmpty());
+        check("OFF -> NO_RT touches neither the pack nor RT seam (NR-1's runtime follows the tier row itself: DeferredRuntime.tierChanged)", offGlsl.calls.isEmpty());
         TierSwitch.Seams restart = new TierSwitch.Seams() {
             public void pack(boolean on) { }
             public String rt(boolean on, RenderTier t) { return on ? "restart" : null; }

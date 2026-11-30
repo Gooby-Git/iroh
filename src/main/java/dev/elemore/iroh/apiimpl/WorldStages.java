@@ -22,6 +22,7 @@ public final class WorldStages {
             if (dev.elemore.iroh.temporal.TemporalFrame.IN_WORLD) // P4-1a: camera history for motion vectors
                 dev.elemore.iroh.temporal.TemporalRuntime.onWorldStart(c.x, c.y, c.z, ctx.positionMatrix(), ctx.projectionMatrix());
             FrameHooks.setInWorld(true);
+            dev.elemore.iroh.deferred.DeferredRuntime.worldStart(); // NR-1: No-RT G-buffer variants this frame (off: one check)
             dev.elemore.iroh.shaderpack.runtime.PackRuntime.onWorldStart(); // P3-6 full mode: raster terrain skip flag
             FrameHooks.dispatch(FrameStage.WORLD_START);
         });
@@ -30,6 +31,8 @@ public final class WorldStages {
             FrameHooks.dispatch(FrameStage.AFTER_SKY);
         });
         WorldRenderEvents.BEFORE_ENTITIES.register(ctx -> {
+            if (dev.elemore.iroh.deferred.DeferredRuntime.active()) // NR-1: opaque terrain done: close the G-buffer phase first
+                dev.elemore.iroh.deferred.DeferredRuntime.afterOpaqueTerrain();
             dev.elemore.iroh.shaderpack.runtime.PackRuntime.onBeforeEntities(); // P3-6 full mode (default off)
             FrameHooks.dispatch(FrameStage.AFTER_OPAQUE_TERRAIN);
         });

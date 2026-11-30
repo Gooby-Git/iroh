@@ -1242,6 +1242,8 @@ public class WorldRenderer {
         }
 
         Renderer renderer = Renderer.getInstance();
+        if (dev.elemore.iroh.deferred.DeferredRuntime.active()) // NR-1: the No-RT G-buffer phase of this layer (one volatile read when off)
+            dev.elemore.iroh.deferred.DeferredRuntime.beforeLayer(terrainRenderType);
         var worldArena = this.worldArena; // P2-7a: world-arena terrain (null = per-area buffers)
         GraphicsPipeline pipeline = worldArena != null ? PipelineManager.getTerrainWorldShader(terrainRenderType) : PipelineManager.getTerrainShader(terrainRenderType);
         renderer.bindGraphicsPipeline(pipeline);
@@ -1301,6 +1303,8 @@ public class WorldRenderer {
         // P2-7c: the last opaque layer's call (CUTOUT, made whether or not uniqueOpaqueLayer draws it): Hi-Z retest + pass 2
         if (terrainRenderType == TerrainRenderType.CUTOUT && worldArena != null && this.terrainCull != null)
             this.afterOpaqueLayers(camX, camY, camZ, true);
+        if (dev.elemore.iroh.deferred.DeferredRuntime.active()) // NR-1
+            dev.elemore.iroh.deferred.DeferredRuntime.afterLayer(terrainRenderType);
         if (dev.elemore.iroh.diag.SlowFrames.ON) dev.elemore.iroh.diag.SlowFrames.exit(dev.elemore.iroh.diag.SlowFrames.Phase.TERRAIN_DRAW);
     }
 
