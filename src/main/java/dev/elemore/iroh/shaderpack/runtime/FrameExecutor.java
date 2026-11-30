@@ -920,6 +920,36 @@ public final class FrameExecutor {
     }
 
     private final Map<PassGraph.Pass, PassCache> passCache = new java.util.IdentityHashMap<>();
+    /**
+     * IRIS-4b diagnostic (captures): the uniform-block members of the first batch of every geometry pass, decoded from
+     * the bytes the GPU reads (not the frame map), "pass id -> member -> values"; matrices left out. Lets a capture show
+     * whether a value (atlasSize, renderStage, iroh_Uv0Decode ...) reached the draws.
+     */
+    public Map<String, Map<String, double[]>> batchUniformDump() {
+        Map<String, Map<String, double[]>> out = new java.util.TreeMap<>();
+        for (Map.Entry<PassGraph.Pass, PassCache> e : passCache.entrySet()) {
+            PassCache c = e.getValue();
+            PackData.Unit u = e.getKey().unit == null ? null : data.units.get(e.getKey().unit);
+            if (u == null || c.batchUbos.isEmpty())
+                continue;
+            ByteBuffer b = c.batchUbos.get(0);
+            Map<String, double[]> m = new java.util.TreeMap<>();
+            for (Member mb : layout(u)) {
+                if (mb.cols() > 1 || mb.arr() > 1)
+                    continue;
+                double[] v = new double[mb.rows()];
+                for (int r = 0; r < mb.rows(); r++) {
+                    int pos = mb.off() + r * 4;
+                    if (pos + 4 <= b.capacity())
+                        v[r] = mb.integer() ? b.getInt(pos) : b.getFloat(pos);
+                }
+                m.put(mb.name(), v);
+            }
+            out.put(e.getKey().id, m);
+        }
+        return out;
+    }
+
 
     private int[] abImg = new int[64];
     private String[] abKind = new String[64];

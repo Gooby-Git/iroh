@@ -837,6 +837,7 @@ final class PackRuntimeImpl {
         Map<String, float[]> images = new java.util.concurrent.ConcurrentHashMap<>();
         Map<String, int[]> extents = new LinkedHashMap<>();
         Map<String, double[]> uniforms = inputs.uniformSnapshot();
+        Map<String, Map<String, double[]>> batchBlocks = full ? ex.batchUniformDump() : Map.of(); // IRIS-4b diagnostic
         AtomicInteger left = new AtomicInteger(want.size());
         int w = inputs.width(), h = inputs.height();
         String packName = loaded.data().name;
@@ -852,6 +853,20 @@ final class PackRuntimeImpl {
                                     ? "IrohDebug.capturePackFrame, FULL mode: real targets before " + CAPTURE_STAGE
                                     : "IrohDebug.capturePackFrame, post mode (raster colour/depth, flat material)",
                                     w, h, full ? CAPTURE_STAGE : "deferred", inputs.frameSeconds(), uniforms, images, extents).write(dir);
+                            if (!batchBlocks.isEmpty()) { // IRIS-4b: the first batch's uniform block per geometry pass, as the GPU reads it
+                                StringBuilder sb = new StringBuilder("{");
+                                batchBlocks.forEach((pid, mm) -> {
+                                    if (sb.length() > 1) sb.append(',');
+                                    sb.append('"').append(pid.replace("\"", "'")).append("\":{");
+                                    int[] n = {0};
+                                    mm.forEach((k, v) -> {
+                                        if (n[0]++ > 0) sb.append(',');
+                                        sb.append('"').append(k).append("\":").append(java.util.Arrays.toString(v));
+                                    });
+                                    sb.append('}');
+                                });
+                                java.nio.file.Files.writeString(dir.resolve("batch-uniforms.json"), sb.append('}').toString());
+                            }
                             log("capture written: " + dir);
                         } catch (Exception ex2) {
                             log("capture failed: " + ex2);
