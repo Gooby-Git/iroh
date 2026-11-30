@@ -233,7 +233,7 @@ public class VOptionList extends GuiElement {
 
         for (var entry : this.children) {
             VAbstractWidget widget = entry.widget;
-            if (widget != null && y >= widget.y && y <= widget.y + widget.height) {
+            if (widget != null && entry.shown && y >= widget.y && y <= widget.y + widget.height) {
                 return entry;
             }
         }
@@ -296,7 +296,7 @@ public class VOptionList extends GuiElement {
         for (VOptionList.Entry entry : this.children) {
             var widget = entry.widget;
 
-            if (widget == null || !widget.isMouseOver(mouseX, mouseY))
+            if (widget == null || !entry.shown || !widget.isMouseOver(mouseX, mouseY))
                 continue;
             return widget;
         }
@@ -311,7 +311,9 @@ public class VOptionList extends GuiElement {
             int rowBottom = rowTop + this.itemHeight;
 
             VOptionList.Entry entry = this.getEntry(j);
-            if (rowBottom >= this.y && rowTop <= (this.y + this.height)) {
+            // td-341e90: rows off screen keep the y of their last render; mark them so hover and click skip them
+            entry.shown = rowBottom >= this.y && rowTop <= (this.y + this.height);
+            if (entry.shown) {
                 boolean updateState = this.focused == null;
 
                 entry.render(rowTop, mouseX, mouseY, updateState);
@@ -334,6 +336,8 @@ public class VOptionList extends GuiElement {
     protected static class Entry implements GuiEventListener {
         final VAbstractWidget widget;
         final int margin;
+        /** Drawn in the last renderList pass (inside the list's visible band). */
+        boolean shown;
 
         private Entry(OptionWidget<?> widget, int margin) {
             this.widget = widget;
