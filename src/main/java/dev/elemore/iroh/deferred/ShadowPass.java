@@ -63,12 +63,21 @@ public final class ShadowPass implements AutoCloseable {
         }
         ShadowRaster r = null;
         try {
+            // a pass break: creating a target records its UNDEFINED -> GENERAL barrier, and the game builds this pass inside
+            // the main render pass (Proctor NR-2 run A: 5 x VUID-vkCmdPipelineBarrier-None-07889 when made in place)
+            RenderTargetHandle[] made = new RenderTargetHandle[cascades.length + 2];
+            core.runOutsideMainPass(() -> {
+                for (int i = 0; i < cascades.length; i++)
+                    made[i] = core.createTarget(OWNER, "No-RT shadow cascade " + i, format, size, size, 0);
+                made[cascades.length] = core.createTarget(OWNER, "No-RT depth after terrain", IrohTargets.Format.DEPTH32F, 0, 0, 1);
+                made[cascades.length + 1] = core.createTarget(OWNER, "No-RT depth after entities", IrohTargets.Format.DEPTH32F, 0, 0, 1);
+            });
             for (int i = 0; i < cascades.length; i++) {
-                cascades[i] = core.createTarget(OWNER, "No-RT shadow cascade " + i, format, size, size, 0);
+                cascades[i] = made[i];
                 if (cascades[i] == null) throw new IllegalStateException("cascade refused: " + core.lastRefusal());
             }
-            depth0 = core.createTarget(OWNER, "No-RT depth after terrain", IrohTargets.Format.DEPTH32F, 0, 0, 1);
-            depth1 = core.createTarget(OWNER, "No-RT depth after entities", IrohTargets.Format.DEPTH32F, 0, 0, 1);
+            depth0 = made[cascades.length];
+            depth1 = made[cascades.length + 1];
             if (depth0 == null || depth1 == null) throw new IllegalStateException("depth copies refused: " + core.lastRefusal());
             IrohTargets.Format c = core.mainColor().format(), dz = core.mainDepth().format();
             String vs = DeferredShaders.source("fullscreen.vert"), fs = DeferredShaders.source("shadow_apply.frag");
