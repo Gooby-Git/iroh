@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Iroh pre-push hook template. Blocks vendor binaries, jars, world data, files >50 MB, credentials
+# and secret patterns. Installed by tools/git-hooks/install.sh (copies this file and
+# prepush-check.py into the repo's hooks dir). No bypass flag on purpose; use .prepush-allow for
+# reviewed false positives.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PREPUSH_REMOTE="${1:-origin}"
+exec python3 -I "$here/prepush-check.py" --hook
