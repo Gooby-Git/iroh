@@ -49,6 +49,9 @@ public final class ResourcePlan {
         public boolean optional;       // may be refused by the ladder (custom images under an optional feature)
         public final Set<String> usage = new LinkedHashSet<>();
         public String note = "";
+        /** IRIS-4b: a custom image (image.* directive) with clear=true: zeroed at every frame begin, as Iris
+         *  beginLevelRendering (glClearTexImage) does. Before IRIS-4b it was only a note and never cleared. */
+        public boolean clearEachFrame;
 
         Image(String name, String role) {
             this.name = name;
@@ -240,8 +243,10 @@ public final class ResourcePlan {
             }
             im.usage.addAll(List.of("STORAGE", "SAMPLED", "TRANSFER_DST"));
             im.optional = customOptional;
-            if (o.get("clearEachFrame").getAsBoolean())
+            if (o.get("clearEachFrame").getAsBoolean()) {
                 im.note = "cleared every frame";
+                im.clearEachFrame = true;
+            }
             if (row == null)
                 rp.notes.add("image " + e.getKey() + ": internal format " + o.get("internalFormat") + " unknown");
             rp.images.add(im);

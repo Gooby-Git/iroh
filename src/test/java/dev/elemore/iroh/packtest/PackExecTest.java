@@ -90,6 +90,38 @@ public final class PackExecTest {
                 }
             }
         }
+        // IRIS-4b: a custom image with clear=true (t05 voxel_img) is zeroed at every frame begin (Iris beginLevelRendering);
+        // one with clear=false (light_img, a ping-pong history) never is
+        Path t05 = Paths.get("build/packExec/t05-compute");
+        if (Files.isDirectory(t05)) {
+            PackData data = PackData.load(t05);
+            PackPlan plan = PackPlan.build(data);
+            String folder = plan.frames.keySet().iterator().next();
+            total++;
+            RecordingBackend rec = new RecordingBackend();
+            java.util.Map<Integer, Integer> clears = new java.util.HashMap<>();
+            dev.elemore.iroh.shaderpack.runtime.GpuBackend counting = (dev.elemore.iroh.shaderpack.runtime.GpuBackend) java.lang.reflect.Proxy.newProxyInstance(
+                    PackExecTest.class.getClassLoader(), new Class<?>[]{dev.elemore.iroh.shaderpack.runtime.GpuBackend.class},
+                    (proxy, m, a) -> {
+                        if (m.getName().equals("clear"))
+                            clears.merge((Integer) a[0], 1, Integer::sum);
+                        return m.invoke(rec, a);
+                    });
+            FrameExecutor ex = new FrameExecutor(data, plan, folder, counting, FrameExecutor.cap(1L << 30));
+            SyntheticScene scene = new SyntheticScene(data, plan.frames.get(folder), plan.resources.get(folder), 64, 36);
+            ex.prepare(scene);
+            clears.clear();
+            for (int f = 0; f < 3; f++)
+                ex.frame(scene);
+            Integer vox = ex.images.get("voxel_img"), light = ex.images.get("light_img");
+            int nv = vox == null ? -1 : clears.getOrDefault(vox, 0), nl = light == null ? -1 : clears.getOrDefault(light, 0);
+            if (nv == 3 && nl == 0) {
+                pass++;
+                System.out.println("PASS iris4b: clear=true custom image cleared every frame (voxel_img 3/3), clear=false never (light_img 0)");
+            } else {
+                System.out.println("FAIL iris4b: custom image clears over 3 frames: voxel_img " + nv + " (want 3), light_img " + nl + " (want 0)");
+            }
+        }
         // negative controls: the checks must catch a missing barrier and a reordered pass (Navidson world0)
         Path nav = Paths.get("build/packExec/Navidson");
         if (Files.isDirectory(nav)) {

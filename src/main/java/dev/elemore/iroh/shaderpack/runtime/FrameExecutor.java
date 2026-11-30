@@ -582,6 +582,18 @@ public final class FrameExecutor {
                         clearPlan.add(new Object[]{h, clearColour(t, null, in), t.name.equals("colortex0") && t.clearColor == null});
                 }
             }
+            // IRIS-4b: custom images with clear=true start every frame at zero (Iris beginLevelRendering). They were
+            // never cleared: Complementary's camera-relative voxel_img / wsr_img kept the voxels of every place the
+            // camera had been (ghost solids blocked and broke the coloured light, reflections showed old scenes). Not
+            // on shadow-reuse frames: the shadow pass that refills them does not run then.
+            if (!reuseShadow)
+                for (ResourcePlan.Image im : plan.images) {
+                    if (!im.clearEachFrame || supplied.contains(im.name))
+                        continue;
+                    Integer h = images.get(im.name);
+                    if (h != null)
+                        clearPlan.add(new Object[]{h, new float[4], false});
+                }
         }
         for (String lk : LOD_DEPTHS) { // VL-9: the LOD depth and its copy start every frame empty (far)
             Integer h = images.get(lk);
