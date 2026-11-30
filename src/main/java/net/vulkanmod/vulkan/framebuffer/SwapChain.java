@@ -287,7 +287,16 @@ public class SwapChain extends Framebuffer {
     }
 
     private int getPresentMode(IntBuffer availablePresentModes) {
-        int requestedMode = vsync ? VK_PRESENT_MODE_FIFO_KHR : defUncappedMode;
+        int mask = 0;
+        for (int i = 0; i < availablePresentModes.capacity(); i++) {
+            int m = availablePresentModes.get(i);
+            if (m >= 0 && m < 31) mask |= 1 << m;
+        }
+        dev.elemore.iroh.perf.PerfOptions.supportedPresentModes = mask;
+
+        // PERF-OPTS: an explicit present mode choice (Performance page) overrides the vsync switch; AUTO is the old rule
+        int uncapped = (mask & (1 << defUncappedMode)) != 0 ? defUncappedMode : VK_PRESENT_MODE_FIFO_KHR;
+        int requestedMode = dev.elemore.iroh.perf.PerfOptions.resolvePresent(dev.elemore.iroh.perf.PerfOptions.presentMode, vsync, uncapped, mask);
 
         // FIFO mode is the only mode that has to be supported
         if (requestedMode == VK_PRESENT_MODE_FIFO_KHR)

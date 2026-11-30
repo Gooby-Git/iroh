@@ -45,6 +45,12 @@ public final class PipelinePrewarm {
     /** the on-disk list has been read (kick ran): until then nothing is saved, or the list written by earlier sessions would be replaced by the few loading-screen states */
     private static volatile boolean listLoaded;
     private static volatile PrewarmList.Header lastHeader;
+    /** PERF-OPTS progress for the settings page: states handled / queued by the current or last worker run */
+    private static volatile int progressDone, progressTotal;
+
+    public static String progressLine() {
+        return dev.elemore.iroh.perf.PerfOptions.prewarmLine(progressDone, progressTotal, dev.elemore.iroh.perf.PipelineStats.prewarmFailedCount(), worker != null);
+    }
 
     private PipelinePrewarm() {}
 
@@ -156,12 +162,15 @@ public final class PipelinePrewarm {
     private static void run(List<Entry> entries, List<GraphicsPipeline> pipelines) {
         long t0 = System.nanoTime();
         int made = 0, tried = 0;
+        progressDone = 0;
+        progressTotal = entries.size();
         java.util.Map<String, Long> passes = new java.util.HashMap<>();
         try {
             java.util.Map<String, List<GraphicsPipeline>> byName = new java.util.HashMap<>();
             for (GraphicsPipeline g : pipelines) byName.computeIfAbsent(g.name, k -> new java.util.ArrayList<>()).add(g);
             for (Entry e : entries) {
                 if (stop) break;
+                progressDone++;
                 List<GraphicsPipeline> gs = byName.get(e.pipeline());
                 if (gs == null || e.colorFormat() == 0) continue; // unknown pipeline now; colour-less pass: never used by the renderer
                 long rp = passes.computeIfAbsent(passKey(e), k -> compatiblePass(e.colorFormat(), e.depthFormat(), e.passKind()));

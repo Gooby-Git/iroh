@@ -60,6 +60,7 @@ public final class PipelineStats {
     public static long inFrame() { return inFrame.get(); }
     public static long created() { return created.get(); }
     public static long prewarmed() { return prewarmed.get(); }
+    public static long prewarmFailedCount() { return prewarmFailed.get(); }
     public static long prewarmHits() { return prewarmHits.get(); }
 
     /** one line for the memStats block */

@@ -178,7 +178,16 @@ public abstract class Options {
         return new OptionBlock[]{
                 block(IrohOptions.ADV_CULLING, IrohOptions.ENTITY_CULLING, IrohOptions.UNIQUE_OPAQUE_LAYER,
                         IrohOptions.BACKFACE_CULLING, IrohOptions.INDIRECT_DRAW),
-                block(IrohOptions.BUILDER_THREADS, IrohOptions.CHUNK_BUILD_DEFER_MODE, IrohOptions.FRAME_QUEUE_SIZE)
+                block(IrohOptions.BUILDER_THREADS, IrohOptions.CHUNK_BUILD_DEFER_MODE, IrohOptions.FRAME_QUEUE_SIZE,
+                        dev.elemore.iroh.perf.PerfOptions.PRESENT_MODE),
+                // PERF-OPTS: chunk streaming switches (HITCH-1 defaults, all on)
+                block(dev.elemore.iroh.perf.PerfOptions.BLOCK_GEOMETRY_CACHE, dev.elemore.iroh.perf.PerfOptions.BULK_CHUNK_UPDATES,
+                        dev.elemore.iroh.perf.PerfOptions.INTAKE_BUDGET, dev.elemore.iroh.perf.PerfOptions.MEMORY_POOL),
+                // PERF-OPTS: shader and pipeline pre-compiling, with progress
+                new OptionBlock("", concat(rows(dev.elemore.iroh.perf.PerfOptions.PIPELINE_PREWARM, dev.elemore.iroh.perf.PerfOptions.PIPELINE_DISK_CACHE,
+                        dev.elemore.iroh.perf.PerfOptions.SPIRV_DISK_CACHE), new Option<?>[]{
+                        info("performance.precompile", () -> Component.literal(net.vulkanmod.vulkan.shader.PipelinePrewarm.progressLine())),
+                        info("performance.memoryPool", () -> Component.literal(dev.elemore.iroh.perf.AreaArena.statsLine()))}))
         };
     }
 
@@ -273,7 +282,10 @@ public abstract class Options {
         InfoOption file = info("advanced.configFile", () -> Component.literal("config/" + IrohOptions.FILE));
         InfoOption threads = info("advanced.cpus", () -> Component.literal(String.valueOf(Runtime.getRuntime().availableProcessors())));
         return new OptionBlock[]{
-                new OptionBlock("", new Option<?>[]{device}),
+                new OptionBlock("", concat(new Option<?>[]{device}, rows(IrohOptions.MAX_DEVICE_MEMORY))),
+                new OptionBlock("", new Option<?>[]{
+                        info("advanced.gpu", () -> Component.literal(DeviceManager.device.deviceName)),
+                        info("advanced.vram", Options::vramText)}),
                 new OptionBlock("", new Option<?>[]{file, threads})
         };
     }
@@ -306,6 +318,11 @@ public abstract class Options {
     // =====================================================================================================
     // helpers
     // =====================================================================================================
+
+    private static Component vramText() {
+        var b = dev.elemore.iroh.memory.MemoryGuard.BUDGET;
+        return Component.literal(dev.elemore.iroh.perf.PerfOptions.vramLine(b.driverUsage(), b.driverBudget(), b.irohUsage()));
+    }
 
     private static InfoOption info(String key, Supplier<Component> value) {
         InfoOption o = new InfoOption(Component.translatable("iroh." + key), value);

@@ -747,6 +747,17 @@ tasks.register('upscaleDefaultOffTest', JavaExec) {
 	workingDir = projectDir
 }
 
+// PERF-OPTS: the new performance options (present mode, hitch switches, disk caches, read-only lines). ./gradlew perfOptionsTest ; last line "# perfoptions PASS n/n"
+tasks.register('perfOptionsTest', JavaExec) {
+	group = 'verification'
+	description = 'PERF-OPTS options exist, default, persist and drive their switches'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.perf.PerfOptionsTest'
+	jvmArgs '-Djava.awt.headless=true'
+	workingDir = projectDir
+}
+
 // RC-FIX1: the Upscaler row under a shader pack ("Basic upscaling (shader packs)", no arrow, render scale row = pack scale, default
 // Native) and the mode switch following the pack. ./gradlew upscaleRowTest ; last line "# upscalerow PASS n/n"
 tasks.register('upscaleRowTest', JavaExec) {

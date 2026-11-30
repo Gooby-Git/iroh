@@ -172,6 +172,7 @@ public class SPIRVUtils {
     }
 
     private static SPIRV loadCached(String name) {
+        if (!dev.elemore.iroh.perf.PerfOptions.spirvDiskCache) return null; // PERF-OPTS
         try {
             byte[] bytes = DiskCache.read(name);
             // SPIR-V: whole 32-bit words, starts with the magic number 0x07230203 (little endian here)
@@ -188,6 +189,7 @@ public class SPIRVUtils {
     }
 
     private static void storeCached(String name, ByteBuffer spirv) {
+        if (!dev.elemore.iroh.perf.PerfOptions.spirvDiskCache) return; // PERF-OPTS
         try {
             byte[] bytes = new byte[spirv.remaining()];
             spirv.duplicate().get(bytes);

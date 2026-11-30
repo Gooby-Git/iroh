@@ -85,7 +85,7 @@ public abstract class Pipeline {
         ByteBuffer initialData = null;
 
         try {
-            byte[] bytes = DiskCache.read(pipelineCacheFileName());
+            byte[] bytes = dev.elemore.iroh.perf.PerfOptions.pipelineDiskCache ? DiskCache.read(pipelineCacheFileName()) : null; // PERF-OPTS
             if (bytes != null) {
                 ByteBuffer buf = MemoryUtil.memAlloc(bytes.length);
                 buf.put(bytes).flip();
@@ -130,6 +130,7 @@ public abstract class Pipeline {
     }
 
     private static void savePipelineCache() {
+        if (!dev.elemore.iroh.perf.PerfOptions.pipelineDiskCache) return; // PERF-OPTS: the player turned the on-disk cache off
         try (MemoryStack stack = stackPush()) {
             PointerBuffer pSize = stack.mallocPointer(1);
             if (vkGetPipelineCacheData(DEVICE, PIPELINE_CACHE, pSize, null) != VK_SUCCESS)

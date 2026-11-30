@@ -712,6 +712,7 @@ public final class IrohOptions {
         LEAF_CULLING_REJECTION.applier = v -> { config.leafCullingRejection = v; applyLeafCulling(true); };
         CHUNK_BUILD_DEFER_MODE.applier = v -> config.chunkBuildDeferMode = v.name();
         dev.elemore.iroh.lod.config.LodOptions.register(); // VL-0: Distant Terrain rows (flat lod.* keys)
+        dev.elemore.iroh.perf.PerfOptions.register(); // PERF-OPTS: present mode, hitch switches, disk caches
     }
 
     /** shaderPack is a plain string; kept out of the generic helpers because it has no widget. */
@@ -855,6 +856,7 @@ public final class IrohOptions {
         }
         if (LEAVES_QUALITY.get() != LeavesQuality.DEFAULT) refreshLeaves(false);
         dev.elemore.iroh.temporal.UpscaleSettings.apply(config); // P4-1b: no-op while the upscaler is Off
+        dev.elemore.iroh.perf.PerfOptions.applyAtStart(); // PERF-OPTS: saved values into the runtime switches
         // P1-11: the meshers read vanilla's Smooth Lighting boolean (Minecraft.useAmbientOcclusion) for on/off and Iroh's
         // ambientOcclusion for the sub-block mode. The screen shows iroh.json, so make the boolean agree with it at boot;
         // before this a stale options.txt value could leave the screen on "On" with flat lighting.
