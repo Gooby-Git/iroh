@@ -351,7 +351,7 @@ public final class AnimOverlay {
             ctx.normal[2] = rnz;
             ctx.emission = q.emission;
             ctx.blockId = q.blockId;
-            ctx.renderType = b.layer;
+            ctx.renderType = 0; // IRIS-4b: Iris mc_Entity.y is 0 for blocks (was the layer ordinal)
         }
         b.ensure(4 * b.vertexSize);
         long ptr = b.cursor();

@@ -248,6 +248,15 @@ public final class PackUiTest {
                 st.apply("minecraft:lantern", java.util.Map.of("hanging", "false")) == 30
                         && st.apply("minecraft:lantern", java.util.Map.of("hanging", "true")) == -1
                         && st.apply("minecraft:dirt", java.util.Map.of()) == -1);
+        // mc_Entity (location 7) is read signed: an unlisted block (-1 in the vertex) reaches the pack as -1, as in Iris
+        int[] ent = dev.elemore.iroh.shaderpack.runtime.VkPackBackend.wideAttribute(7, "vec4");
+        java.nio.ByteBuffer vb = java.nio.ByteBuffer.allocate(dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.QUAD_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        float[] z12 = new float[12];
+        dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.writeQuad(vb, 0, new dev.elemore.iroh.shaderpack.mesh.WideTerrainVertex.Quad(
+                z12, new int[4], new float[]{1, 1, 1, 1}, new float[8], new int[4], new float[]{0, 1, 0}, new float[]{0, 0, 1, 1},
+                new float[3], 0, -1, 0), false);
+        check("iris4b: mc_Entity is R16G16_SSCALED at +32 and an unlisted block stores -1 (Iris: unknown block id -1, was 65535)",
+                ent[0] == 32 && ent[1] == org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16_SSCALED && vb.getShort(32) == -1 && vb.get(34) == 0);
     }
 
     static String alphaGlsl(String fsh, boolean hook) {

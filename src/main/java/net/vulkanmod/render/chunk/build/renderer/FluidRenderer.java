@@ -149,8 +149,10 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         c.normal[1] = n.y;
         c.normal[2] = n.z;
         c.emission = this.packState.getLightEmission();
-        c.blockId = dev.elemore.iroh.shaderpack.runtime.PackBlockStates.id(this.packState); // IRIS-4b: per state
-        c.renderType = net.vulkanmod.render.vertex.TerrainRenderType.TRANSLUCENT.ordinal();
+        // IRIS-4b (Iris MixinChunkMeshBuildTask): a fluid's id is that of fluidState.createLegacyBlock() (water / lava, not a
+        // waterlogged block's), and mc_Entity.y = 1 for fluids (was the TRANSLUCENT layer ordinal 3)
+        c.blockId = dev.elemore.iroh.shaderpack.runtime.PackBlockStates.id(this.packState.getFluidState().createLegacyBlock());
+        c.renderType = 1;
     }
 
     public void render(FluidRenderHandler handler, BlockState blockState, FluidState fluidState, BlockPos blockPos, TerrainBufferBuilder bufferBuilder) {

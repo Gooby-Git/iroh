@@ -195,7 +195,7 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         c.normal[2] = n.getZ();
         c.emission = this.blockState.getLightEmission();
         c.blockId = dev.elemore.iroh.shaderpack.runtime.PackBlockStates.id(this.blockState); // IRIS-4b: per state
-        c.renderType = target.ordinal();
+        c.renderType = 0; // IRIS-4b: Iris mc_Entity.y = render type & 1: 0 for blocks, 1 for fluids (was the layer ordinal)
     }
 
     public void bufferQuad(TerrainBuilder terrainBuilder, Vector3f pos, ModelQuadView quad, QuadLightData quadLightData) {

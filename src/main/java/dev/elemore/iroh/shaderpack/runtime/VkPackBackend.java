@@ -620,7 +620,7 @@ public abstract class VkPackBackend implements GpuBackend {
      * 0..240 goes through gl_TextureMatrix[1] as in Iris). An input this layout has no data for reads the zero pad byte
      * at +35. Only formats Vulkan requires for vertex buffers are used.
      */
-    static int[] wideAttribute(int location, String type) {
+    public static int[] wideAttribute(int location, String type) {
         boolean sint = type.startsWith("i"), uint = type.startsWith("u");
         if (sint || uint)
             return new int[]{35, uint ? VK_FORMAT_R8_UINT : VK_FORMAT_R8_SINT};
@@ -630,7 +630,9 @@ public abstract class VkPackBackend implements GpuBackend {
             case 2 -> new int[]{8, VK_FORMAT_R16G16_UNORM};
             case 3, 4 -> new int[]{6, VK_FORMAT_R8G8_USCALED};
             case 6 -> new int[]{16, VK_FORMAT_R8G8B8A8_SNORM};
-            case 7 -> new int[]{32, VK_FORMAT_R16G16_USCALED};
+            // IRIS-4b: SSCALED so an unlisted block reads mc_Entity.x = -1 as in Iris (USCALED gave 65535: Complementary's
+            // "mat < 10000 = unknown, non-solid" test failed); ids above 32767 would wrap (no known pack uses them)
+            case 7 -> new int[]{32, VK_FORMAT_R16G16_SSCALED};
             case 8 -> new int[]{24, VK_FORMAT_R16G16_UNORM};
             case 9 -> new int[]{20, VK_FORMAT_R8G8B8A8_SNORM};
             case 10 -> new int[]{28, VK_FORMAT_R8G8B8A8_SSCALED};
