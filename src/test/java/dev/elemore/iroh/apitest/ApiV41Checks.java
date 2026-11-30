@@ -110,7 +110,7 @@ final class ApiV41Checks {
         core.endRendering();
         check.accept("v42 a pipeline for mainDepth().format() draws in the D24S8 main join", rec.log.get(rec.log.size() - 1).equals("endMain")
                 && rec.log.get(rec.log.size() - 2).startsWith("draw"));
-        rec.mainDepth = org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM;
+        rec.mainDepth = org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM_S8_UINT; // NR-2 made D16 nameable (DEPTH16); D16S8 is still not
         check.accept("v42 a main depth format the api cannot name is refused", throwsUoe(() -> core.beginRendering(mc, md, false, null, 1f)));
         rec.mainDepth = VK_FORMAT_D32_SFLOAT;
         comp24.close();
