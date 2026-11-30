@@ -56,6 +56,30 @@ public abstract class VkGpuDevice implements GpuDevice {
      */
     protected void graphicsPipelineBound() {}
 
+    /**
+     * NR-2: raw recording for Iroh's own passes that are not api 4 draws (deferred.ShadowRaster: vertex-buffer geometry into
+     * api 4 depth targets). The frame's command buffer (game: the renderer's, outside its pass when called inside
+     * {@link #runOutsideMainPass}); the caller binds its own pipelines and calls {@link #rawPipelineBound} after.
+     */
+    public VkCommandBuffer rawCommandBuffer() {
+        return cmd();
+    }
+
+    /** NR-2: the device handle for raw objects (render passes, pipelines) */
+    public VkDevice rawDevice() {
+        return device();
+    }
+
+    /** NR-2: frees raw objects once the frames that may use them are done (game: a frame op; offline: the device's rule) */
+    public void rawDeferFree(Runnable r) {
+        deferFree(r);
+    }
+
+    /** NR-2: a raw pipeline was bound: the renderer must bind its own state again (game: Renderer.invalidateBoundState) */
+    public void rawPipelineBound() {
+        graphicsPipelineBound();
+    }
+
     /** A buffer: Vulkan handle, size, the subclass' allocation. */
     public record VkBuf(long buffer, long size, Object alloc) {}
 
@@ -276,6 +300,14 @@ public abstract class VkGpuDevice implements GpuDevice {
                 cb.get(0).srcColorBlendFactor(VK_BLEND_FACTOR_ONE).dstColorBlendFactor(VK_BLEND_FACTOR_SRC_ALPHA)
                         .colorBlendOp(VK_BLEND_OP_ADD).srcAlphaBlendFactor(VK_BLEND_FACTOR_ONE).dstAlphaBlendFactor(VK_BLEND_FACTOR_SRC_ALPHA)
                         .alphaBlendOp(VK_BLEND_OP_ADD);
+            else if (blend == BLEND_SUBTRACT) // NR-2: dst - src, alpha kept
+                cb.get(0).srcColorBlendFactor(VK_BLEND_FACTOR_ONE).dstColorBlendFactor(VK_BLEND_FACTOR_ONE)
+                        .colorBlendOp(VK_BLEND_OP_REVERSE_SUBTRACT).srcAlphaBlendFactor(VK_BLEND_FACTOR_ZERO).dstAlphaBlendFactor(VK_BLEND_FACTOR_ONE)
+                        .alphaBlendOp(VK_BLEND_OP_ADD);
+            else if (blend == BLEND_MULTIPLY) // NR-2: dst * src, alpha kept
+                cb.get(0).srcColorBlendFactor(VK_BLEND_FACTOR_ZERO).dstColorBlendFactor(VK_BLEND_FACTOR_SRC_COLOR)
+                        .colorBlendOp(VK_BLEND_OP_ADD).srcAlphaBlendFactor(VK_BLEND_FACTOR_ZERO).dstAlphaBlendFactor(VK_BLEND_FACTOR_ONE)
+                        .alphaBlendOp(VK_BLEND_OP_ADD);
             if (colorFormat == 0) cb.limit(0);
             VkGraphicsPipelineCreateInfo.Buffer ci = VkGraphicsPipelineCreateInfo.calloc(1, s).sType$Default()
                     .pStages(st)
@@ -370,7 +402,7 @@ public abstract class VkGpuDevice implements GpuDevice {
                 VkImg t = tex[i];
                 w.get(p.storage + i).sType$Default().dstSet(set).dstBinding(p.storage + i).descriptorCount(1)
                         .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                        .pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler((t.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? depthSampler() : sampler(t.linear))
+                        .pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler((t.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 || integerFormat(t.format) ? depthSampler() : sampler(t.linear))
                                 .imageView(t.sampleView).imageLayout(t.sampleLayout));
             }
             vkUpdateDescriptorSets(device(), w, null);
@@ -595,6 +627,19 @@ public abstract class VkGpuDevice implements GpuDevice {
      * Depth textures: nearest, mip NEAREST, clamp. The colour samplers' mipmapMode LINEAR would need FILTER_LINEAR on the
      * depth format (VUID-vkCmdDraw-mipmapMode-04770), which D24S8 does not promise; single-level images read the same.
      */
+    /**
+     * NR-2: integer colour formats (the No-RT G-buffer RGBA32UI / RGBA16UI, R16_UINT tables) cannot be filtered either: the
+     * colour samplers' mipmapMode LINEAR is VUID-vkCmdDraw-mipmapMode-04770 on them (shadowReplay, lavapipe). They take the
+     * nearest / mip-nearest depth sampler (texelFetch reads ignore the sampler anyway).
+     */
+    static boolean integerFormat(int f) {
+        return switch (f) {
+            case VK_FORMAT_R8_UINT, VK_FORMAT_R16_UINT, VK_FORMAT_R32_UINT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R32G32_UINT,
+                 VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32_SINT -> true;
+            default -> false;
+        };
+    }
+
     protected long depthSampler() {
         if (depthSampler == VK_NULL_HANDLE)
             try (MemoryStack s = stackPush()) {

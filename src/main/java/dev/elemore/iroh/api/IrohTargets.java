@@ -33,7 +33,11 @@ public final class IrohTargets {
         /** api 4.2: 24-bit unorm depth, 8 bits unused. */
         DEPTH24(VK_FORMAT_X8_D24_UNORM_PACK32, 4, true),
         /** api 4.2: 32-bit float depth + 8-bit stencil. */
-        DEPTH32F_STENCIL8(VK_FORMAT_D32_SFLOAT_S8_UINT, 8, true);
+        DEPTH32F_STENCIL8(VK_FORMAT_D32_SFLOAT_S8_UINT, 8, true),
+        /** NR-2: the shadow cascades' last fallback (Vulkan requires it as a sampled depth attachment on every device) */
+        DEPTH16(VK_FORMAT_D16_UNORM, 2, true),
+        /** NR-2: integer texel images (the No-RT G-buffer stand-in offline; sampled with texelFetch only) */
+        RGBA32UI(VK_FORMAT_R32G32B32A32_UINT, 16, false);
 
         public final int vkFormat, bytesPerTexel;
         public final boolean depth;
@@ -57,7 +61,11 @@ public final class IrohTargets {
         /** GL blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA). */
         ALPHA,
         /** GL blendFunc(ONE, SRC_ALPHA): the fragment goes UNDER the image (result = colour + image x alpha). */
-        UNDER
+        UNDER,
+        /** NR-2: dst - src (VK_BLEND_OP_REVERSE_SUBTRACT, ONE / ONE; destination alpha kept): a relight delta that darkens */
+        SUBTRACT,
+        /** NR-2: dst * src (ZERO / SRC_COLOR; destination alpha kept): a relight factor */
+        MULTIPLY
     }
 
     /** Fixed size. Null when the owner's share would be exceeded. */

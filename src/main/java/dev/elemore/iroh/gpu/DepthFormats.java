@@ -38,6 +38,23 @@ public final class DepthFormats {
         }
     }
 
+    /**
+     * NR-2: the No-RT shadow cascade format, independent of the main depth (D24S8 on NVIDIA / Intel, D32F on AMD): D32F
+     * first (precision over a 400+ block light range), then X8_D24, then D16 (the format Vulkan requires to be both a depth
+     * attachment and sampled everywhere). Depth-only formats only: no stencil aspect to carry. 0 = none (shadows off).
+     */
+    public static final int[] SHADOW_ORDER = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D16_UNORM};
+
+    public static int pickShadow(java.util.function.IntPredicate supported) {
+        for (int f : SHADOW_ORDER)
+            if (supported.test(f)) return f;
+        return 0;
+    }
+
+    public static int pickShadow(VkPhysicalDevice physicalDevice) {
+        return pickShadow(f -> has(physicalDevice, f, MAIN_FEATURES));
+    }
+
     /** All aspects of a format (layout barriers and attachment views must name both of a depth/stencil format). */
     public static int aspects(int format) {
         return switch (format) {

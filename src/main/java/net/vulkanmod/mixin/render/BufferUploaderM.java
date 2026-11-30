@@ -49,6 +49,8 @@ public abstract class BufferUploaderM {
             shaderInstance.apply();
 
             Renderer.getDrawer().draw(meshData.vertexBuffer(), meshData.indexBuffer(), parameters.mode(), parameters.format(), parameters.vertexCount());
+            if (dev.elemore.iroh.deferred.ShadowCasters.capturing) // NR-2: entity batches cast No-RT shadows (one static read when off)
+                dev.elemore.iroh.deferred.ShadowCasters.capture(shaderInstance, parameters.format(), parameters.mode());
         }
 
         meshData.close();

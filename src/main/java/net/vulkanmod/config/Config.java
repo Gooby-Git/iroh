@@ -89,6 +89,10 @@ public class Config {
      * shadersEnabled + shaderPack) once and saves this one.
      */
     public String renderTier = "";
+    /** NR-2: No-RT sun shadows OFF | LOW | MEDIUM | HIGH (cascade size 1024 / 2048 / 2048 + PCSS); only the No-RT tier reads it */
+    public String noRtShadows = "MEDIUM";
+    /** NR-2: end of the near shadow cascades in blocks (64..256); the fourth cascade reaches Distant Terrain */
+    public int noRtShadowDistance = 128;
     /** P4-1b: NATIVE_AA / QUALITY / BALANCED / PERFORMANCE / ULTRA_PERFORMANCE */
     public String upscaleQuality = "QUALITY";
     /** RC-FIX1: render scale of a GLSL shader pack (bicubic upscale, never FSR): NATIVE_AA = 1.0 = no pass (default), QUALITY .. ULTRA_PERFORMANCE */

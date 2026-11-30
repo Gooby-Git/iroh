@@ -91,7 +91,7 @@ public interface GpuDevice {
     Object createDrawPipeline(String name, ByteBuffer vertexSpirv, ByteBuffer fragmentSpirv, int storageBuffers, int sampledTextures,
                               int pushBytes, int colorFormat, int depthFormat, int depthCompare, boolean depthWrite, int blend);
 
-    int BLEND_NONE = 0, BLEND_ALPHA = 1, BLEND_UNDER = 2;
+    int BLEND_NONE = 0, BLEND_ALPHA = 1, BLEND_UNDER = 2, BLEND_SUBTRACT = 3, BLEND_MULTIPLY = 4;
 
     void destroyPipeline(Object pipeline);
 

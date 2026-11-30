@@ -94,7 +94,13 @@ public class Drawer {
         draw(vertexData, null, mode, vertexFormat, vertexCount);
     }
 
+    /** NR-2: what the last immediate draw recorded (dev.elemore.iroh.deferred.ShadowCasters reads it right after the draw) */
+    public static long lastVb, lastVbOffset, lastIb, lastIbOffset;
+    public static int lastIndexType, lastCount;
+    public static boolean lastIndexed, lastDrawn;
+
     public void draw(ByteBuffer vertexData, ByteBuffer indexData, VertexFormat.Mode mode, VertexFormat vertexFormat, int vertexCount) {
+        lastDrawn = false;
         VertexBuffer vertexBuffer = this.vertexBuffers[this.currentFrame];
         int size = vertexFormat.getVertexSize() * vertexCount;
         vertexBuffer.copyBuffer(vertexData, size);
@@ -136,6 +142,13 @@ public class Drawer {
 
         bindIndexBuffer(commandBuffer, indexBuffer, indexType);
         vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0);
+        lastVb = vertexBuffer.getId();
+        lastVbOffset = vertexBuffer.getOffset();
+        lastIb = indexBuffer.getId();
+        lastIbOffset = indexBuffer.getOffset();
+        lastIndexType = indexType;
+        lastCount = indexCount;
+        lastIndexed = lastDrawn = true;
     }
 
     public void draw(VertexBuffer vertexBuffer, int vertexCount) {
@@ -147,6 +160,11 @@ public class Drawer {
         nvkCmdBindVertexBuffers(commandBuffer, 0, 1, pBuffers, pOffsets);
 
         vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
+        lastVb = vertexBuffer.getId();
+        lastVbOffset = vertexBuffer.getOffset();
+        lastCount = vertexCount;
+        lastIndexed = false;
+        lastDrawn = true;
     }
 
     public void bindIndexBuffer(VkCommandBuffer commandBuffer, Buffer indexBuffer, int indexType) {

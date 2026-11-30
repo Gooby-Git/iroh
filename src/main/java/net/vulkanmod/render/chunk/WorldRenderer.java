@@ -1189,6 +1189,61 @@ public class WorldRenderer {
         ib.submitUploads();
     }
 
+    // ------------------------------------------------------------------------------------------------ Iroh NR-2
+
+    private int[][][] shadowIdx = new int[0][][];
+    private int[][] shadowCount = new int[0][];
+
+    /** NR-2: one shadow cascade's sections of one chunk area (in-area indices) */
+    public interface ShadowAreaSink {
+        void area(int cascade, DrawBuffers drawBuffers, int count, int[] inAreaIndices);
+    }
+
+    /**
+     * NR-2 (No-RT cascaded shadows): every section of the grid whose 16^3 box touches a cascade's light box
+     * (ShadowMath.touches on its camera-relative centre; casters behind the camera included), handed to {@code sink} per
+     * cascade and chunk area. Per-area buffers only: returns -1 with the world arena (terrain.mdi), else the sections handed
+     * over (all cascades). Render thread.
+     */
+    public int forShadowSections(float[][] cascades, int cascadeCount, double camX, double camY, double camZ, ShadowAreaSink sink) {
+        if (this.worldArena != null) return -1;
+        if (this.sectionGrid == null) return 0;
+        var cam = this.sectionGrid.getChunkAreaManager();
+        int areas = cam.size;
+        if (shadowCount.length != cascadeCount || (cascadeCount > 0 && shadowCount[0].length != areas)) {
+            shadowIdx = new int[cascadeCount][areas][512];
+            shadowCount = new int[cascadeCount][areas];
+        }
+        for (int[] c : shadowCount) Arrays.fill(c, 0);
+        int total = 0;
+        for (RenderSection s : this.sectionGrid.sections) {
+            ChunkArea a = s == null ? null : s.getChunkArea();
+            if (a == null || a.index >= areas) continue;
+            double cx = s.xOffset + 8 - camX, cy = s.yOffset + 8 - camY, cz = s.zOffset + 8 - camZ;
+            for (int c = 0; c < cascadeCount; c++) {
+                if (!dev.elemore.iroh.deferred.ShadowMath.touches(cascades[c], cx, cy, cz, 8, 8, 8)) continue;
+                int n = shadowCount[c][a.index];
+                if (n < 512) {
+                    shadowIdx[c][a.index][n] = s.inAreaIndex;
+                    shadowCount[c][a.index] = n + 1;
+                    total++;
+                }
+            }
+        }
+        for (int c = 0; c < cascadeCount; c++)
+            for (int i = 0; i < areas; i++) {
+                if (shadowCount[c][i] == 0) continue;
+                ChunkArea a = cam.getChunkArea(i);
+                if (a != null) sink.area(c, a.drawBuffers, shadowCount[c][i], shadowIdx[c][i]);
+            }
+        return total;
+    }
+
+    /** NR-2: this frame's indirect command buffer (the terrain's; commands are appended) */
+    public IndirectBuffer frameIndirectBuffer() {
+        return this.indirectBuffers == null ? null : this.indirectBuffers[Renderer.getCurrentFrame()];
+    }
+
     private int packAdd(java.util.List<dev.elemore.iroh.shaderpack.runtime.PackFrameInputs.Geometry> out, IndirectBuffer ib,
                         IndexBuffer quads, DrawBuffers db, TerrainRenderType t, String cls, int n, int[] idx, int[] mask,
                         double camX, double camY, double camZ) {

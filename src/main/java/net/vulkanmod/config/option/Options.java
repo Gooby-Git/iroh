@@ -216,6 +216,7 @@ public abstract class Options {
                 .setUnavailable(Availability::frameGeneration);
         return new OptionBlock[]{
                 new OptionBlock("", new Option<?>[]{tier, tierButton}),
+                new OptionBlock("", new Option<?>[]{toOption(IrohOptions.NO_RT_SHADOWS), toOption(IrohOptions.NO_RT_SHADOW_DISTANCE)}), // NR-2
                 new OptionBlock("", new Option<?>[]{toOption(IrohOptions.UPSCALER), toOption(IrohOptions.UPSCALE_QUALITY),
                         toOption(IrohOptions.UPSCALE_SHARPNESS), toOption(IrohOptions.UPSCALE_MIP_MODE),
                         toOption(IrohOptions.UPSCALE_MIP_BIAS), toOption(IrohOptions.UPSCALE_REACTIVE), fg})};

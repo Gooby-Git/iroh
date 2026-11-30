@@ -37,13 +37,18 @@ public final class DeferredRuntime {
     public static final int E_SKY = 1, E_FOG = 2, E_GRADE = 4;
     static final int EFFECTS = parseEffects(System.getProperty("iroh.deferred.effects", "sky,fog,grade"));
     static final boolean GBUFFER = !"false".equals(System.getProperty("iroh.deferred.gbuffer"));
+    /** NR-2: -Diroh.deferred.view=shadow (ShadowPass view pipeline; the G-buffer views are 1..8) */
+    static final int VIEW_SHADOW = 9;
     static final int VIEW = parseView(System.getProperty("iroh.deferred.view", ""));
+    /** NR-2: -Diroh.deferred.stats=true logs the shadow pass counts every 5 s */
+    static final boolean STATS = Boolean.getBoolean("iroh.deferred.stats");
 
     /** the No-RT tier is selected (tier row / config); read once per hook site */
     private static volatile boolean wanted;
     private static boolean initialised, unsupported, failed;
     private static GBufferTargets targets;
     private static LookPasses look;
+    private static ShadowFrame shadows;
     private static IrohFrame.Registration[] hooks;
     /** this world frame: terrain draws the G-buffer variants; which phase is open */
     private static boolean frameGb, opaqueOpen, opaqueDone, transOpen;
@@ -71,6 +76,7 @@ public final class DeferredRuntime {
             case "material" -> 6;
             case "flags" -> 7;
             case "translucent" -> 8;
+            case "shadow" -> VIEW_SHADOW; // NR-2: shadow visibility, tinted per cascade
             default -> 0;
         };
     }
@@ -105,6 +111,9 @@ public final class DeferredRuntime {
         hooks = new IrohFrame.Registration[]{
                 IrohFrame.addHook(FrameStage.BEFORE_MAIN_PASS, 0, raster, c -> look().beforeMainPass(c)),
                 IrohFrame.addHook(FrameStage.AFTER_SKY, 0, raster, c -> look().sky(c)),
+                // NR-2: after the LOD composite (priority 0) so the depth copy holds the LODs; entities: before FSR's opaque copy
+                IrohFrame.addHook(FrameStage.AFTER_OPAQUE_TERRAIN, 500, raster, c -> shadows().opaqueDone(c, frameGb)),
+                IrohFrame.addHook(FrameStage.AFTER_ENTITIES, 0, raster, c -> shadows().entitiesDone(c)),
                 // after the LOD composite (AFTER_OPAQUE_TERRAIN at priority 0) only matters for later rungs; mist covers it at WORLD_END
                 IrohFrame.addHook(FrameStage.WORLD_END, 1000, raster, DeferredRuntime::worldEnd),
                 IrohFrame.addHook(FrameStage.BEFORE_HUD, 1000, raster, c -> look().grade(c)),
@@ -126,6 +135,13 @@ public final class DeferredRuntime {
         if (targets != null) targets.free();
         if (look != null) look.close();
         look = null;
+        if (shadows != null) shadows.close();
+        shadows = null;
+    }
+
+    static ShadowFrame shadows() {
+        if (shadows == null) shadows = new ShadowFrame();
+        return shadows;
     }
 
     static LookPasses look() {
@@ -226,7 +242,7 @@ public final class DeferredRuntime {
         PipelineManager.endGBufferFrame();
         boolean gb = frameGb;
         frameGb = false;
-        if (gb && VIEW != 0) readForView();
+        if (gb && VIEW != 0 && VIEW < VIEW_SHADOW) readForView();
         look().worldEnd(c, gb);
     }
 

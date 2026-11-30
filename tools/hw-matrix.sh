@@ -12,7 +12,7 @@ export JAVA_HOME=${IROH_JAVA_HOME:-/home/gooby/.local/share/mise/installs/java/t
 LAYER_DIR=${VK_PROFILES_LAYER_DIR:-$HOME/.local/share/vulkan/explicit_layer.d}
 [ -f "$LAYER_DIR/VkLayer_khronos_profiles.json" ] || { echo "profiles layer missing in $LAYER_DIR"; exit 2; }
 # task list: "gradle args" ; tasks absent from the worktree are skipped
-TASKS=("float16Repro" "deferredReplay" "attachLayoutRepro" "freshTexRepro" "vkStackRepro -PstackKb=48" "packThreadRepro" "packReplay" "rtDeviceChainRepro" "rtReplay" "hwCapsRepro" "terrainIndirectRepro" "terrainWorldReplay -Ptw.quick" "terrainCullReplay -Ptc.quick" "hizCullReplay -Phz.quick" "lodMeshTest" "lodWorldTest")
+TASKS=("float16Repro" "deferredReplay" "attachLayoutRepro" "freshTexRepro" "vkStackRepro -PstackKb=48" "packThreadRepro" "packReplay" "rtDeviceChainRepro" "rtReplay" "hwCapsRepro" "terrainIndirectRepro" "terrainWorldReplay -Ptw.quick" "terrainCullReplay -Ptc.quick" "hizCullReplay -Phz.quick" "lodMeshTest" "lodWorldTest" "shadowReplay")
 have() { grep -q "register('$1'" "$WT/build.gradle" || grep -q "'$1'" "$WT/gradle/lod.gradle" 2>/dev/null; } # VL-6: LOD tasks in gradle/lod.gradle
 
 run_cell() { # profile(or BASE) task-args -> prints "VERDICT|harness|valerr|note"
@@ -45,6 +45,7 @@ run_cell() { # profile(or BASE) task-args -> prints "VERDICT|harness|valerr|note
 tasks=(); for t in "${TASKS[@]}"; do have "${t%% *}" && [[ "${t%% *}" =~ $TFILTER ]] && tasks+=("$t"); done
 [[ " ${tasks[*]} " == *hwCapsRepro* ]] && : > "$OUT/tiers.txt"  # only a run that includes hwCapsRepro rewrites the tier table
 [[ " ${tasks[*]} " == *mainDepthRepro* ]] && : > "$OUT/depth.txt"  # VL-6a: main depth format per profile
+[[ " ${tasks[*]} " == *shadowReplay* ]] && : > "$OUT/shadow.txt"  # NR-2: No-RT shadow cascade format per profile
 echo "worktree $WT ($(git -C "$WT" rev-parse --short HEAD)) tasks: ${tasks[*]}" | tee "$OUT/matrix.txt"
 declare -A BH BV
 for t in "${tasks[@]}"; do r=$(run_cell BASE "$t"); BH[$t]=${r%%|*}; rest=${r#*|}; BV[$t]=${rest%%|*}; echo "BASE  ${t%% *}: $r" | tee -a "$OUT/matrix.txt"; done
@@ -61,6 +62,8 @@ for pf in "$PROF"/$GLOB.json; do
     [ "${t%% *}" = hwCapsRepro ] && grep -ah '^# hwcaps-tier' "$OUT/$p/hwCapsRepro.log" | tail -1 | sed "s|^# hwcaps-tier|$p|" >> "$OUT/tiers.txt"
     # VL-6a: the main depth format Iroh picks on that profile + the mainDepthRepro cell (api-4 depth copy / LOD composite)
     [ "${t%% *}" = mainDepthRepro ] && echo "$p $(grep -ah '^# maindepth-format' "$OUT/$p/mainDepthRepro.log" | tail -1 | cut -d' ' -f3-) -> $c" >> "$OUT/depth.txt"
+    # NR-2: the shadow cascade format DepthFormats.pickShadow gives on that profile + the shadowReplay cell
+    [ "${t%% *}" = shadowReplay ] && echo "$p $(grep -ah '^# shadow-format' "$OUT/$p/shadowReplay.log" | tail -1 | cut -d' ' -f3-) -> $c" >> "$OUT/shadow.txt"
   done
   echo "$line" | tee -a "$OUT/matrix.txt"
 done

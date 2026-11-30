@@ -83,6 +83,11 @@ public final class IrohOptions {
     // The option type
     // =====================================================================================================
 
+    /** NR-2: rows that only the No-RT tier uses */
+    static Component noRtOnly() {
+        return RenderTier.parse(config.renderTier) == RenderTier.NO_RT ? null : Component.translatable("iroh.options.noRtShadows.needsTier");
+    }
+
     public static final class Opt<T> {
         public final String id;
         public final Class<T> type;
@@ -309,6 +314,9 @@ public final class IrohOptions {
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.Upscaler> UPSCALER;
     /** TIER-0: the render tier row (replaces the P5-2 Look row): Off, GLSL, No-RT, Low, Medium, High, Crazy */
     public static final Opt<RenderTier> RENDER_TIER;
+    /** NR-2: No-RT sun shadows (quality, near distance); greyed unless the tier is No-RT */
+    public static final Opt<dev.elemore.iroh.deferred.ShadowSettings.Quality> NO_RT_SHADOWS;
+    public static final Opt<Integer> NO_RT_SHADOW_DISTANCE;
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.Quality> UPSCALE_QUALITY;
     public static final Opt<Integer> UPSCALE_SHARPNESS;
     public static final Opt<dev.elemore.iroh.temporal.UpscaleSettings.MipMode> UPSCALE_MIP_MODE;
@@ -524,6 +532,20 @@ public final class IrohOptions {
             if (note != null) LOGGER.info("Iroh: render tier {} -> {}: {}", from, v, note);
             else LOGGER.info("Iroh: render tier {} -> {} applied", from, v);
         };
+        // ---- NR-2: No-RT shadows (read by deferred.ShadowFrame every frame: no applier needed) ----
+        NO_RT_SHADOWS = enumOpt("noRtShadows", Category.SHADERS, dev.elemore.iroh.deferred.ShadowSettings.Quality.class,
+                dev.elemore.iroh.deferred.ShadowSettings.Quality.MEDIUM,
+                c -> dev.elemore.iroh.deferred.ShadowSettings.Quality.parse(c.noRtShadows), (c, v) -> c.noRtShadows = v.name());
+        NO_RT_SHADOWS.name("iroh.options.noRtShadows").tooltip("iroh.options.noRtShadows.tooltip")
+                .label(v -> Component.translatable("iroh.options.noRtShadows." + v.name().toLowerCase(java.util.Locale.ROOT)))
+                .unavailable(IrohOptions::noRtOnly);
+        NO_RT_SHADOW_DISTANCE = integer("noRtShadowDistance", Category.SHADERS, dev.elemore.iroh.deferred.ShadowSettings.DISTANCE_DEFAULT,
+                c -> dev.elemore.iroh.deferred.ShadowSettings.distance(c.noRtShadowDistance), (c, v) -> c.noRtShadowDistance = v);
+        NO_RT_SHADOW_DISTANCE.name("iroh.options.noRtShadowDistance").tooltip("iroh.options.noRtShadowDistance.tooltip")
+                .range(dev.elemore.iroh.deferred.ShadowSettings.DISTANCE_MIN, dev.elemore.iroh.deferred.ShadowSettings.DISTANCE_MAX,
+                        dev.elemore.iroh.deferred.ShadowSettings.DISTANCE_STEP)
+                .label(v -> Component.translatable("iroh.options.blocks", v))
+                .unavailable(IrohOptions::noRtOnly);
         // ---- P4-1b: the Iroh section (upscaler); wired to the runtime switches by UpscaleSettings ----
         UPSCALER = enumOpt("upscaler", Category.SHADERS, dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.class,
                 dev.elemore.iroh.temporal.UpscaleSettings.Upscaler.OFF,

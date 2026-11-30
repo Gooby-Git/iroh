@@ -1827,6 +1827,31 @@ tasks.register('deferredTest', JavaExec) {
 	jvmArgs '-ea'
 }
 
+// NR-2: ./gradlew shadowTest ; last line "# shadow-unit PASS n/n" (cascade fit, snapping, light, bias, cull, formats, settings; no GPU)
+tasks.register('shadowTest', JavaExec) {
+	group = 'verification'
+	description = 'NR-2: No-RT cascaded shadow maths: fit, texel snapping, light direction, bias, caster cull, format fallback, settings (no GPU)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.deferred.ShadowTest'
+	jvmArgs '-ea'
+}
+
+// NR-2: ./gradlew shadowReplay ; last line "# shadow PASS|FAIL n/n" (No-RT cascaded shadows on lavapipe: production ShadowPass /
+// ShadowRaster / shaders, every shadow format the device offers, D32F + D24S8 main depth, MEDIUM + HIGH, validation core + sync);
+// "# shadow-format <fmt>" = DepthFormats.pickShadow on this (profiled) device
+tasks.register('shadowReplay', JavaExec) {
+	group = 'verification'
+	description = 'NR-2: No-RT cascaded sun shadows on lavapipe: shadowed texels, no acne, cutout, entity casters, multiply path, Off identity, validation'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.vktest.ShadowReplay'
+	jvmArgs '-Xmx1g', '-Djava.awt.headless=true', '-Diroh.headless.validation=true'
+	if (project.hasProperty('sr.dump')) jvmArgs "-Dsr.dump=${project.property('sr.dump')}"
+	ext.syncval = true
+	doFirst { useLavapipe(it) }
+}
+
 // NR-1: ./gradlew deferredReplay ; last line "# deferred PASS|FAIL n/n" (No-RT G-buffer variants vs forward on lavapipe + validation)
 tasks.register('deferredReplay', JavaExec) {
 	group = 'verification'

@@ -244,6 +244,26 @@ public final class LodHost {
         }
     }
 
+    private static boolean shadowFailLogged;
+
+    /**
+     * NR-2: Distant Terrain into a No-RT shadow cascade (LodRenderer.renderShadow); false when no LOD drew this frame. A
+     * failure is logged once and leaves the LODs running (the cascade keeps the near terrain only).
+     */
+    public static boolean drawShadow(float[] lightViewProj, dev.elemore.iroh.api.RenderTargetHandle target, dev.elemore.iroh.api.IrohTargets.Format format) {
+        LodSession s = session;
+        if (s == null || failure != null || Minecraft.getInstance().level != s.level) return false;
+        try {
+            return s.driver.renderer.renderShadow(lightViewProj, target, format);
+        } catch (RuntimeException e) {
+            if (!shadowFailLogged) {
+                shadowFailLogged = true;
+                LOG.warn("Iroh: Distant Terrain shadows off ({})", e.toString());
+            }
+            return false;
+        }
+    }
+
     private static void afterOpaque(FrameContext ctx) {
         LodSession s = session;
         if (s == null || failure != null || !ctx.inWorld() || ctx.isShadowPass()) return;

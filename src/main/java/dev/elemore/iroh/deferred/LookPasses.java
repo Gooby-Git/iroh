@@ -58,7 +58,7 @@ final class LookPasses implements AutoCloseable {
             sky = core.indirectPipeline(OWNER, "sky", vs, DeferredShaders.source("sky.frag"), 1, 0, PUSH_BYTES, c, d, VK_COMPARE_OP_ALWAYS, false, IrohTargets.Blend.NONE);
             mist = core.indirectPipeline(OWNER, "mist", vs, DeferredShaders.source("mist.frag"), 1, 1, PUSH_BYTES, c, d, VK_COMPARE_OP_ALWAYS, false, IrohTargets.Blend.ALPHA);
             grade = core.indirectPipeline(OWNER, "grade", vs, DeferredShaders.source("grade.frag"), 1, 1, PUSH_BYTES, c, d, VK_COMPARE_OP_ALWAYS, false, IrohTargets.Blend.NONE);
-            if (DeferredRuntime.VIEW != 0)
+            if (DeferredRuntime.VIEW != 0 && DeferredRuntime.VIEW < DeferredRuntime.VIEW_SHADOW)
                 view = core.indirectPipeline(OWNER, "view", vs, DeferredShaders.source("gbview.frag"), 1, 3, PUSH_BYTES, c, d, VK_COMPARE_OP_ALWAYS, false, IrohTargets.Blend.NONE);
             int frames = Math.max(1, core.framesInFlight());
             lookBufs = new GpuBuffer[frames];
@@ -92,7 +92,7 @@ final class LookPasses implements AutoCloseable {
 
     /** BEFORE_MAIN_PASS: the look block into this frame slot's buffer (no pass is bound). */
     void beforeMainPass(FrameContext c) {
-        if (DeferredRuntime.effects() == 0 && DeferredRuntime.VIEW == 0) return;
+        if (DeferredRuntime.effects() == 0 && (DeferredRuntime.VIEW == 0 || DeferredRuntime.VIEW >= DeferredRuntime.VIEW_SHADOW)) return;
         if (!ready()) return;
         try {
             var mc = net.minecraft.client.Minecraft.getInstance();
@@ -160,7 +160,7 @@ final class LookPasses implements AutoCloseable {
     /** WORLD_END: the mountain mist over the scene (needs the depth copy), then the debug view if asked. */
     void worldEnd(FrameContext c, boolean gbufferFrame) {
         boolean wantMist = (DeferredRuntime.effects() & DeferredRuntime.E_FOG) != 0 && skyWorld && LookInputs.mountainFogWanted();
-        boolean wantView = DeferredRuntime.VIEW != 0 && gbufferFrame && view != null;
+        boolean wantView = DeferredRuntime.VIEW != 0 && DeferredRuntime.VIEW < DeferredRuntime.VIEW_SHADOW && gbufferFrame && view != null;
         if ((!wantMist && !wantView) || !frameReady()) return;
         try {
             if (wantMist) {

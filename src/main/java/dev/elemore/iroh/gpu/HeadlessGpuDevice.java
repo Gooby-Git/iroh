@@ -631,7 +631,7 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
     @Override
     public void uploadImage(Object image, ByteBuffer texels) {
         VkImg im = (VkImg) image;
-        int bpp = 4;
+        int bpp = im.format == VK_FORMAT_R32G32B32A32_UINT ? 16 : im.format == VK_FORMAT_D16_UNORM ? 2 : 4; // NR-2: RGBA32UI stand-ins
         long need = 0;
         for (int l = 0; l < im.levels; l++) need += (long) Math.max(1, im.width >> l) * Math.max(1, im.height >> l) * bpp;
         if (texels.remaining() < need) throw new IllegalArgumentException("image " + im.width + "x" + im.height + " x" + im.levels + " needs " + need + " bytes");

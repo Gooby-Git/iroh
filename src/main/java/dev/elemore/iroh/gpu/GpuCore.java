@@ -1209,8 +1209,9 @@ public final class GpuCore {
     public void uploadTarget(RenderTargetHandle target, ByteBuffer texels) {
         Target t = target(target);
         if (t.format.depth && t.format != IrohTargets.Format.DEPTH32F) throw new IllegalArgumentException("upload into " + t.name + ": depth uploads are DEPTH32F only");
-        if (texels == null || !texels.isDirect() || texels.remaining() < (long) t.width * t.height * 4)
-            throw new IllegalArgumentException("upload into " + t.name + ": a direct buffer of " + ((long) t.width * t.height * 4) + " bytes");
+        long need = (long) t.width * t.height * t.format.bytesPerTexel; // NR-2: was * 4 (RGBA32UI stand-ins are 16 B per texel)
+        if (texels == null || !texels.isDirect() || texels.remaining() < need)
+            throw new IllegalArgumentException("upload into " + t.name + ": a direct buffer of " + need + " bytes");
         checkOutside("upload");
         device.uploadImage(t.dev, texels);
     }

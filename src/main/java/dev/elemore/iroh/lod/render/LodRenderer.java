@@ -54,7 +54,7 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
     static final long LOADED_BYTES = 256L * 256 * 8 + LodColumns.WORDS * 4L;
     /** Coverage (mask + fade) word writes per frame at most; the rest wait a frame. */
     public static final int COVERAGE_PAIRS = 16384;
-    static final int VK_COMPARE_OP_GREATER = 4, VK_COMPARE_OP_ALWAYS = 7;
+    static final int VK_COMPARE_OP_LESS = 1, VK_COMPARE_OP_GREATER = 4, VK_COMPARE_OP_ALWAYS = 7;
     /** Voxel address of a span: chunk in the top 3 bits, word in the chunk below (common.glsl vox()). */
     public static final int CHUNK_SHIFT = 29;
     /** Smallest voxel chunk (a chunk must hold the largest packed section many times over). */
@@ -1053,6 +1053,51 @@ public final class LodRenderer implements LodClient.Sink, ResidencyHeap.Backing,
             colourDraws++;
         }
         core.endRendering();
+    }
+
+    // ------------------------------------------------------------------------------------------------ NR-2 shadows
+
+    private IndirectPipelineHandle shadowEarly, shadowDiscard;
+    private IrohTargets.Format shadowFormat;
+
+    /**
+     * NR-2 (No-RT cascaded shadows): this frame's LODs into a shadow cascade, depth only, standard depth (LESS, the
+     * cascade cleared to 1 by its owner), {@code lightViewProj} = camera-relative world to the cascade's clip. A cull pass
+     * with the light box's side planes (phase 2: no Hi-Z, the same range and coverage rules, into the reference lists),
+     * then the opaque lists as in draw A. Only after {@link #render} drew this frame. Returns false when nothing was drawn.
+     */
+    public boolean renderShadow(float[] lightViewProj, RenderTargetHandle target, IrohTargets.Format format) {
+        if (lastFrame == null || listsFrame != frameCount || materialHold > 0) return false;
+        if (shadowFormat != format) {
+            shadowEarly = drawPipe("lodEarlyDepth", null, format, VK_COMPARE_OP_LESS, true, IrohTargets.Blend.NONE);
+            shadowDiscard = drawPipe("lodDepth", null, format, VK_COMPARE_OP_LESS, true, IrohTargets.Blend.NONE);
+            shadowFormat = format;
+        }
+        Frame lf = lastFrame;
+        Matrix4f m = new Matrix4f().set(lightViewProj);
+        Frame f = new Frame(lf.bx, lf.by, lf.bz, lf.fx, lf.fy, lf.fz, lf.lv, m, m, lf.v);
+        core.runOutsideMainPass(() -> {
+            core.profileBegin(OWNER, "shadow");
+            cullPass(f, 2, refOpaque, refDiscard, false);
+            int regions = f.lv.count() * BUCKETS;
+            for (int r = 0; r < regions; r++) {
+                core.prepareIndirectCount(refOpaque, REGIONS * 4L + (long) r * rung.region() * 20, refOpaque, r * 4L, rung.region(), 20);
+                core.prepareIndirectCount(refDiscard, REGIONS * 4L + (long) r * rung.region() * 20, refDiscard, r * 4L, rung.region(), 20);
+            }
+            ByteBuffer pe = lodUse("lodEarly", f, 1f), pd = lodUse("lod", f, 1f);
+            core.beginRendering(null, target, false, null, 1f, sections, pageTable, quads, materials, biomes, faces, loaded, fade,
+                    uniforms("lodEarly"), uniforms("lod"), refOpaque, refDiscard, index);
+            GpuTexture[] tex = lodTextures();
+            for (int r = 0; r < regions; r++) {
+                long off = REGIONS * 4L + (long) r * rung.region() * 20;
+                core.multiDrawIndirectCount(shadowEarly, lodBindings("lodEarly"), tex, pe, index, true, refOpaque, off, refOpaque, r * 4L, rung.region(), 20);
+                core.multiDrawIndirectCount(shadowDiscard, lodBindings("lod"), tex, pd, index, true, refDiscard, off, refDiscard, r * 4L, rung.region(), 20);
+            }
+            depthOnlyDraws += 2L * regions;
+            core.endRendering();
+            core.profileEnd(OWNER);
+        });
+        return true;
     }
 
     /** Writes this frame's far figures into the frame slot's instance buffer; returns how many (0: none, no draw). */
