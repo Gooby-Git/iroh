@@ -308,6 +308,15 @@ public final class WorldPassTest {
             check(frame + ": one beginFrame / endFrame", count(c, "beginFrame") == 1 && count(c, "endFrame") == 1 && idx(c, "beginFrame") < idx(c, "endFrame"));
             check(frame + ": executor problems " + ex.problems, ex.problems.isEmpty());
         }
+        // IRIS-4b: substituted draws (sky first) set the per-draw keys (atlasSize 0 unless the block atlas, entityColor ...)
+        // in the executor's shared layer; terrain batches recorded after them read those leftovers: atlasSize was 0 for
+        // every terrain draw in game (Complementary sea lantern emission, generated normals, water waves)
+        var terrainBlock = ex.batchUniformDump().get("gbuffers_terrain");
+        double[] tAtlas = terrainBlock == null ? null : terrainBlock.get("atlasSize");
+        double[] fAtlas = scene.uniforms().get("atlasSize");
+        check("iris4b: terrain batches read the frame's atlasSize after substituted draws: "
+                        + (tAtlas == null ? "-" : java.util.Arrays.toString(tAtlas)) + " vs " + java.util.Arrays.toString(fAtlas),
+                tAtlas != null && fAtlas != null && fAtlas[0] > 0 && tAtlas[0] == fAtlas[0] && tAtlas[1] == fAtlas[1]);
         check("warmed entity/particle/sky types compiled nothing at first sight (only crumbling-with-depth-write variants etc. may): "
                 + count(rec.calls.subList(afterWarm, firstFrameStart), "createPipeline"), count(rec.calls.subList(afterWarm, firstFrameStart), "createPipeline") <= 3);
         check("permutations cached across frames (" + ex.substitutedPipelines() + ")",

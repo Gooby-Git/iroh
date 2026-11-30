@@ -1308,16 +1308,22 @@ public final class FrameExecutor {
             this.top = top;
         }
 
+        /** IRIS-4b: a top entry holding this array falls through to the base (an allocation-free "unset") */
+        static final double[] INHERIT = new double[0];
+
         @Override
         public double[] get(Object k) {
             double[] v = top.get(k);
-            return v != null ? v : base.get(k);
+            return v != null && v != INHERIT ? v : base.get(k);
         }
 
         @Override
         public Set<Entry<String, double[]>> entrySet() {
             Map<String, double[]> m = new HashMap<>(base);
-            m.putAll(top);
+            top.forEach((k, v) -> {
+                if (v != INHERIT)
+                    m.put(k, v);
+            });
             return m.entrySet();
         }
     }
@@ -2813,6 +2819,12 @@ public final class FrameExecutor {
         gLayer.base = in.uniforms();
         fillUniforms(sp.unit, sp.ubo, gLayer, false, 0, 0);
         gLayer.base = Map.of();
+        // IRIS-4b: the per-draw values live in the shared layer only for this draw. They stayed there, so terrain batches
+        // recorded after a substituted draw (the sky comes first) read its atlasSize 0 / entityColor / item id instead of
+        // the frame's: every terrain draw in game had atlasSize 0 (sea lantern emission, generated normals, water waves)
+        for (String k : PER_DRAW_KEYS) // put on a present key: no allocation (remove + put would allocate a node per draw)
+            if (gPer.containsKey(k))
+                gPer.put(k, MutableLayered.INHERIT);
         return sp.ubo.array();
     }
 
