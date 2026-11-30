@@ -169,7 +169,7 @@
   "iroh.advanced.section.fog": "Fog",
   "iroh.advanced.section.water": "Water",
   "iroh.advanced.section.budget": "Performance budget",
-  "iroh.options.upscaler.tooltip": "Renders the world at a lower resolution and rebuilds it sharp (first switch on: restart). With a shader pack: basic upscaling only, set by the render scale row below; FSR is for Iroh's own rendering.",
+  "iroh.options.upscaler.tooltip": "Renders at lower resolution, then rebuilds it sharp (first use: restart). Packs: basic upscaling.",
   "iroh.options.upscaler.off": "Off",
   "iroh.options.upscaler.fsr3": "FSR 3.1",
   "iroh.options.upscaler.packBasic": "Basic upscaling (shader packs)",
