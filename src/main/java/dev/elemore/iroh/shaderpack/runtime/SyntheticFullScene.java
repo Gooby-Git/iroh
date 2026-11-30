@@ -241,7 +241,8 @@ public final class SyntheticFullScene implements PackFrameInputs {
         }
         textures.put("geo:tex", px);
         extents.put("geo:tex", new int[]{ATLAS, ATLAS, 1});
-        uniforms.put("atlasSize", new double[]{ATLAS, ATLAS});
+        double as = Double.parseDouble(System.getProperty("iroh.synth.atlasSize", String.valueOf(ATLAS))); // IRIS-3 probe: 0 = the old in-game value
+        uniforms.put("atlasSize", new double[]{as, as});
     }
 
     static int hash(int v) {
@@ -265,7 +266,7 @@ public final class SyntheticFullScene implements PackFrameInputs {
 
     private void buildWorld(PackIdMaps ids) {
         int grass = ids.block("minecraft:grass_block"), stone = ids.block("minecraft:stone"), wood = ids.block("minecraft:oak_log"),
-                glow = ids.block("minecraft:glowstone"), water = ids.block("minecraft:water");
+                glow = ids.block(System.getProperty("iroh.synth.glowBlock", "minecraft:glowstone")), water = ids.block("minecraft:water");
         // ground: grass tops of blocks y=63 over x -16..15, z -24..7, minus the pool
         for (int x = -16; x < 16; x++)
             for (int z = -24; z < 8; z++) {
