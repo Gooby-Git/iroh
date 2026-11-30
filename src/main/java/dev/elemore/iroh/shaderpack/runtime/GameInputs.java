@@ -77,7 +77,8 @@ final class GameInputs implements PackFrameInputs {
         double[] irohProj = mat(new Matrix4f(ctx.projectionMatrix()));
         // IRIS-2: packs get Minecraft's GL projection with its finite far plane, as under Iris (Iroh's own one is infinite
         // and zero-to-one: the sky at depth 1.0 reconstructed upside down, Complementary's clouds never formed)
-        double[] proj = Mat.glFinite(irohProj, NEAR, mc.gameRenderer.getDepthFar());
+        // far = vanilla's GameRenderer.getDepthFar() (4 x render distance in blocks); Iroh overrides that method to infinity
+        double[] proj = Mat.glFinite(irohProj, NEAR, mc.options.getEffectiveRenderDistance() * 16.0 * 4.0);
         u.put("gbufferModelView", view);
         u.put("gbufferModelViewInverse", mat(new Matrix4f(ctx.viewMatrix()).invert()));
         u.put("gbufferProjection", proj);

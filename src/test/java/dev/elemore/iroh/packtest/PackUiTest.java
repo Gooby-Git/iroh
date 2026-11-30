@@ -145,6 +145,15 @@ public final class PackUiTest {
         check("iris2: Iris isDay / shadowAngle (sunAngle 0.5 is day, 0.7 casts the moon at 0.2)",
                 dev.elemore.iroh.shaderpack.runtime.IrisShadowMatrices.isDay(0.5)
                         && Math.abs(dev.elemore.iroh.shaderpack.runtime.IrisShadowMatrices.shadowAngle(0.7) - 0.2) < 1e-9);
+        // IRIS-2: packs get a finite GL projection (Iroh's infinite zero-to-one one flips the sky at depth 1)
+        double[] inf = {0.5625, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.05, 0};
+        double[] fin = dev.elemore.iroh.shaderpack.runtime.Mat.glFinite(inf, 0.05, 768);
+        double[] skyTop = dev.elemore.iroh.shaderpack.runtime.Mat.mul(dev.elemore.iroh.shaderpack.runtime.Mat.invert(fin),
+                new double[]{0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        check("iris2: glFinite gives GL clip depth with a finite far (sky at depth 1 looks UP, no NaN) and refuses an infinite far",
+                Math.abs(fin[10] + 768.05 / 767.95) < 1e-9 && Math.abs(fin[14] + 2 * 768 * 0.05 / 767.95) < 1e-9
+                        && skyTop[1] / skyTop[3] > 0 && !Double.isNaN(skyTop[1])
+                        && dev.elemore.iroh.shaderpack.runtime.Mat.glFinite(inf, 0.05, Double.POSITIVE_INFINITY) == inf);
         dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.allFacings = true;
         int allMask = dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.lightFacingMask(new double[]{0, 1, 0});
         dev.elemore.iroh.shaderpack.runtime.ShadowPlanner.allFacings = false;

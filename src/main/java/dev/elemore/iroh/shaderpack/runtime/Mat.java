@@ -153,7 +153,7 @@ public final class Mat {
      * wrong sky gradient). Anything else (orthographic) is returned unchanged.
      */
     public static double[] glFinite(double[] p, double near, double far) {
-        if (p == null || p[15] != 0 || p[11] != -1 || !(far > near))
+        if (p == null || p[15] != 0 || p[11] != -1 || !(far > near) || Double.isInfinite(far))
             return p;
         double[] r = p.clone();
         r[10] = -(far + near) / (far - near);
