@@ -174,8 +174,8 @@ final class PackRuntimeImpl {
     }
 
     private Object itemIdsFor;
-    /** IRIS-2 switches this on with the shadow-pass renderStage fix (see shadowWrites) */
-    static final boolean VOXEL_SHADOW_EVERY_FRAME = Boolean.getBoolean("iroh.pack.voxelShadowEveryFrame");
+    /** IRIS-2: on by default with the renderStage fix (see shadowWrites); -Diroh.pack.voxelShadowEveryFrame=false = old reuse */
+    static final boolean VOXEL_SHADOW_EVERY_FRAME = !"false".equals(System.getProperty("iroh.pack.voxelShadowEveryFrame"));
     private final Map<String, Boolean> shadowWrites = new java.util.HashMap<>();
     private Object shadowWritesFor;
 
@@ -309,7 +309,9 @@ final class PackRuntimeImpl {
         }
         inputs.setCustom(loaded.data().pack.getAsJsonArray("customUniforms"));
         var dir = loaded.plan().frames.get(folder).directives;
-        inputs.shadowDistance = SyntheticFullScene.parse(dir.get("shadowDistance"), 96);
+        inputs.shadowDistance = SyntheticFullScene.parse(dir.get("shadowDistance"), IrisShadowMatrices.DEFAULT_DISTANCE);
+        inputs.shadowNear = SyntheticFullScene.parse(dir.get("shadowNearPlane"), IrisShadowMatrices.NEAR);
+        inputs.shadowFar = SyntheticFullScene.parse(dir.get("shadowFarPlane"), IrisShadowMatrices.FAR);
         inputs.shadowInterval = SyntheticFullScene.parse(dir.get("shadowIntervalSize"), 2);
         IrisUniformSources.halfLives(SyntheticFullScene.parse(dir.get("eyeBrightnessHalflife"), 10),
                 SyntheticFullScene.parse(dir.get("wetnessHalflife"), 600), SyntheticFullScene.parse(dir.get("drynessHalflife"), 200));
@@ -337,10 +339,11 @@ final class PackRuntimeImpl {
                 maxStale = Integer.parseInt(DebugSwitches.getOr(PackSwitches.FULL_SHADOW_REUSE, "3").trim());
             } catch (NumberFormatException ignored) {
             }
-            // IRIS-1/IRIS-2: a voxelising shadow pass (image / SSBO stores, cleared each frame) must run every frame as in
-            // Iris (shadowWrites); switched on together with the shadow-pass renderStage fix in IRIS-2: until the voxel
-            // path works it only cost CPU (2.1 -> 9.1 ms/frame in game, jar c) without any visible gain
-            if (VOXEL_SHADOW_EVERY_FRAME && shadowWrites(folder))
+            // IRIS-1/IRIS-2: a voxelising shadow pass (image / SSBO stores, cleared each frame) runs every frame and draws
+            // every facing bucket, as in Iris (shadowWrites). -Diroh.pack.voxelShadowEveryFrame=false restores the reuse.
+            boolean voxel = shadowWrites(folder);
+            ShadowPlanner.allFacings = voxel && VOXEL_SHADOW_EVERY_FRAME;
+            if (voxel && VOXEL_SHADOW_EVERY_FRAME)
                 maxStale = 0;
             boolean reuse = false;
             if (shadow) {
@@ -359,7 +362,8 @@ final class PackRuntimeImpl {
             if (lc.executor() != null)
                 lc.executor().reuseShadow = reuse;
             net.vulkanmod.render.chunk.WorldRenderer wr = net.vulkanmod.render.chunk.WorldRenderer.getInstance();
-            wr.collectPackTerrain(inputs.geometry, c.x(), c.y(), c.z(), shadow && !reuse ? inputs.uniforms().get("shadowModelView") : null, inputs.shadowDistance);
+            wr.collectPackTerrain(inputs.geometry, c.x(), c.y(), c.z(), shadow && !reuse ? inputs.uniforms().get("shadowModelView") : null,
+                    inputs.uniforms().get("shadowProjection"), inputs.shadowDistance);
             stats.mainDraws = wr.packMainDraws;
             stats.shadowSections = shadow && !reuse ? wr.packShadowSections : 0;
             stats.shadowReused = shadowPlanner.reused;
@@ -429,6 +433,7 @@ final class PackRuntimeImpl {
     private boolean worldFrame;
     private String worldFailed;
     private boolean worldSubst;
+    private boolean worldScaleLogged;
     private static final float[] TRANSPARENT = {0, 0, 0, 0};
     private long worldLogNs;
 
@@ -451,7 +456,18 @@ final class PackRuntimeImpl {
                 net.vulkanmod.vulkan.Renderer.getInstance().getMainPass() instanceof net.vulkanmod.vulkan.pass.DefaultMainPass d && d.inWorldPhase(),
                 dev.elemore.iroh.rt.game.RtSwitch.ON);
         if (refuse != null) {
-            failWorld(refuse);
+            if (dev.elemore.iroh.rt.game.RtSwitch.ON) {
+                failWorld(refuse);
+                return false;
+            }
+            // IRIS-2 (RQ-IRIS1-a): an open render-scale world phase only skips the world pass for THIS frame (one log line):
+            // the phase follows the pack render scale and the first frames after a pack starts, so the pass comes back as
+            // soon as the scale is Native instead of staying off for the whole session
+            if (!worldScaleLogged) {
+                worldScaleLogged = true;
+                log(refuse + "; the world pass waits for render scale Native");
+            }
+            Substitution.setBit(Substitution.WORLD, false);
             return false;
         }
         String f = setup(true, true);

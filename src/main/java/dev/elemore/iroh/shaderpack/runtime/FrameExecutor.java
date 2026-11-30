@@ -288,6 +288,7 @@ public final class FrameExecutor {
     // ================================================================================================== prepare
 
     public void prepare(PackFrameInputs in) {
+        frameIn = in;
         width = in.width();
         height = in.height();
         for (ResourcePlan.Image im : plan.images) {
@@ -530,8 +531,12 @@ public final class FrameExecutor {
     /** P3-11: backend image holding raster draws made inside the world pass over transparent black (premultiplied); composited OVER the output before present; -1 = none */
     public int rasterOver = -1;
 
+    /** IRIS-2: the inputs of the frame being recorded (resource-location custom textures resolve to the game's atlas) */
+    private PackFrameInputs frameIn;
+
     /** P3-11 segment 0: plan, clears, inputs, copies (no passes); the backend frame begins here */
     public void frameBegin(PackFrameInputs in) {
+        frameIn = in;
         if (!prepared)
             prepare(in);
         // P3-7: the trace holds the LAST frame only (it grew without bound in game: one list entry per pass per frame)
@@ -1359,6 +1364,8 @@ public final class FrameExecutor {
         gLayer.base = base;
         int vw = 0, vh = 0;
         int quads = 0;
+        ByteBuffer tmpl = null; // IRIS-2: first plain batch's block; later plain batches copy it and patch PER_BATCH_KEYS
+        Member[] patch = perBatchMembers(u);
         for (int i = 0; i < c.geo.size(); i++) {
             PackFrameInputs.Geometry g = c.geo.get(i);
             if (c.batchUbos.size() <= i)
@@ -1389,12 +1396,24 @@ public final class FrameExecutor {
             Map<String, double[]> extra = g.uniforms();
             if (extra != null)
                 gPer.putAll(extra);
-            fillUniforms(u, ub, gLayer, false, vw, vh);
+            if (extra == null && !viewSpace && tmpl != null) {
+                System.arraycopy(tmpl.array(), 0, ub.array(), 0, ub.capacity());
+                for (Member m : patch) {
+                    double[] v = gLayer.get(m.name());
+                    writeMember(ub, m, v != null ? v : m.fallback());
+                }
+            } else {
+                fillUniforms(u, ub, gLayer, false, vw, vh);
+                if (extra == null && !viewSpace)
+                    tmpl = ub;
+            }
             if (extra != null)
                 for (String k : extra.keySet()) { // back to the frame's value (or the per-draw default) for the next batch
                     double[] bv = base.get(k);
                     gPer.put(k, bv != null ? bv : k.equals("entityId") || k.equals("blockEntityId") ? MINUS_ONE : ZERO1);
                 }
+            if (extra != null && extra.containsKey("renderStage"))
+                gPer.put("renderStage", gStage); // IRIS-2: a per-batch stage (moon) must not replace the shared slot
             if (viewSpace) {
                 gPer.put("modelViewMatrix", view);
                 gPer.put("modelViewMatrixInverse", gViewInv);
@@ -1455,7 +1474,6 @@ public final class FrameExecutor {
     static final double[] VANILLA_TEXTURE_MATRICES = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
             1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 0, 0, 0, 1 / 256.0, 0, 8 / 256.0, 8 / 256.0, 8 / 256.0, 1};
 
-    /** Iris renderStage constants (MC_RENDER_STAGE_*) for the classes Iroh draws; 0 = none */
     private static final String[] ALPHA_FUNCS = {"ALWAYS", "NEVER", "LESS", "EQUAL", "LEQUAL", "GREATER", "NOTEQUAL", "GEQUAL"};
     static final double[] ALPHA_ALWAYS = {0, 0}, ALPHA_ONE_TENTH = {5, 0.1}, ALPHA_NON_ZERO = {5, 0.0001};
     private static final Map<Object, double[]> ALPHA_DIRECTIVES = new java.util.concurrent.ConcurrentHashMap<>();
@@ -1498,23 +1516,45 @@ public final class FrameExecutor {
         return null;
     }
 
-    static int renderStage(String geometryClass, boolean shadow) {
-        return switch (geometryClass) {
-            case "sky_basic" -> 1;
-            case "sky_textured" -> 2; // sun/moon share; custom sky 3
-            case "terrain_solid" -> 6;
-            case "terrain_cutout_mipped" -> 7;
-            case "terrain_cutout" -> 8;
-            case "entities" -> 9;
-            case "block_entities" -> 10;
-            case "terrain_translucent" -> 12;
-            case "particles_opaque", "particles_translucent" -> 14;
-            case "clouds" -> 15;
-            case "weather" -> 17;
-            case "world_border" -> 18;
-            case "hand_solid", "hand_translucent" -> 19;
-            default -> 0;
-        };
+    /**
+     * IRIS-2: the renderStage uniform of a draw, the ordinal of Iris' WorldRenderingPhase, which is also what
+     * {@link dev.elemore.iroh.shaderpack.StandardMacros} defines as MC_RENDER_STAGE_* (the two came from one list so
+     * they cannot drift again: before IRIS-2 this table used other numbers, solid terrain read as MC_RENDER_STAGE_STARS,
+     * and no pack's shadow pass ever saw a terrain stage). The shadow pass keeps the terrain stage as Iris does
+     * ({@code "shadow:<class>"} lists and {@code shadow_*} plan classes): Complementary and Navidson voxelise coloured
+     * light and world-space reflections there. sky_textured is the sun unless the draw overrides renderStage (moon).
+     */
+    public static int renderStage(String geometryClass, boolean shadow) {
+        String c = geometryClass == null ? "" : geometryClass;
+        if (c.startsWith("shadow:"))
+            c = c.substring(7);
+        else if (c.startsWith("shadow_"))
+            c = sceneClass(c);
+        Integer v = RENDER_STAGE_OF_CLASS.get(c);
+        return v == null ? 0 : v;
+    }
+
+    private static final Map<String, Integer> RENDER_STAGE_OF_CLASS = renderStages();
+    static final int MOON_STAGE = dev.elemore.iroh.shaderpack.StandardMacros.RENDER_STAGES.indexOf("MOON");
+
+    private static Map<String, Integer> renderStages() {
+        String[][] m = {{"sky_basic", "SKY"}, {"sky_textured", "SUN"}, {"terrain_solid", "TERRAIN_SOLID"},
+                {"terrain_cutout_mipped", "TERRAIN_CUTOUT_MIPPED"}, {"terrain_cutout", "TERRAIN_CUTOUT"},
+                {"entities", "ENTITIES"}, {"entities_glowing", "ENTITIES"}, {"entities_translucent", "ENTITIES"},
+                {"armor_glint", "ENTITIES"}, {"spider_eyes", "ENTITIES"}, {"lightning", "ENTITIES"},
+                {"block_entities", "BLOCK_ENTITIES"}, {"block_entities_translucent", "BLOCK_ENTITIES"},
+                {"beacon_beam", "BLOCK_ENTITIES"}, {"damaged_block", "DESTROY"}, {"outline", "OUTLINE"},
+                {"terrain_translucent", "TERRAIN_TRANSLUCENT"}, {"particles_opaque", "PARTICLES"},
+                {"particles_translucent", "PARTICLES"}, {"clouds", "CLOUDS"}, {"weather", "RAIN_SNOW"},
+                {"world_border", "WORLD_BORDER"}, {"hand_solid", "HAND_SOLID"}, {"hand_translucent", "HAND_TRANSLUCENT"}};
+        Map<String, Integer> out = new HashMap<>();
+        for (String[] e : m) {
+            int i = dev.elemore.iroh.shaderpack.StandardMacros.RENDER_STAGES.indexOf(e[1]);
+            if (i < 0)
+                throw new IllegalStateException("no MC_RENDER_STAGE_" + e[1]);
+            out.put(e[0], i);
+        }
+        return Map.copyOf(out);
     }
 
     /** read-through view: {@code top} first, then {@code base} (P3-7: no copy of the whole uniform map per batch) */
@@ -1928,7 +1968,15 @@ public final class FrameExecutor {
                         sampler = "NEAREST";
                 }
                 case "shadowdepth" -> h = images.get(res);
-                case "noise" -> h = images.get("noisetex");
+                case "noise" -> { // IRIS-2: the pack's texture.noise file, else Iris' generated noise; both wrap (REPEAT)
+                    if (!res.startsWith("generated")) {
+                        h = customTexture(name, res, "custom", "sampler2D");
+                        sampler = customSampler(res, type);
+                    } else {
+                        h = generatedNoise();
+                        sampler = "REPEAT_LINEAR";
+                    }
+                }
                 case "lod" -> { // VL-9: Iroh's LOD depth, the real depth and the atlas for the LOD programs
                     String n = res.contains(" ") ? res.substring(0, res.indexOf(' ')) : res;
                     switch (n) {
@@ -1947,7 +1995,18 @@ public final class FrameExecutor {
                         sampler = "NEAREST";
                 }
                 case "image" -> h = images.get(res);
-                case "custom", "dynamic" -> h = customTexture(name, res, kind, type);
+                case "custom", "dynamic" -> {
+                    // IRIS-2: Iris resolves a resource location through the texture manager; the block atlas is the one Iroh
+                    // has (Complementary's world-space reflections read customTexture.textureAtlas)
+                    if (res.equals("minecraft:textures/atlas/blocks.png") && (geoIn != null || frameIn != null)) {
+                        h = geoTexture("draw texture (atlas / entity texture)", geoIn != null ? geoIn : frameIn);
+                        sampler = "NEAREST";
+                        break;
+                    }
+                    h = customTexture(name, res, kind, type);
+                    if (kind.equals("custom"))
+                        sampler = customSampler(res, type);
+                }
                 case "geometry" -> {
                     if (geoIn != null)
                         h = geoTexture(res, geoIn);
@@ -2033,6 +2092,65 @@ public final class FrameExecutor {
         return h;
     }
 
+    private final Map<String, String> customSamplers = new HashMap<>();
+
+    /**
+     * IRIS-2: a pack texture file's sampler as Iris sets it (ShaderPack.readTexture + NativeImageBackedCustomTexture /
+     * GlTexture): PNG default unblurred (NEAREST) and not clamped (REPEAT), raw default blurred and clamped; a
+     * {@code <file>.mcmeta} {"texture": {"blur", "clamp"}} overrides either. Integer textures never filter. Before IRIS-2
+     * every pack texture was LINEAR + CLAMP: Complementary's clouds (cloud-water.png sampled far outside 0..1) read one
+     * edge texel and never formed.
+     */
+    String customSampler(String res, String type) {
+        return customSamplers.computeIfAbsent(res + "|" + type, k -> {
+            dev.elemore.iroh.shaderpack.CustomTexture ct = dev.elemore.iroh.shaderpack.CustomTexture.parse(res);
+            if (ct == null)
+                return "LINEAR";
+            boolean blur = ct.raw(), clamp = ct.raw();
+            try {
+                byte[] meta = PackSource.readFile(Path.of(data.origin()), ct.path() + ".mcmeta");
+                if (meta != null) {
+                    JsonObject t = com.google.gson.JsonParser.parseString(new String(meta, java.nio.charset.StandardCharsets.UTF_8))
+                            .getAsJsonObject().getAsJsonObject("texture");
+                    if (t != null && t.has("blur"))
+                        blur = t.get("blur").getAsBoolean();
+                    if (t != null && t.has("clamp"))
+                        clamp = t.get("clamp").getAsBoolean();
+                }
+            } catch (IOException | RuntimeException e) {
+                problems.add("custom texture " + res + ": unreadable .mcmeta (" + e.getMessage() + "), Iris defaults used");
+            }
+            if (type.startsWith("u") || type.startsWith("i"))
+                blur = false;
+            String f = blur ? "LINEAR_NOMIP" : "NEAREST";
+            return clamp ? f : "REPEAT_" + f;
+        });
+    }
+
+    /** IRIS-2: Iris' generated noise texture (NoiseTexture: new Random(0).nextBytes over RGB, alpha 1), filled once */
+    private Integer generatedNoise() {
+        Integer h = images.get("noisetex");
+        if (h == null || !noiseFilled.add(h))
+            return h;
+        GpuBackend.ImageDesc d = gpu.desc(h);
+        byte[] rgb = new byte[3 * d.width() * d.height()];
+        new java.util.Random(0).nextBytes(rgb);
+        float[] px = new float[4 * d.width() * d.height()];
+        for (int i = 0, n = d.width() * d.height(); i < n; i++) {
+            px[4 * i] = (rgb[3 * i] & 0xff) / 255f;
+            px[4 * i + 1] = (rgb[3 * i + 1] & 0xff) / 255f;
+            px[4 * i + 2] = (rgb[3 * i + 2] & 0xff) / 255f;
+            px[4 * i + 3] = 1f;
+        }
+        atOneOff();
+        access(h, "TRANSFER_WRITE");
+        gpu.upload(h, px);
+        recorded();
+        return h;
+    }
+
+    private final Set<Integer> noiseFilled = new HashSet<>();
+
     private Integer dummy(String type, String fmt, boolean storage) {
         boolean three = type.contains("3D");
         boolean uint = type.startsWith("u");
@@ -2112,6 +2230,24 @@ public final class FrameExecutor {
     }
 
     /** fills {@code b} (block size of {@code u}) from the inputs; view size overridden when vw > 0 (upscaler sides) */
+    /** IRIS-2: the uniform-block values that change between plain batches of one geometry pass (the rest is per pass) */
+    static final java.util.List<String> PER_BATCH_KEYS = java.util.List.of("chunkOffset", "iroh_VertexDecode", "iroh_TextureMatrix",
+            "renderStage", PackGlsl.ALPHA_TEST_MEMBER);
+    private final Map<String, Member[]> perBatch = new HashMap<>();
+
+    private Member[] perBatchMembers(PackData.Unit u) {
+        Member[] r = perBatch.get(u.id);
+        if (r == null) {
+            List<Member> l = new ArrayList<>();
+            for (Member m : layout(u))
+                if (PER_BATCH_KEYS.contains(m.name()))
+                    l.add(m);
+            r = l.toArray(new Member[0]);
+            perBatch.put(u.id, r);
+        }
+        return r;
+    }
+
     private void fillUniforms(PackData.Unit u, ByteBuffer b, Map<String, double[]> vals, boolean fullscreen, int vw, int vh) {
         for (Member m : layout(u)) {
             double[] v = fullscreen ? m.fullscreenValue() : null;
@@ -2598,6 +2734,10 @@ public final class FrameExecutor {
         gPer.put("iroh_VertexDecode", gDecode);
         gPer.put("chunkOffset", ZERO3);
         gStage[0] = renderStage(geometryClass, false);
+        // IRIS-2: the game marks the moon draw (Iris: MOON vs SUN stage; Complementary shades the two differently)
+        double[] moon = perDraw != null ? perDraw.get("moon") : null;
+        if (moon != null && moon[0] > 0 && "sky_textured".equals(geometryClass))
+            gStage[0] = MOON_STAGE;
         gPer.put("renderStage", gStage);
         gPer.put(PackGlsl.ALPHA_TEST_MEMBER, alphaTest(sp.pass.alphaTest, geometryClass));
         if (perDraw != null) // fixed keys, no iterator (zero allocation per draw)

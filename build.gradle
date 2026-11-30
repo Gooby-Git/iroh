@@ -1222,6 +1222,25 @@ tasks.register('packReplay', JavaExec) {
 	if (project.hasProperty('full')) a << "--full"
 	if (project.hasProperty('roundtrip')) a << "--roundtrip"
 	if (project.hasProperty('geoClasses')) a << "--classes=" + project.property('geoClasses')
+	if (project.hasProperty('captureMaxMiB')) systemProperty 'iroh.pack.captureMaxMiB', project.property('captureMaxMiB') // IRIS-2
+	args a
+	doFirst { useLavapipe(it) }
+}
+
+// IRIS-2: CPU cost per pack geometry batch (shadow + main lists, zero-count indirect draws) on lavapipe.
+// ./gradlew packShadowCpuBench [-Ppack=<zip>] [-Pbatches=400] ; last line "# shadowcpu <us>/batch ..."
+tasks.register('packShadowCpuBench', JavaExec) {
+	group = 'verification'
+	description = 'CPU cost per pack geometry batch (executor uniforms + backend descriptors), no GPU work'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.packtest.PackShadowCpuBench'
+	jvmArgs '-Xmx4g', '-Djava.awt.headless=true'
+	workingDir = projectDir
+	def a = []
+	['pack', 'batches'].each { k ->
+		if (project.hasProperty(k)) a << "--${k}=${project.property(k)}"
+	}
 	args a
 	doFirst { useLavapipe(it) }
 }

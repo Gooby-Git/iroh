@@ -35,6 +35,11 @@ Iris (LGPL-3.0-only), https://github.com/IrisShaders/Iris (reference clone refer
   (shaderpack/IrisDefines, parsing/BiomeCategories, mixin/MixinBiomes). Behaviour also matched without copying code:
   the alpha test rule (pipeline/transform/transformer/CommonTransformer, pipeline/programs/ShaderKey) in PackGlsl and
   FrameExecutor, SSBO creation (gl/buffer/ShaderStorageBuffer*) in VkPackBackend.
+  IRIS-2 adapted src/main/java/dev/elemore/iroh/shaderpack/runtime/IrisShadowMatrices.java (shadows/ShadowMatrices,
+  shadows/ShadowRenderer.getShadowAngle, uniforms/CelestialUniforms.isDay, shaderpack/properties/PackShadowDirectives
+  defaults). Behaviour matched without copying code: custom texture filtering and wrap (shaderpack/ShaderPack.readTexture,
+  targets/backed/NativeImageBackedCustomTexture, NoiseTexture) and the renderStage ordinals (pipeline/WorldRenderingPhase)
+  in FrameExecutor and VkPackBackend.
 
 Caustica (LGPL-3.0-or-later, per its LICENSE.md; the source file carries no header), https://github.com/ComfyFluffy/Caustica (reference clone reference/Caustica, commit 330acd2d),
   copyright 2026 ComfyFluffy and contributors. NR-4 adapted rt/material/RtLabPbr.java (the LabPBR 1.3 channel decode and the eight

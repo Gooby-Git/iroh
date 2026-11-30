@@ -35,13 +35,17 @@ final class GameInputs implements PackFrameInputs {
     private int w, h;
     private double dt;
     // state across frames
-    private double[] prevView, prevProj, prevCam;
+    private double[] prevView, prevProj, prevCam, prevIrohProj;
+    /** Minecraft's near plane (GameRenderer.getProjectionMatrix: 0.05) */
+    static final double NEAR = 0.05;
     private long frameCounter;
     private double frameTimeCounter;
     private long lastNanos;
     private CustomEval custom;
     /** folder directives (P3-5 shadow camera) */
-    double shadowDistance = 96, shadowInterval = 2;
+    double shadowDistance = IrisShadowMatrices.DEFAULT_DISTANCE, shadowInterval = 2;
+    /** IRIS-2: Iris' shadow ortho depth range (shadowNearPlane / shadowFarPlane directives) */
+    double shadowNear = IrisShadowMatrices.NEAR, shadowFar = IrisShadowMatrices.FAR;
     /** IRIS-1: item.properties ids for heldItemId / heldItemId2 (set when the pack loads) */
     java.util.function.ToIntFunction<String> itemIds = s -> -1;
     private JsonArray customSource;
@@ -70,11 +74,15 @@ final class GameInputs implements PackFrameInputs {
         ClientLevel level = mc.level;
         float pt = ctx.partialTick();
         double[] view = mat(new Matrix4f(ctx.viewMatrix()));
-        double[] proj = mat(new Matrix4f(ctx.projectionMatrix()));
+        double[] irohProj = mat(new Matrix4f(ctx.projectionMatrix()));
+        // IRIS-2: packs get Minecraft's GL projection with its finite far plane, as under Iris (Iroh's own one is infinite
+        // and zero-to-one: the sky at depth 1.0 reconstructed upside down, Complementary's clouds never formed)
+        // far = vanilla's GameRenderer.getDepthFar() (4 x render distance in blocks); Iroh overrides that method to infinity
+        double[] proj = Mat.glFinite(irohProj, NEAR, mc.options.getEffectiveRenderDistance() * 16.0 * 4.0);
         u.put("gbufferModelView", view);
         u.put("gbufferModelViewInverse", mat(new Matrix4f(ctx.viewMatrix()).invert()));
         u.put("gbufferProjection", proj);
-        u.put("gbufferProjectionInverse", mat(new Matrix4f(ctx.projectionMatrix()).invert()));
+        u.put("gbufferProjectionInverse", Mat.invert(proj));
         u.put("gbufferPreviousModelView", prevView != null ? prevView : view);
         u.put("gbufferPreviousProjection", prevProj != null ? prevProj : proj);
         double[] cam = {ctx.cameraPos().x(), ctx.cameraPos().y(), ctx.cameraPos().z()};
@@ -89,6 +97,7 @@ final class GameInputs implements PackFrameInputs {
         u.put("relativeEyePosition", new double[3]);
         prevView = view;
         prevProj = proj;
+        prevIrohProj = irohProj;
         prevCam = cam;
         u.put("viewWidth", new double[]{w});
         u.put("viewHeight", new double[]{h});
@@ -97,7 +106,7 @@ final class GameInputs implements PackFrameInputs {
         u.put("far", new double[]{mc.options.getEffectiveRenderDistance() * 16.0});
         PackLod.Source lodSource = PackLod.Hub.source; // VL-9: dh* / vista* / iroh_Lod* values for every pass
         if (lodSource != null) {
-            PackLod.Frame lf = lodSource.frame(cam, proj, u.get("gbufferPreviousProjection"), 0.05, mc.options.getEffectiveRenderDistance() * 16.0);
+            PackLod.Frame lf = lodSource.frame(cam, irohProj, prevIrohProj != null ? prevIrohProj : irohProj, 0.05, mc.options.getEffectiveRenderDistance() * 16.0);
             if (lf != null)
                 PackLod.frameUniforms(u, lf);
         }
@@ -121,21 +130,19 @@ final class GameInputs implements PackFrameInputs {
             double celestial = level.getTimeOfDay(pt);
             double sunAngle = celestial < 0.75 ? celestial + 0.25 : celestial - 0.75;
             u.put("sunAngle", new double[]{sunAngle});
-            u.put("shadowAngle", new double[]{sunAngle < 0.5 ? sunAngle : sunAngle - 0.5});
+            u.put("shadowAngle", new double[]{IrisShadowMatrices.shadowAngle(sunAngle)});
             // sun direction: vanilla's celestial rotation (Y -90, X celestial*360), tilted by sunPathRotation (Z), into view space
             Matrix4f m = new Matrix4f(ctx.viewMatrix()).rotateY((float) Math.toRadians(-90)).rotateZ((float) Math.toRadians(sunPathRotationDeg))
                     .rotateX((float) (celestial * Math.PI * 2));
             org.joml.Vector4f sun = m.transform(new org.joml.Vector4f(0, 100, 0, 0));
             u.put("sunPosition", new double[]{sun.x, sun.y, sun.z});
             u.put("moonPosition", new double[]{-sun.x, -sun.y, -sun.z});
-            boolean day0 = sunAngle < 0.5;
+            boolean day0 = IrisShadowMatrices.isDay(sunAngle);
             u.put("shadowLightPosition", day0 ? new double[]{sun.x, sun.y, sun.z} : new double[]{-sun.x, -sun.y, -sun.z});
-            // P3-5: shadow camera from the WORLD-space light direction (the celestial rotation without the view)
-            Matrix4f w = new Matrix4f().rotateY((float) Math.toRadians(-90)).rotateZ((float) Math.toRadians(sunPathRotationDeg))
-                    .rotateX((float) (celestial * Math.PI * 2));
-            org.joml.Vector4f sw = w.transform(new org.joml.Vector4f(0, 1, 0, 0));
-            double sgn = day0 ? 1 : -1;
-            double[][] sh = Mat.shadow(new double[]{sw.x * sgn, sw.y * sgn, sw.z * sgn}, cam, shadowDistance, shadowInterval);
+            // IRIS-2 (was P3-5's lookAt from 128 blocks along the light, ortho 0.05..256): Iris' shadow camera exactly
+            // (ShadowMatrices: orientation from the shadow angle + sunPathRotation, grid snap, near/far -100.05..156)
+            double[][] sh = {IrisShadowMatrices.modelView(IrisShadowMatrices.shadowAngle(sunAngle), sunPathRotationDeg, shadowInterval, cam[0], cam[1], cam[2]),
+                    IrisShadowMatrices.ortho(shadowDistance, shadowNear, shadowFar)};
             u.put("shadowModelView", sh[0]);
             u.put("shadowModelViewInverse", Mat.invert(sh[0]));
             u.put("shadowProjection", sh[1]);

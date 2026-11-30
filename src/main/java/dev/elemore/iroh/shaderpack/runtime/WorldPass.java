@@ -110,6 +110,7 @@ public final class WorldPass {
         perDraw.put("blockEntityId", new double[]{-1});
         perDraw.put("currentRenderedItemId", new double[]{-1});
         perDraw.put("entityColor", new double[4]);
+        perDraw.put("moon", new double[1]); // IRIS-2: 1 while the moon texture is bound (sky_textured -> MOON stage)
     }
 
     public FrameExecutor executor() {
@@ -275,6 +276,13 @@ public final class WorldPass {
             enter(pendSp); // a foreign recording closed the attachments between the bind and this draw
         src.modelView(mv);
         src.projection(pj);
+        // IRIS-2: the pack's terrain uses Minecraft's finite GL projection (GameInputs); a substituted perspective draw gets
+        // the same depth mapping (Iroh's own matrices are infinite, zero-to-one: entities would sort behind pack terrain)
+        double[] gp = in.uniforms().get("gbufferProjection");
+        if (gp != null && pj[15] == 0 && pj[11] == -1) {
+            pj[10] = gp[10];
+            pj[14] = gp[14];
+        }
         src.ids(perDraw);
         if (texHandle >= 0) {
             int h = texHandle;

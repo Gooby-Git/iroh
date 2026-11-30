@@ -24,7 +24,17 @@ public final class ShadowPlanner {
         return new double[]{shadowView[2], shadowView[6], shadowView[10]};
     }
 
+    /**
+     * IRIS-2: set (render thread, per frame) while the pack's shadow program voxelises (image / SSBO stores): every
+     * facing bucket is drawn then, as Iris does. Complementary stores one world-space-reflection face record per drawn
+     * face (storeFaceData) and its coloured-light voxels from whichever face comes first; light-facing faces only would
+     * leave the faces turned away from the sun black in reflections.
+     */
+    public static volatile boolean allFacings;
+
     public static int lightFacingMask(double[] l) {
+        if (allFacings)
+            return 0x7f;
         int m = 1 << 6; // UNDEFINED
         double eps = 1e-3;
         if (l[0] > -eps) m |= 1;       // X_POS
