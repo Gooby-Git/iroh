@@ -207,6 +207,27 @@ public class ConfigMigrationTest {
 
         System.out.println("---- registry ----");
         IrohOptions.describeAll().forEach(l -> System.out.println("  " + l));
+        // RQ-IRIS2-b: with a pack asked at launch, the saved FSR quality must not leak into the pack render scale,
+        // and saving while a pack is on must keep the FSR quality (not the pack scale) under "upscaleQuality".
+        {
+            Path q = Files.createTempDirectory("iroh-cfg-q");
+            Files.writeString(q.resolve("iroh.json"), "{\"version\":1,\"upscaleQuality\":\"ULTRA_PERFORMANCE\"}\n");
+            System.setProperty(dev.elemore.iroh.shaderpack.runtime.PackSwitches.ENABLED, "true");
+            try {
+                Config cq = new Config();
+                IrohOptions.load(cq, q);
+                check("NATIVE_AA".equals(cq.packRenderScale),
+                        "RQ-IRIS2-b: pack at launch keeps packRenderScale NATIVE_AA (got " + cq.packRenderScale + ")");
+                check("ULTRA_PERFORMANCE".equals(cq.upscaleQuality),
+                        "RQ-IRIS2-b: saved FSR quality lands in upscaleQuality (got " + cq.upscaleQuality + ")");
+                cq.packRenderScale = "BALANCED";
+                JsonObject savedQ = JsonParser.parseString(IrohOptions.toJsonText()).getAsJsonObject();
+                check("ULTRA_PERFORMANCE".equals(savedQ.get("upscaleQuality").getAsString()),
+                        "RQ-IRIS2-b: saving under a pack writes the FSR quality, not the pack scale (got " + savedQ.get("upscaleQuality") + ")");
+            } finally {
+                System.clearProperty(dev.elemore.iroh.shaderpack.runtime.PackSwitches.ENABLED);
+            }
+        }
         System.out.println("# configtest " + (pass == total ? "PASS " : "FAIL ") + pass + "/" + total);
         if (pass != total) System.exit(1);
     }

@@ -542,6 +542,9 @@ public final class IrohOptions {
         UPSCALE_QUALITY.name("iroh.options.upscaleQuality").tooltip("iroh.options.upscaleQuality.tooltip")
                 .label(dev.elemore.iroh.temporal.UpscaleSettings::qualityLabel)
                 .unavailable(() -> dev.elemore.iroh.temporal.UpscaleSettings.qualityReason(config));
+        // RQ-IRIS2-b: the file always holds the FSR quality; only the on-screen row follows the pack (load and save
+        // through the row put the saved FSR quality into packRenderScale and blurred packs at launch).
+        UPSCALE_QUALITY.store = v -> config.upscaleQuality = v.name();
         UPSCALE_QUALITY.applier = v -> {
             dev.elemore.iroh.temporal.UpscaleSettings.setQualityRow(config, v);
             dev.elemore.iroh.temporal.UpscaleSettings.apply(config);
@@ -1017,6 +1020,7 @@ public final class IrohOptions {
         for (Opt<?> o : BY_ID.values()) {
             if (o.storage == Storage.VANILLA || o.storage == Storage.TRANSIENT) continue;
             if (o == VIDEO_MODE && config.videoMode == null) continue;
+            if (o == UPSCALE_QUALITY) { root.addProperty(o.id, config.upscaleQuality); continue; } // RQ-IRIS2-b
             root.add(o.id, o.toJson());
         }
         return GSON.toJson(root);
