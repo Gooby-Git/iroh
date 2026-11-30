@@ -363,6 +363,12 @@ public final class HeadlessGpuDevice extends VkGpuDevice implements AutoCloseabl
     }
 
     @Override
+    public void copyMainColor(Object dst) {
+        if (mainColor == null) throw new UnsupportedOperationException("no main colour stand-in (GpuCore.standInMain)");
+        copyImage(mainColor, dst);
+    }
+
+    @Override
     public void beginMainRendering() {
         if (mainColor == null) throw new UnsupportedOperationException("no main stand-in (GpuCore.standInMain)");
         beginRendering(mainColor, mainDepth, new float[4], 1f, false);

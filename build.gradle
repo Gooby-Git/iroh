@@ -277,6 +277,16 @@ tasks.register('materialTest', JavaExec) {
 	jvmArgs '-ea'
 }
 
+// NR-1: material packing for the GPU (cell map, table, planes, mips), atlas walk, host accounting. ./gradlew materialGameTest ; last line "# materialGame PASS n/n"
+tasks.register('materialGameTest', JavaExec) {
+	group = 'verification'
+	description = 'NR-1: material GPU packing, atlas source walk, host accounting (no GPU, no Minecraft)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.material.MaterialGameTest'
+	jvmArgs '-ea', '-Xmx3g'
+}
+
 // perf/frame-attrib: -Diroh.slowFrames ring/record/summary on a fake clock. ./gradlew slowFramesTest
 tasks.register('slowFramesTest', JavaExec) {
 	group = 'verification'
@@ -448,6 +458,17 @@ description = 'Block-animation core: decider, registry, mask, settings, migratio
 dependsOn 'testClasses'
 classpath = sourceSets.test.runtimeClasspath
 mainClass = 'dev.elemore.iroh.animtest.AnimCoreTest'
+jvmArgs '-ea'
+workingDir = projectDir
+}
+
+// FWA-8: block-animation pack compat: default blacklist, class-first / name-second classification, enhancedblockentities and immersive winds decisions, bytecode facts. ./gradlew animCompatTest ; last line "# animcompat PASS n/n".
+tasks.register('animCompatTest', JavaExec) {
+group = 'verification'
+description = 'Block-animation pack compat: blacklist, modded-block classification, ebe / immersive winds decisions (headless)'
+dependsOn 'testClasses'
+classpath = sourceSets.test.runtimeClasspath
+mainClass = 'dev.elemore.iroh.animtest.AnimCompatTest'
 jvmArgs '-ea'
 workingDir = projectDir
 }
@@ -1796,6 +1817,28 @@ tasks.register('terrainIndirectRepro', JavaExec) {
 // terrain_world program, one bind + MDI per page) on lavapipe + validation: images must be identical (opaque, alpha-tested,
 // blended + sorted 16-bit indices; one page and many small pages; draw splits), then the CPU record cost per frame (draw calls,
 // binds, ns) of both paths on RD24 and RD32 section sets. -Pvalidate=gpuav for the indirect-content checks.
+// NR-1: ./gradlew deferredTest ; last line "# deferred-unit PASS n/n" (G-buffer layout twin, format gate, switches, look shader expansion; no GPU)
+tasks.register('deferredTest', JavaExec) {
+	group = 'verification'
+	description = 'NR-1: No-RT G-buffer layout, format gate, switches, look shader expansion (no GPU)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.deferred.DeferredTest'
+	jvmArgs '-ea'
+}
+
+// NR-1: ./gradlew deferredReplay ; last line "# deferred PASS|FAIL n/n" (No-RT G-buffer variants vs forward on lavapipe + validation)
+tasks.register('deferredReplay', JavaExec) {
+	group = 'verification'
+	description = 'NR-1: No-RT G-buffer terrain variants: forward colour byte-identical, G-buffer decode, relight closure, translucent front surface, validation'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.vktest.DeferredReplay'
+	jvmArgs '-Xmx2g', '-Djava.awt.headless=true'
+	ext.syncval = true
+	doFirst { useLavapipe(it) }
+}
+
 // ./gradlew terrainWorldReplay [-Pvalidate=gpuav] [-Ptw.quick] ; last line "# terrainworld PASS|FAIL|SKIP"
 tasks.register('terrainWorldReplay', JavaExec) {
 	group = 'verification'

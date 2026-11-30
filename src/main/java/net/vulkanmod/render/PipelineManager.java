@@ -39,7 +39,8 @@ public abstract class PipelineManager {
 
     public static void setDefaultShader() {
         setShaderGetter(
-                renderType -> renderType == TerrainRenderType.TRANSLUCENT ? terrainShaderEarlyZ : (spriteFrame ? terrainVoxel : terrainShader));
+                renderType -> renderType == TerrainRenderType.TRANSLUCENT ? (gbufferFrame ? terrainGbTrans : terrainShaderEarlyZ)
+                        : gbufferFrame ? (spriteFrame ? terrainGbVoxel : terrainGb) : (spriteFrame ? terrainVoxel : terrainShader));
         defaultGetter = true;
     }
 
@@ -78,6 +79,84 @@ public abstract class PipelineManager {
         }
         spriteFrame = true;
         return true;
+    }
+
+    /** NR-1: the No-RT G-buffer defines (terrain.vsh/.fsh, terrain_early_z.fsh) */
+    public static final String GBUFFER_DEFINE = "IROH_GBUFFER", GBUFFER_TRANSLUCENT_DEFINE = "IROH_GBUFFER_TRANSLUCENT";
+    /** NR-1: No-RT G-buffer variants (opaque, opaque + sprite marker, translucent front surface; world-arena twins). Built the first frame they are wanted. */
+    static GraphicsPipeline terrainGb, terrainGbVoxel, terrainGbTrans, terrainWorldGb, terrainWorldGbVoxel, terrainWorldGbTrans;
+    private static boolean gbufferFailed;
+    /** NR-1: this world frame draws terrain with the G-buffer variants */
+    private static boolean gbufferFrame;
+
+    /**
+     * NR-1, once per world frame before terrain (DeferredRuntime): {@code want} = the No-RT tier runs its G-buffer this frame.
+     * Same rules as {@link #beginSpriteFrame}: only with the default terrain getter and the compressed vertex, nothing built
+     * on the default path, a failed build is logged once and the tier draws without a G-buffer for the session.
+     */
+    public static boolean beginGBufferFrame(boolean want) {
+        gbufferFrame = false;
+        if (!want || !defaultGetter || gbufferFailed || terrainVertexFormat != CustomVertexFormat.COMPRESSED_TERRAIN)
+            return false;
+        if (terrainGb == null) {
+            try {
+                String both = GBUFFER_DEFINE + "\n#define " + VOXEL_SPRITES_DEFINE;
+                String trans = GBUFFER_DEFINE + "\n#define " + GBUFFER_TRANSLUCENT_DEFINE;
+                terrainGb = createGBufferPipeline("terrain", GBUFFER_DEFINE, false);
+                terrainGbVoxel = createGBufferPipeline("terrain", both, false);
+                terrainGbTrans = createGBufferPipeline("terrain_early_z", trans, true);
+                if (terrainWorldShader != null) {
+                    terrainWorldGb = createGBufferPipeline("terrain_world", GBUFFER_DEFINE, false);
+                    terrainWorldGbVoxel = createGBufferPipeline("terrain_world", both, false);
+                    terrainWorldGbTrans = createGBufferPipeline("terrain_world_early_z", trans, true);
+                }
+                net.vulkanmod.Initializer.LOGGER.info("Iroh: No-RT G-buffer terrain variants built ({} pipelines)", terrainWorldGb != null ? 6 : 3);
+            } catch (RuntimeException e) {
+                gbufferFailed = true;
+                destroyGBufferPipelines();
+                net.vulkanmod.Initializer.LOGGER.warn("Iroh: No-RT G-buffer terrain variants failed ({}); the No-RT tier draws without a G-buffer this session", e.toString());
+                return false;
+            }
+        }
+        gbufferFrame = true;
+        return true;
+    }
+
+    /** NR-1: world end (or any exit from the world phase) */
+    public static void endGBufferFrame() {
+        gbufferFrame = false;
+    }
+
+    public static boolean gbufferFrame() {
+        return gbufferFrame;
+    }
+
+    private static void destroyGBufferPipelines() {
+        for (GraphicsPipeline p : new GraphicsPipeline[]{terrainGb, terrainGbVoxel, terrainGbTrans, terrainWorldGb, terrainWorldGbVoxel, terrainWorldGbTrans})
+            if (p != null) p.cleanUp();
+        terrainGb = terrainGbVoxel = terrainGbTrans = terrainWorldGb = terrainWorldGbVoxel = terrainWorldGbTrans = null;
+        gbufferFrame = false;
+    }
+
+    /**
+     * NR-1: {@code configName}'s json with the material samplers appended (opaque: Sampler3 cell map, Sampler5 _s, Sampler6 _n
+     * = bindings 4, 5, 6; translucent: Sampler3 cell map, Sampler4 material table = 4, 5); the same shader files with
+     * {@code defines}. The pipeline binds the material textures itself (Pipeline.materialSamplers).
+     */
+    private static GraphicsPipeline createGBufferPipeline(String configName, String defines, boolean translucent) {
+        Pipeline.Builder pipelineBuilder = new Pipeline.Builder(terrainVertexFormat, configName);
+        JsonObject config = ShaderLoadUtil.getJsonConfig("basic", configName).deepCopy();
+        com.google.gson.JsonArray samplers = config.getAsJsonArray("samplers");
+        for (String n : translucent ? new String[]{"Sampler3", "Sampler4"} : new String[]{"Sampler3", "Sampler5", "Sampler6"}) {
+            JsonObject o = new JsonObject();
+            o.addProperty("name", n);
+            samplers.add(o);
+        }
+        pipelineBuilder.parseBindings(config);
+        ShaderLoadUtil.loadShaders(pipelineBuilder, config, configName, "basic", defines);
+        GraphicsPipeline p = pipelineBuilder.createGraphicsPipeline();
+        p.materialSamplers = translucent ? Pipeline.MATERIAL_TRANSLUCENT : Pipeline.MATERIAL_OPAQUE;
+        return p;
     }
 
     /** FSR-Q7b: world end (or any exit from the world phase): back to the default terrain pipelines */
@@ -127,7 +206,8 @@ public abstract class PipelineManager {
 
     /** P2-7a: the world-arena terrain pipeline of a layer (translucent: early-Z variant, as {@link #setDefaultShader}); null if unavailable */
     public static GraphicsPipeline getTerrainWorldShader(TerrainRenderType renderType) {
-        return renderType == TerrainRenderType.TRANSLUCENT ? terrainWorldShaderEarlyZ
+        return renderType == TerrainRenderType.TRANSLUCENT ? (gbufferFrame && terrainWorldGbTrans != null ? terrainWorldGbTrans : terrainWorldShaderEarlyZ)
+                : gbufferFrame && terrainWorldGb != null ? (spriteFrame ? terrainWorldGbVoxel : terrainWorldGb) // NR-1
                 : (spriteFrame && terrainWorldVoxel != null ? terrainWorldVoxel : terrainWorldShader); // FSR-Q7b
     }
 
@@ -165,6 +245,7 @@ public abstract class PipelineManager {
         terrainVoxel = terrainWorldVoxel = null;
         spriteFrame = false;
         if (terrainWorldShaderEarlyZ != null) terrainWorldShaderEarlyZ.cleanUp();
+        destroyGBufferPipelines(); // NR-1
         terrainWorldShader = terrainWorldShaderEarlyZ = null;
     }
 }

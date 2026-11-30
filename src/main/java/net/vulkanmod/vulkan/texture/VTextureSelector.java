@@ -94,6 +94,8 @@ public abstract class VTextureSelector {
                 VTextureSelector.bindTexture(state.imageIdx, texture.getVulkanImage());
             }
         }
+        if (pipeline.materialSamplers != 0) // NR-1: the G-buffer variant's material textures (integer formats: never a GL texture)
+            dev.elemore.iroh.deferred.MaterialGpu.bindTerrain(pipeline.materialSamplers == Pipeline.MATERIAL_TRANSLUCENT);
     }
 
     public static VulkanImage getImage(int i) {

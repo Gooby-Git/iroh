@@ -38,6 +38,8 @@ public class GraphicsPipeline extends Pipeline {
     private volatile int prewarmedCount;
 
     private long vertShaderModule = 0;
+    /** NR-1: fragment output locations (bit i = writes location i): extra attachments of a deferred pass are write-masked off unless written */
+    private final long fragOutputs;
     private long fragShaderModule = 0;
 
     GraphicsPipeline(Builder builder) {
@@ -49,6 +51,7 @@ public class GraphicsPipeline extends Pipeline {
         this.vertexFormat = builder.vertexFormat;
 
         this.vertexInputDescription = new VertexInputDescription(this.vertexFormat, inputLocations(builder.vertShaderSPIRV), builder.instanceUvec4);
+        this.fragOutputs = outputLocations(builder.fragShaderSPIRV);
 
         createDescriptorSetLayout();
         createPipelineLayout();
@@ -81,7 +84,7 @@ public class GraphicsPipeline extends Pipeline {
     /** P2-11: the miss path only (a hit is the map lookup above): a pre-warmed pipeline if the worker made one, else create, timed and counted. */
     private long createGraphicsPipeline0(PipelineState state) {
         final RenderPass rp = state.renderPass;
-        if (rp != null && prewarmedCount != 0) { // rp == null (PipelineState.DEFAULT): NPE below as before; the constructor path is dead in practice
+        if (rp != null && prewarmedCount != 0 && rp.extraColorCount() == 0) { // NR-1: never a single-colour pipeline in a deferred pass // rp == null (PipelineState.DEFAULT): NPE below as before; the constructor path is dead in practice
             long ready = takePrewarmed(state, rp);
             if (ready != 0L) {
                 dev.elemore.iroh.perf.PipelineStats.prewarmHit();
@@ -89,9 +92,10 @@ public class GraphicsPipeline extends Pipeline {
             }
         }
         long t0 = System.nanoTime();
-        long handle = createGraphicsPipeline(state, rp.getId(), rp.colorFormat(), rp.depthFormat());
+        long handle = createGraphicsPipeline(state, rp.getId(), rp.colorFormat(), rp.depthFormat(), rp.colorAttachmentCount());
         dev.elemore.iroh.perf.PipelineStats.created(dev.elemore.iroh.perf.PipelineStats.Kind.GRAPHICS, System.nanoTime() - t0);
-        PipelinePrewarm.record(this.name, state, rp);
+        if (rp.extraColorCount() == 0) // NR-1: the pre-warm list knows single-colour passes only (its key has no attachment count)
+            PipelinePrewarm.record(this.name, state, rp);
         return handle;
     }
 
@@ -133,6 +137,11 @@ public class GraphicsPipeline extends Pipeline {
     }
 
     private long createGraphicsPipeline(PipelineState state, long renderPassId, int colorFormat, int depthFormat) {
+        return createGraphicsPipeline(state, renderPassId, colorFormat, depthFormat, 1);
+    }
+
+    /** {@code colours}: colour attachments of the subpass (NR-1 deferred passes have more than one; extras never blend). */
+    private long createGraphicsPipeline(PipelineState state, long renderPassId, int colorFormat, int depthFormat, int colours) {
         try (MemoryStack stack = stackPush()) {
             ByteBuffer entryPoint = stack.UTF8("main");
 
@@ -212,8 +221,11 @@ public class GraphicsPipeline extends Pipeline {
 
             // ===> COLOR BLENDING <===
 
-            VkPipelineColorBlendAttachmentState.Buffer colorBlendAttachment = VkPipelineColorBlendAttachmentState.calloc(1, stack);
+            VkPipelineColorBlendAttachmentState.Buffer colorBlendAttachments = VkPipelineColorBlendAttachmentState.calloc(Math.max(1, colours), stack);
+            VkPipelineColorBlendAttachmentState colorBlendAttachment = colorBlendAttachments.get(0);
             colorBlendAttachment.colorWriteMask(state.colorMask_i);
+            for (int c = 1; c < colours; c++) // NR-1: integer G-buffer targets: no blend; written only by shaders that declare the location
+                colorBlendAttachments.get(c).blendEnable(false).colorWriteMask(c < 64 && (this.fragOutputs & (1L << c)) != 0 ? 0xF : 0);
 
             if (PipelineState.BlendState.enable(state.blendState_i)) {
                 colorBlendAttachment.blendEnable(true);
@@ -232,7 +244,7 @@ public class GraphicsPipeline extends Pipeline {
             colorBlending.sType(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
             colorBlending.logicOpEnable(PipelineState.LogicOpState.enable(state.logicOp_i));
             colorBlending.logicOp(PipelineState.LogicOpState.decodeFun(state.logicOp_i));
-            colorBlending.pAttachments(colorBlendAttachment);
+            colorBlending.pAttachments(colorBlendAttachments);
             colorBlending.blendConstants(stack.floats(0.0f, 0.0f, 0.0f, 0.0f));
 
             // ===> DYNAMIC STATES <===
@@ -289,8 +301,19 @@ public class GraphicsPipeline extends Pipeline {
 
     /** Bit mask of the vertex input locations (below 64) the SPIR-V declares; 0 when it cannot be read. */
     static long inputLocations(SPIRVUtils.SPIRV vert) {
+        return interfaceLocations(vert, 1);
+    }
+
+    /** NR-1: bit mask of the fragment output locations (below 64) the SPIR-V declares; 1 (location 0) when it cannot be read. */
+    static long outputLocations(SPIRVUtils.SPIRV frag) {
+        long m = interfaceLocations(frag, 3);
+        return m == 0L ? 1L : m;
+    }
+
+    /** Locations of the OpVariables of {@code storageClass} (1 Input, 3 Output). */
+    private static long interfaceLocations(SPIRVUtils.SPIRV spirv, int storageClass) {
         try {
-            ByteBuffer code = vert.bytecode().duplicate().order(java.nio.ByteOrder.nativeOrder());
+            ByteBuffer code = spirv.bytecode().duplicate().order(java.nio.ByteOrder.nativeOrder());
             java.util.Map<Integer, Integer> locationOf = new java.util.HashMap<>();
             java.util.List<Integer> inputs = new java.util.ArrayList<>();
             int words = code.remaining() / 4;
@@ -303,7 +326,7 @@ public class GraphicsPipeline extends Pipeline {
                     return 0L;
                 if (op == 71 && count >= 4 && code.getInt(code.position() + (pos + 2) * 4) == 30) { // OpDecorate Location
                     locationOf.put(code.getInt(code.position() + (pos + 1) * 4), code.getInt(code.position() + (pos + 3) * 4));
-                } else if (op == 59 && count >= 4 && code.getInt(code.position() + (pos + 3) * 4) == 1) { // OpVariable Input
+                } else if (op == 59 && count >= 4 && code.getInt(code.position() + (pos + 3) * 4) == storageClass) { // OpVariable of the class
                     inputs.add(code.getInt(code.position() + (pos + 2) * 4));
                 }
                 pos += count;

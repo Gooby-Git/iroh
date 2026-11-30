@@ -16,7 +16,7 @@ public enum RenderTier {
     /** the Iris-compatible shader pack path (Navidson or the user's pack) */
     GLSL(true, false),
     /** Iroh's own Vulkan deferred shader, no ray tracing (NR-1..NR-5); any Vulkan 1.2 GPU */
-    NO_RT(false, false),
+    NO_RT(true, false), // NR-1: deferred base landed (G-buffer, look passes); NR-2..5 add shadows, AO/SSR, materials, fog
     /** RT sun/moon shadows + RTAO (LOW-1/2) */
     LOW(false, true),
     /** + roughness-gated RT reflections (MED-1) */

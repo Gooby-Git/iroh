@@ -130,6 +130,18 @@ public class Framebuffer {
         Renderer.setScissor(0, 0, this.width, this.height);
     }
 
+    /**
+     * NR-1: begin {@code renderPass} on a VkFramebuffer the caller built for this framebuffer's CURRENT colour + depth plus
+     * its own extra attachments (DefaultMainPass contract rule 2); bound pass / framebuffer, viewport and scissor as above.
+     */
+    public void beginRenderPass(VkCommandBuffer commandBuffer, RenderPass renderPass, long framebufferId, MemoryStack stack) {
+        renderPass.beginRenderPass(commandBuffer, framebufferId, stack);
+        Renderer.getInstance().setBoundRenderPass(renderPass);
+        Renderer.getInstance().setBoundFramebuffer(this);
+        Renderer.setViewportState(0, 0, this.width, this.height);
+        Renderer.setScissor(0, 0, this.width, this.height);
+    }
+
     protected long getFramebufferId(RenderPass renderPass) {
         return this.renderpassToFramebufferMap.computeIfAbsent(renderPass, renderPass1 -> createFramebuffer(renderPass));
     }

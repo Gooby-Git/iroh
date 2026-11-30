@@ -192,6 +192,9 @@ public abstract class Pipeline {
     }
 
     public final String name;
+    /** NR-1: 0 = an ordinary pipeline; else the No-RT G-buffer variant whose material samplers (slots 3..6) Iroh binds itself */
+    public int materialSamplers;
+    public static final int MATERIAL_OPAQUE = 1, MATERIAL_TRANSLUCENT = 2;
 
     protected long descriptorSetLayout;
     protected long pipelineLayout;
