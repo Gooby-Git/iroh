@@ -267,6 +267,16 @@ tasks.register('pipelinePrewarmTest', JavaExec) {
 	jvmArgs '-ea'
 }
 
+// NR-4: material system (LabPBR/OldPBR decode, registry + id contract, heuristics, generated normals, LOD downsample, reload). ./gradlew materialTest ; last line "# material PASS n/n"
+tasks.register('materialTest', JavaExec) {
+	group = 'verification'
+	description = 'NR-4: material decoders, registry, id map, heuristic table, generated normals, reload lifecycle (no GPU)'
+	dependsOn 'testClasses'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.elemore.iroh.material.MaterialTest'
+	jvmArgs '-ea'
+}
+
 // perf/frame-attrib: -Diroh.slowFrames ring/record/summary on a fake clock. ./gradlew slowFramesTest
 tasks.register('slowFramesTest', JavaExec) {
 	group = 'verification'

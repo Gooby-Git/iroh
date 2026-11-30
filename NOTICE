@@ -36,6 +36,10 @@ Iris (LGPL-3.0-only), https://github.com/IrisShaders/Iris (reference clone refer
   the alpha test rule (pipeline/transform/transformer/CommonTransformer, pipeline/programs/ShaderKey) in PackGlsl and
   FrameExecutor, SSBO creation (gl/buffer/ShaderStorageBuffer*) in VkPackBackend.
 
+Caustica (LGPL-3.0-or-later, per its LICENSE.md; the source file carries no header), https://github.com/ComfyFluffy/Caustica (reference clone reference/Caustica, commit 330acd2d),
+  copyright 2026 ComfyFluffy and contributors. NR-4 adapted rt/material/RtLabPbr.java (the LabPBR 1.3 channel decode and the eight
+  conductor complex-IOR rows) into src/main/java/dev/elemore/iroh/material/LabPbr.java, with a modification notice in the file header.
+
 NVIDIA NRD v4.18.0 (NVIDIA RTX SDKs licence, proprietary): only built locally on request (iroh-native/build-nrd.sh) and never bundled in
   this repository or the default jar. See THIRD_PARTY.md for what a redistributor of the built component must add. No NVIDIA source is
   distributed by this project.
