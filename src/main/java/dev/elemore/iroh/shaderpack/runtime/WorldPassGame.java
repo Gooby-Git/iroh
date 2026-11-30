@@ -117,6 +117,16 @@ final class WorldPassGame implements WorldPass.Host, WorldPass.DrawSource {
         double[] moon = out.get("moon");
         if (moon != null)
             moon[0] = isMoon(VTextureSelector.getBoundTexture(0)) ? 1 : 0;
+        double[] as = out.get("atlasSize"), ts = out.get("gtextureSize"); // IRIS-3 (Iris CommonUniforms)
+        if (as != null && ts != null) {
+            Object b = VTextureSelector.getBoundTexture(0);
+            net.vulkanmod.vulkan.texture.VulkanImage img = b instanceof net.vulkanmod.vulkan.texture.VulkanImage v ? v : null;
+            ts[0] = img != null ? img.width : 0;
+            ts[1] = img != null ? img.height : 0;
+            boolean atlas = img != null && img == GameInputs.blockAtlas();
+            as[0] = atlas ? img.width : 0;
+            as[1] = atlas ? img.height : 0;
+        }
         double[] sc = out.get("shaderColor"); // IRIS-3: stars (brightness) vs the void disc (0, 0, 0, 1)
         if (sc != null) {
             float[] col = com.mojang.blaze3d.systems.RenderSystem.getShaderColor();

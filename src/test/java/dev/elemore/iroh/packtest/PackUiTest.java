@@ -62,7 +62,7 @@ public final class PackUiTest {
     }
 
     /** IRIS-1: a pack chosen in the options starts FULL (Iris' model); SSBO sizes; post-mode clears per pack */
-    static void irisStartup() {
+    static void irisStartup() throws IOException {
         java.util.function.Function<Object[], Boolean> f = a -> dev.elemore.iroh.shaderpack.runtime.PackStartup.decideFull(
                 (String) a[0], (String) a[1], (Boolean) a[2], (Boolean) a[3]);
         check("iris1: config pack, no properties -> FULL", f.apply(new Object[]{null, null, true, false}));
@@ -154,6 +154,19 @@ public final class PackUiTest {
         boolean[] lc2 = new boolean[3];
         check("iris3: other discard text is left alone", dev.elemore.iroh.shaderpack.LodPull.rewriteLevelChoice("if (l > 0) discard;\n", lc2)
                 .equals("if (l > 0) discard;\n") && !lc2[2]);
+        // IRIS-3: every uniform the offline scenes feed is fed in game too (atlasSize was synthetic-only: offline replays
+        // looked right while the game divided by a zero atlas size). Allowlist: fogDensity (Iris 0 under vanilla's linear
+        // fog), rainFactor (an Iris hardcoded per-pack custom uniform)
+        java.util.Set<String> game = new java.util.HashSet<>();
+        for (String gf : new String[]{"GameInputs", "IrisUniformSources", "PackLod", "WorldPassGame"})
+            java.util.regex.Pattern.compile("\"([A-Za-z_0-9]+)\"").matcher(Files.readString(Path.of("src/main/java/dev/elemore/iroh/shaderpack/runtime/" + gf + ".java")))
+                    .results().forEach(m -> game.add(m.group(1)));
+        java.util.List<String> offlineOnly = new java.util.ArrayList<>();
+        for (String sf : new String[]{"SyntheticScene", "SyntheticFullScene"})
+            java.util.regex.Pattern.compile("(?:uniforms\\.put|\\bu)\\(\"([A-Za-z_0-9]+)\"").matcher(Files.readString(Path.of("src/main/java/dev/elemore/iroh/shaderpack/runtime/" + sf + ".java")))
+                    .results().map(m -> m.group(1)).filter(n -> !game.contains(n) && !n.equals("fogDensity") && !n.equals("rainFactor"))
+                    .forEach(offlineOnly::add);
+        check("iris3: no uniform is supplied only offline " + offlineOnly, offlineOnly.isEmpty());
         // IRIS-3: sky_basic draws split into Iris' SKY / SUNSET / STARS / VOID phases (vanilla renderSky order + shader colour)
         java.util.function.Function<String, Boolean> skyOk = x -> mac.containsKey("MC_RENDER_STAGE_" + x);
         double[] starCol = {0.4, 0.4, 0.4, 0.4}, voidCol = {0, 0, 0, 1};

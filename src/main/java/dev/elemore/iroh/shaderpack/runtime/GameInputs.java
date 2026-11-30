@@ -177,6 +177,14 @@ final class GameInputs implements PackFrameInputs {
         u.put("screenBrightness", new double[]{mc.options.gamma().get()});
         u.put("hideGUI", new double[]{mc.options.hideGui ? 1 : 0});
         u.put("cloudHeight", new double[]{192});
+        // IRIS-3 ROOT CAUSE of "emissive blocks dim, water grey" (V, code read): atlasSize was never supplied (0), so every
+        // Complementary material that sizes a texel by absMidCoordPos * atlasSize (sea lantern emission, water waves,
+        // coated textures, generated normals) divided by zero. Iris: the bound texture's size when it is the block atlas
+        // (terrain passes); substituted world-pass draws override it per draw (WorldPassGame.ids).
+        var atlas = blockAtlas();
+        double[] as = atlas != null ? new double[]{atlas.width, atlas.height} : new double[2];
+        u.put("atlasSize", as);
+        u.put("gtextureSize", as);
         try { // IRIS-1: biome*, held item id/light, smoothed eye brightness / wetness, effect scales, mood (Iris formulas)
             IrisUniformSources.put(u, pt, dt, itemIds);
         } catch (RuntimeException e) {
@@ -206,6 +214,17 @@ final class GameInputs implements PackFrameInputs {
             } catch (RuntimeException e) {
                 // a custom uniform that cannot evaluate keeps its GLSL default (logged once by the caller's frame log)
             }
+        }
+    }
+
+    /** IRIS-3: the block atlas image (null before resources load) */
+    static net.vulkanmod.vulkan.texture.VulkanImage blockAtlas() {
+        try {
+            var t = Minecraft.getInstance().getTextureManager().getTexture(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS, null);
+            var g = t == null ? null : net.vulkanmod.gl.VkGlTexture.getTexture(t.getId());
+            return g == null ? null : g.getVulkanImage();
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

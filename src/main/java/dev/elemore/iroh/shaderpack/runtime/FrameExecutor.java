@@ -2713,7 +2713,8 @@ public final class FrameExecutor {
         return h;
     }
 
-    static final String[] PER_DRAW_KEYS = {"entityId", "blockEntityId", "currentRenderedItemId", "entityColor"};
+    static final String[] PER_DRAW_KEYS = {"entityId", "blockEntityId", "currentRenderedItemId", "entityColor",
+            "atlasSize", "gtextureSize"}; // IRIS-3: Iris' atlasSize is the bound texture's size only when it is the block atlas
 
     /** P3-11: number of substituted pipeline variants created (warm-up / perf report) */
     public int substitutedPipelines() {

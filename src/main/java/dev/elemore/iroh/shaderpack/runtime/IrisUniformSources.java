@@ -238,6 +238,15 @@ public final class IrisUniformSources {
                 selPos = new double[]{c.x, c.y, c.z};
             }
         }
+        // IrisExclusiveUniforms lightningBoltPosition: the first lightning bolt being rendered, camera-relative, w = 1
+        double[] bolt = new double[4];
+        for (Entity e : level.entitiesForRendering())
+            if (e instanceof net.minecraft.world.entity.LightningBolt) {
+                net.minecraft.world.phys.Vec3 p = e.getPosition(partialTick), c = mc.gameRenderer.getMainCamera().getPosition();
+                bolt = new double[]{p.x - c.x, p.y - c.y, p.z - c.z, 1};
+                break;
+            }
+        u.put("lightningBoltPosition", bolt);
         u.put("currentSelectedBlockId", f(selId));
         u.put("currentSelectedBlockPos", selPos);
     }

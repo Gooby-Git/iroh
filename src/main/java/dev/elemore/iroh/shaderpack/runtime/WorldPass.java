@@ -113,6 +113,8 @@ public final class WorldPass {
         perDraw.put("entityColor", new double[4]);
         perDraw.put("moon", new double[1]); // IRIS-2: 1 while the moon texture is bound (sky_textured -> MOON stage)
         perDraw.put("shaderColor", new double[]{1, 1, 1, 1}); // IRIS-3: RenderSystem's shader colour (stars vs void)
+        perDraw.put("atlasSize", new double[2]); // IRIS-3: bound texture size when it is the block atlas, else 0 (Iris)
+        perDraw.put("gtextureSize", new double[2]); // IRIS-3: bound texture size
         perDraw.put(SKY_STAGE, new double[]{-1}); // IRIS-3: sky_basic draw's render stage (SKY / SUNSET / STARS / VOID)
     }
 
